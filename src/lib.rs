@@ -1,4 +1,5 @@
 pub mod data;
+pub mod state;
 
 use wasm_bindgen::prelude::*;
 

@@ -1,0 +1,385 @@
+pub mod captions;
+pub mod story;
+pub mod upgrades;
+
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+use captions::{CaptionCategory, CaptionQueue};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use story::{get_chapter, ShiftPeriod, WeatherType};
+use upgrades::{upgrade_cost, UpgradeId};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GameMode {
+    Landing,
+    Story,
+    Freeform,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlayerProfile {
+    pub callsign: String,
+    pub rank: String,
+    pub xp: u32,
+    pub budget: u32,
+    pub reputation: f32, // 0.0..=100.0
+    pub alertness: f32,  // 0.0..=100.0
+    pub unlocked_airports: HashSet<String>,
+    pub upgrades: HashMap<UpgradeId, u8>,
+    pub story_chapter: u8,
+    pub story_completed: bool,
+    pub total_landings: u32,
+    pub total_takeoffs: u32,
+    pub total_emergencies_handled: u32,
+    pub total_bags_rescued: u32,
+}
+
+impl Default for PlayerProfile {
+    fn default() -> Self {
+        let mut unlocked = HashSet::new();
+        for icao in ["ESUP", "KSAN", "EGSS", "EDDI", "LSGG"] {
+            unlocked.insert(icao.to_string());
+        }
+        Self {
+            callsign: "FLUGLOTSE-01".to_string(),
+            rank: "Trainee Controller".to_string(),
+            xp: 0,
+            budget: 1500,
+            reputation: 92.0,
+            alertness: 100.0,
+            unlocked_airports: unlocked,
+            upgrades: HashMap::new(),
+            story_chapter: 1,
+            story_completed: false,
+            total_landings: 0,
+            total_takeoffs: 0,
+            total_emergencies_handled: 0,
+            total_bags_rescued: 0,
+        }
+    }
+}
+
+impl PlayerProfile {
+    pub fn upgrade_level(&self, id: UpgradeId) -> u8 {
+        *self.upgrades.get(&id).unwrap_or(&0)
+    }
+
+    pub fn update_rank(&mut self) {
+        self.rank = if self.story_completed || self.xp >= 6000 {
+            "Chief Air Traffic Controller".to_string()
+        } else if self.xp >= 3500 {
+            "Senior Tower Supervisor".to_string()
+        } else if self.xp >= 1800 {
+            "Lead Approach Controller".to_string()
+        } else if self.xp >= 700 {
+            "Certified Local Controller".to_string()
+        } else {
+            "Trainee Controller".to_string()
+        };
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SaveSnapshot {
+    pub version: u32,
+    pub mode: GameMode,
+    pub current_airport: String,
+    pub time_of_day_hours: f32,
+    pub weather: WeatherType,
+    pub shift_period: ShiftPeriod,
+    pub shift_movements: u32,
+    pub profile: PlayerProfile,
+}
+
+#[derive(Debug, Clone)]
+pub struct GameState {
+    pub mode: GameMode,
+    pub current_airport: String,
+    pub current_tower_idx: usize,
+    pub time_of_day_hours: f32, // 0.0..24.0
+    pub day_count: u32,
+    pub time_scale: f32,
+    pub weather: WeatherType,
+    pub weather_timer_s: f32,
+    pub wind_dir_deg: f32,
+    pub wind_speed_kts: f32,
+    pub visibility_m: f32,
+    pub shift_period: ShiftPeriod,
+    pub shift_elapsed_s: f32,
+    pub shift_duration_s: f32,
+    pub shift_movements: u32,
+    pub first_tower_entry_seen: bool,
+    pub story_ending_triggered: bool,
+    pub profile: PlayerProfile,
+    pub captions: CaptionQueue,
+}
+
+impl Default for GameState {
+    fn default() -> Self {
+        Self {
+            mode: GameMode::Landing,
+            current_airport: "KSFO".to_string(),
+            current_tower_idx: 0,
+            time_of_day_hours: 16.5,
+            day_count: 1,
+            time_scale: 1.0,
+            weather: WeatherType::Clear,
+            weather_timer_s: 120.0,
+            wind_dir_deg: 280.0,
+            wind_speed_kts: 11.0,
+            visibility_m: 16000.0,
+            shift_period: ShiftPeriod::Afternoon,
+            shift_elapsed_s: 0.0,
+            shift_duration_s: 240.0,
+            shift_movements: 0,
+            first_tower_entry_seen: false,
+            story_ending_triggered: false,
+            profile: PlayerProfile::default(),
+            captions: CaptionQueue::default(),
+        }
+    }
+}
+
+impl GameState {
+    pub fn sim_clock_min(&self) -> f32 {
+        self.time_of_day_hours * 60.0
+    }
+
+    pub fn push_caption(
+        &mut self,
+        speaker: impl Into<String>,
+        badge: impl Into<String>,
+        category: CaptionCategory,
+        text: impl Into<String>,
+        duration_s: f32,
+    ) {
+        let m = self.sim_clock_min();
+        self.captions.push(speaker, badge, category, text, duration_s, m);
+    }
+
+    pub fn start_story_chapter(&mut self, chapter_num: u8) {
+        let ch = get_chapter(chapter_num).unwrap_or(&story::STORY_CHAPTERS[0]);
+        self.mode = GameMode::Story;
+        self.profile.story_chapter = ch.chapter_num;
+        self.profile.unlocked_airports.insert(ch.airport_icao.to_string());
+        self.current_airport = ch.airport_icao.to_string();
+        self.current_tower_idx = 0;
+        self.time_of_day_hours = ch.start_hour;
+        self.weather = ch.initial_weather;
+        self.shift_movements = 0;
+        self.shift_elapsed_s = 0.0;
+        self.story_ending_triggered = false;
+        self.captions.active.clear();
+        self.push_caption(
+            ch.title,
+            "STORY",
+            CaptionCategory::System,
+            ch.briefing,
+            8.0,
+        );
+        for (spk, badge, txt) in ch.intro_captions {
+            self.push_caption(*spk, *badge, CaptionCategory::Colleague, *txt, 6.5);
+        }
+    }
+
+    pub fn start_freeform(&mut self, icao: &str, hour: Option<f32>, weather: Option<WeatherType>) {
+        self.mode = GameMode::Freeform;
+        self.profile.unlocked_airports.insert(icao.to_string());
+        self.current_airport = icao.to_string();
+        self.current_tower_idx = 0;
+        if let Some(h) = hour {
+            self.time_of_day_hours = h.rem_euclid(24.0);
+        }
+        if let Some(w) = weather {
+            self.weather = w;
+        }
+        self.shift_movements = 0;
+        self.shift_elapsed_s = 0.0;
+        self.push_caption(
+            "ATC Tower",
+            icao,
+            CaptionCategory::System,
+            format!("Freeform shift initialized at {}. Press [E] on the computer or [Tab] for Radar.", icao),
+            6.0,
+        );
+    }
+
+    pub fn record_movement(&mut self, is_landing: bool) {
+        self.shift_movements += 1;
+        if is_landing {
+            self.profile.total_landings += 1;
+        } else {
+            self.profile.total_takeoffs += 1;
+        }
+        self.profile.xp += 120;
+        self.profile.budget += 220;
+        self.profile.reputation = (self.profile.reputation + 0.8).min(100.0);
+        self.profile.update_rank();
+
+        if self.mode == GameMode::Story && !self.story_ending_triggered {
+            if let Some(ch) = get_chapter(self.profile.story_chapter) {
+                if self.shift_movements >= ch.target_movements {
+                    self.profile.budget += ch.reward_budget;
+                    self.profile.xp += 350;
+                    self.profile.update_rank();
+                    self.push_caption(
+                        "Career Update",
+                        "PROMOTION",
+                        CaptionCategory::System,
+                        ch.completion_caption,
+                        9.0,
+                    );
+                    if ch.chapter_num >= 7 {
+                        self.profile.story_completed = true;
+                        self.story_ending_triggered = true;
+                        self.profile.update_rank();
+                        // Unlock all airports upon Story completion
+                        for ap in crate::data::airports::all_airports() {
+                            self.profile.unlocked_airports.insert(ap.icao.to_string());
+                        }
+                    } else {
+                        self.start_story_chapter(ch.chapter_num + 1);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn buy_upgrade(&mut self, id: UpgradeId) -> Result<u8, String> {
+        let lvl = self.profile.upgrade_level(id);
+        let cost = upgrade_cost(id, lvl).ok_or_else(|| "Upgrade already at max level".to_string())?;
+        if self.profile.budget < cost {
+            return Err(format!("Need ${} (have ${})", cost, self.profile.budget));
+        }
+        self.profile.budget -= cost;
+        let new_lvl = lvl + 1;
+        self.profile.upgrades.insert(id, new_lvl);
+        self.push_caption(
+            "Procurement",
+            "UPGRADE",
+            CaptionCategory::System,
+            format!("Installed {:?} Level {}!", id, new_lvl),
+            5.0,
+        );
+        Ok(new_lvl)
+    }
+
+    pub fn unlock_or_transfer_airport(&mut self, icao: &str) -> Result<(), String> {
+        let ap = crate::data::airports::find_airport(icao)
+            .ok_or_else(|| format!("Unknown airport {}", icao))?;
+        if !self.profile.unlocked_airports.contains(ap.icao) {
+            if self.mode == GameMode::Freeform && self.profile.budget >= ap.unlock_cost {
+                self.profile.budget -= ap.unlock_cost;
+                self.profile.unlocked_airports.insert(ap.icao.to_string());
+            } else if self.mode == GameMode::Freeform {
+                return Err(format!(
+                    "Need ${} to unlock {} (or enable sandbox transfer)",
+                    ap.unlock_cost, ap.icao
+                ));
+            } else {
+                return Err("Complete Story chapters to unlock this airport!".to_string());
+            }
+        }
+        self.current_airport = ap.icao.to_string();
+        self.current_tower_idx = 0;
+        self.shift_movements = 0;
+        self.shift_elapsed_s = 0.0;
+        self.push_caption(
+            "Transfer Complete",
+            ap.icao,
+            CaptionCategory::System,
+            format!("Transferred to {} ({}) — {}", ap.name, ap.city, ap.famous_for),
+            7.0,
+        );
+        Ok(())
+    }
+
+    pub fn export_save_code(&self) -> String {
+        let snap = SaveSnapshot {
+            version: 1,
+            mode: self.mode,
+            current_airport: self.current_airport.clone(),
+            time_of_day_hours: self.time_of_day_hours,
+            weather: self.weather,
+            shift_period: self.shift_period,
+            shift_movements: self.shift_movements,
+            profile: self.profile.clone(),
+        };
+        let json = serde_json::to_string(&snap).unwrap_or_default();
+        format!("DFL1:{}", B64.encode(json.as_bytes()))
+    }
+
+    pub fn import_save_code(&mut self, code: &str) -> Result<(), String> {
+        let trimmed = code.trim();
+        let payload = trimmed
+            .strip_prefix("DFL1:")
+            .ok_or_else(|| "Invalid save code prefix (expected DFL1:)".to_string())?;
+        let bytes = B64
+            .decode(payload)
+            .map_err(|e| format!("Save code decode failed: {}", e))?;
+        let snap: SaveSnapshot =
+            serde_json::from_slice(&bytes).map_err(|e| format!("Corrupt save data: {}", e))?;
+        self.mode = if snap.mode == GameMode::Landing {
+            GameMode::Freeform
+        } else {
+            snap.mode
+        };
+        self.current_airport = snap.current_airport;
+        self.current_tower_idx = 0;
+        self.time_of_day_hours = snap.time_of_day_hours;
+        self.weather = snap.weather;
+        self.shift_period = snap.shift_period;
+        self.shift_movements = snap.shift_movements;
+        self.profile = snap.profile;
+        self.first_tower_entry_seen = true;
+        self.push_caption(
+            "Save Loaded",
+            &self.current_airport.clone(),
+            CaptionCategory::System,
+            format!(
+                "Welcome back, {} ({})! Resumed at {}.",
+                self.profile.callsign, self.profile.rank, self.current_airport
+            ),
+            6.0,
+        );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn save_code_roundtrip() {
+        let mut st = GameState::default();
+        st.start_freeform("VHHX", Some(20.25), Some(WeatherType::Rain));
+        st.profile.budget = 4321;
+        st.profile.xp = 999;
+        let code = st.export_save_code();
+        assert!(code.starts_with("DFL1:"));
+
+        let mut loaded = GameState::default();
+        loaded.import_save_code(&code).expect("import should succeed");
+        assert_eq!(loaded.current_airport, "VHHX");
+        assert_eq!(loaded.profile.budget, 4321);
+        assert_eq!(loaded.profile.xp, 999);
+        assert_eq!(loaded.weather, WeatherType::Rain);
+    }
+
+    #[test]
+    fn story_progression_to_ending() {
+        let mut st = GameState::default();
+        st.start_story_chapter(1);
+        for ch_idx in 1..=7 {
+            assert_eq!(st.profile.story_chapter, ch_idx);
+            let target = get_chapter(ch_idx).unwrap().target_movements;
+            for i in 0..target {
+                st.record_movement(i % 2 == 0);
+            }
+        }
+        assert!(st.profile.story_completed);
+        assert!(st.story_ending_triggered);
+        assert_eq!(st.profile.unlocked_airports.len(), 28);
+    }
+}

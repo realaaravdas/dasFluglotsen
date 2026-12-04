@@ -5,7 +5,7 @@
 ---
 
 ## Current Status
-- **Active Phase**: Step 3 — Core Game State, Save System, Story Mode & Captions
+- **Active Phase**: Step 4 — Simulation Engine (Aircraft, Ground Ops, Tower, Environment, Disasters)
 - **Engine**: Rust (`wasm32-unknown-unknown`) + `wgpu` (WebGPU primary, WebGL2 fallback)
 - **Target Output**: `dist/` (ready for Cloudflare Pages)
 
@@ -87,10 +87,10 @@
 - [x] Unit tests validating all 28 airports & airlines
 
 ### Step 3: State, Story, Upgrades, Save System & Captions
-- [ ] `src/state/mod.rs` — `GameState` & `DFL1:` Base64 Save Code export/import
-- [ ] `src/state/story.rs` — 7-chapter Story Mode + Grand Finale Ending
-- [ ] `src/state/upgrades.rs` — Career upgrades & airport unlocking/transfers
-- [ ] `src/state/captions.rs` — Multi-category captions/subtitles system
+- [x] `src/state/mod.rs` — `GameState` & `DFL1:` Base64 Save Code export/import
+- [x] `src/state/story.rs` — 7-chapter Story Mode + Grand Finale Ending
+- [x] `src/state/upgrades.rs` — Career upgrades & airport unlocking/transfers
+- [x] `src/state/captions.rs` — Multi-category captions/subtitles system
 
 ### Step 4: Simulation Engine
 - [ ] `src/sim/aircraft.rs` — Full flight/ground lifecycle & A* named taxiway routing + iconic approaches

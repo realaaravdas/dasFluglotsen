@@ -2,7 +2,6 @@ pub mod mesh;
 pub mod scene;
 pub mod textures;
 
-#[cfg(target_arch = "wasm32")]
 mod gpu {
     use crate::render::mesh::{
         build_cone, build_cylinder, build_dome, build_fuselage, build_pitched_roof,
@@ -16,6 +15,37 @@ mod gpu {
     use bytemuck::{Pod, Zeroable};
     use glam::{Mat4, Vec3};
     use wgpu::util::DeviceExt;
+
+    #[derive(Debug, Clone, Copy)]
+    pub struct QualityProfile {
+        pub shadow_res: u32,
+        pub max_instances: usize,
+        pub msaa_samples: u32,
+        pub anisotropy: u16,
+        pub downlevel_limits: bool,
+    }
+
+    impl QualityProfile {
+        pub fn web_demo() -> Self {
+            Self {
+                shadow_res: 2048,
+                max_instances: 24576,
+                msaa_samples: 1,
+                anisotropy: 1,
+                downlevel_limits: true,
+            }
+        }
+
+        pub fn desktop_ultra() -> Self {
+            Self {
+                shadow_res: 4096,
+                max_instances: 65536,
+                msaa_samples: 4,
+                anisotropy: 16,
+                downlevel_limits: false,
+            }
+        }
+    }
 
     #[repr(C)]
     #[derive(Copy, Clone, Debug, Pod, Zeroable)]
@@ -38,15 +68,14 @@ mod gpu {
         index_count: u32,
     }
 
-    const MAX_INSTANCES: usize = 24576;
-    const SHADOW_RES: u32 = 2048;
-
     pub struct Renderer {
         pub backend_name: String,
+        quality: QualityProfile,
         surface: wgpu::Surface<'static>,
         device: wgpu::Device,
         queue: wgpu::Queue,
         config: wgpu::SurfaceConfiguration,
+        msaa_color_view: Option<wgpu::TextureView>,
         depth_view: wgpu::TextureView,
 
         shadow_view: wgpu::TextureView,
@@ -67,9 +96,11 @@ mod gpu {
     }
 
     impl Renderer {
+        #[cfg(target_arch = "wasm32")]
         pub async fn new(canvas: web_sys::HtmlCanvasElement) -> Result<Self, String> {
             let width = canvas.width().max(1);
             let height = canvas.height().max(1);
+            let quality = QualityProfile::web_demo();
 
             let mut selected = None;
             for (backends, label) in [
@@ -90,12 +121,13 @@ mod gpu {
                         })
                         .await
                     {
+                        let limits = wgpu::Limits::downlevel_webgl2_defaults()
+                            .using_resolution(adapter.limits());
                         if let Ok((device, queue)) = adapter
                             .request_device(&wgpu::DeviceDescriptor {
-                                label: Some("dasFluglotsen_device"),
+                                label: Some("dasFluglotsen_web_device"),
                                 required_features: wgpu::Features::empty(),
-                                required_limits: wgpu::Limits::downlevel_webgl2_defaults()
-                                    .using_resolution(adapter.limits()),
+                                required_limits: limits,
                                 experimental_features: wgpu::ExperimentalFeatures::disabled(),
                                 memory_hints: wgpu::MemoryHints::Performance,
                                 trace: wgpu::Trace::Off,
@@ -113,6 +145,92 @@ mod gpu {
                 "Neither WebGPU nor WebGL2 could be initialized on this browser".to_string()
             })?;
 
+            Self::init_with_surface(
+                surface,
+                adapter,
+                device,
+                queue,
+                width,
+                height,
+                backend_name,
+                quality,
+            )
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        pub async fn new_native(
+            window: std::sync::Arc<winit::window::Window>,
+            quality: QualityProfile,
+        ) -> Result<Self, String> {
+            let size = window.inner_size();
+            let width = size.width.max(1);
+            let height = size.height.max(1);
+
+            let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+            desc.backends = wgpu::Backends::PRIMARY;
+            let instance = wgpu::Instance::new(desc);
+            let surface = instance
+                .create_surface(window)
+                .map_err(|e| format!("Failed to create native surface: {e}"))?;
+
+            let adapter = instance
+                .request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::HighPerformance,
+                    compatible_surface: Some(&surface),
+                    force_fallback_adapter: false,
+                    apply_limit_buckets: false,
+                })
+                .await
+                .map_err(|e| format!("No compatible native GPU adapter found: {e}"))?;
+
+            let adapter_info = adapter.get_info();
+            let limits = if quality.downlevel_limits {
+                wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())
+            } else {
+                adapter.limits()
+            };
+
+            let (device, queue) = adapter
+                .request_device(&wgpu::DeviceDescriptor {
+                    label: Some("dasFluglotsen_native_device"),
+                    required_features: wgpu::Features::empty(),
+                    required_limits: limits,
+                    experimental_features: wgpu::ExperimentalFeatures::disabled(),
+                    memory_hints: wgpu::MemoryHints::Performance,
+                    trace: wgpu::Trace::Off,
+                })
+                .await
+                .map_err(|e| format!("Failed to request native GPU device: {e}"))?;
+
+            let mut renderer = Self::init_with_surface(
+                surface,
+                adapter,
+                device,
+                queue,
+                width,
+                height,
+                format!("{:?} • {}", adapter_info.backend, adapter_info.name),
+                quality,
+            )?;
+            let actual = renderer.quality;
+            renderer.backend_name = format!(
+                "{:?} • {} ({}x MSAA • {}px Shadows)",
+                adapter_info.backend, adapter_info.name, actual.msaa_samples, actual.shadow_res
+            );
+            Ok(renderer)
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn init_with_surface(
+            surface: wgpu::Surface<'static>,
+            adapter: wgpu::Adapter,
+            device: wgpu::Device,
+            queue: wgpu::Queue,
+            width: u32,
+            height: u32,
+            backend_name: String,
+            mut quality: QualityProfile,
+        ) -> Result<Self, String> {
             let caps = surface.get_capabilities(&adapter);
             let format = caps
                 .formats
@@ -122,6 +240,22 @@ mod gpu {
                 .or_else(|| caps.formats.first().copied())
                 .unwrap_or(wgpu::TextureFormat::Bgra8Unorm);
 
+            if quality.msaa_samples > 1 {
+                let feat = adapter.get_texture_format_features(format);
+                let ok = feat
+                    .flags
+                    .contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4)
+                    && feat
+                        .flags
+                        .contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE);
+                if !ok {
+                    quality.msaa_samples = 1;
+                }
+            }
+            quality.shadow_res = quality
+                .shadow_res
+                .min(device.limits().max_texture_dimension_2d);
+
             let mut config = surface
                 .get_default_config(&adapter, width, height)
                 .ok_or_else(|| "Surface has no compatible configuration".to_string())?;
@@ -129,14 +263,25 @@ mod gpu {
             config.present_mode = wgpu::PresentMode::AutoVsync;
             surface.configure(&device, &config);
 
-            let depth_view = create_depth_view(&device, width, height);
+            let depth_view = create_depth_view(&device, width, height, quality.msaa_samples);
+            let msaa_color_view = if quality.msaa_samples > 1 {
+                Some(create_msaa_color_view(
+                    &device,
+                    width,
+                    height,
+                    format,
+                    quality.msaa_samples,
+                ))
+            } else {
+                None
+            };
 
-            // 2048x2048 Directional Sun Shadow Map
+            // Directional Sun Shadow Map (2048px Web Demo / 4096px Desktop Ultra)
             let shadow_tex = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("sun_shadow_map"),
                 size: wgpu::Extent3d {
-                    width: SHADOW_RES,
-                    height: SHADOW_RES,
+                    width: quality.shadow_res,
+                    height: quality.shadow_res,
                     depth_or_array_layers: 1,
                 },
                 mip_level_count: 1,
@@ -203,6 +348,7 @@ mod gpu {
                 mag_filter: wgpu::FilterMode::Linear,
                 min_filter: wgpu::FilterMode::Linear,
                 mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                anisotropy_clamp: quality.anisotropy.max(1),
                 ..Default::default()
             });
 
@@ -410,7 +556,11 @@ mod gpu {
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
-                multisample: Default::default(),
+                multisample: wgpu::MultisampleState {
+                    count: quality.msaa_samples,
+                    mask: !0,
+                    alpha_to_coverage_enabled: false,
+                },
                 multiview_mask: None,
                 cache: None,
             });
@@ -455,7 +605,11 @@ mod gpu {
                         stencil: Default::default(),
                         bias: Default::default(),
                     }),
-                    multisample: Default::default(),
+                    multisample: wgpu::MultisampleState {
+                        count: quality.msaa_samples,
+                        mask: !0,
+                        alpha_to_coverage_enabled: false,
+                    },
                     multiview_mask: None,
                     cache: None,
                 })
@@ -491,17 +645,20 @@ mod gpu {
 
             let instance_buf = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("instances"),
-                size: (MAX_INSTANCES * std::mem::size_of::<InstanceRaw>()) as u64,
+                size: (quality.max_instances * std::mem::size_of::<InstanceRaw>()) as u64,
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
 
+            let staged_cap = quality.max_instances;
             Ok(Self {
                 backend_name,
+                quality,
                 surface,
                 device,
                 queue,
                 config,
+                msaa_color_view,
                 depth_view,
                 shadow_view,
                 shadow_bg,
@@ -514,8 +671,28 @@ mod gpu {
                 meshes,
                 instance_buf,
                 batches: SceneBatches::new(),
-                staged_instances: Vec::with_capacity(MAX_INSTANCES),
+                staged_instances: Vec::with_capacity(staged_cap),
             })
+        }
+
+        pub fn device(&self) -> &wgpu::Device {
+            &self.device
+        }
+
+        pub fn queue(&self) -> &wgpu::Queue {
+            &self.queue
+        }
+
+        pub fn surface_format(&self) -> wgpu::TextureFormat {
+            self.config.format
+        }
+
+        pub fn size(&self) -> (u32, u32) {
+            (self.config.width, self.config.height)
+        }
+
+        pub fn quality(&self) -> QualityProfile {
+            self.quality
         }
 
         pub fn resize(&mut self, width: u32, height: u32) {
@@ -527,10 +704,36 @@ mod gpu {
             self.config.width = w;
             self.config.height = h;
             self.surface.configure(&self.device, &self.config);
-            self.depth_view = create_depth_view(&self.device, w, h);
+            self.depth_view = create_depth_view(&self.device, w, h, self.quality.msaa_samples);
+            self.msaa_color_view = if self.quality.msaa_samples > 1 {
+                Some(create_msaa_color_view(
+                    &self.device,
+                    w,
+                    h,
+                    self.config.format,
+                    self.quality.msaa_samples,
+                ))
+            } else {
+                None
+            };
         }
 
         pub fn render(&mut self, sim: &Simulation, time_s: f32) {
+            self.render_with_overlay(sim, time_s, |_, _, _, _, _, _, _| {});
+        }
+
+        pub fn render_with_overlay<F>(&mut self, sim: &Simulation, time_s: f32, overlay_fn: F)
+        where
+            F: FnOnce(
+                &wgpu::Device,
+                &wgpu::Queue,
+                &mut wgpu::CommandEncoder,
+                &wgpu::TextureView,
+                wgpu::TextureFormat,
+                u32,
+                u32,
+            ),
+        {
             let ap = sim.current_airport();
             let (cam_pos, look_at, fov_deg) = if sim.state.mode == GameMode::Landing {
                 let ang = time_s * 0.14;
@@ -594,11 +797,12 @@ mod gpu {
             build_scene(sim, &mut self.batches, time_s);
 
             self.staged_instances.clear();
+            let max_inst = self.quality.max_instances;
             let mut opaque_ranges = [(0u32, 0u32); 8];
             let mut trans_ranges = [(0u32, 0u32); 8];
             for i in 0..8 {
                 let start = self.staged_instances.len() as u32;
-                let avail = MAX_INSTANCES.saturating_sub(self.staged_instances.len());
+                let avail = max_inst.saturating_sub(self.staged_instances.len());
                 let take = self.batches.opaque[i].len().min(avail);
                 self.staged_instances
                     .extend_from_slice(&self.batches.opaque[i][..take]);
@@ -606,7 +810,7 @@ mod gpu {
             }
             for i in 0..8 {
                 let start = self.staged_instances.len() as u32;
-                let avail = MAX_INSTANCES.saturating_sub(self.staged_instances.len());
+                let avail = max_inst.saturating_sub(self.staged_instances.len());
                 let take = self.batches.transparent[i].len().min(avail);
                 self.staged_instances
                     .extend_from_slice(&self.batches.transparent[i][..take]);
@@ -674,11 +878,15 @@ mod gpu {
 
             // Pass 2: Main Atmospheric Sky + Shadowed PBR World + Transparent Glass/Particles
             {
+                let (color_view, resolve_target) = match self.msaa_color_view {
+                    Some(ref msaa) => (msaa, Some(&view)),
+                    None => (&view, None),
+                };
                 let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("main_pass"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &view,
-                        resolve_target: None,
+                        view: color_view,
+                        resolve_target,
                         ops: wgpu::Operations {
                             load: wgpu::LoadOp::Clear(wgpu::Color {
                                 r: 0.08,
@@ -738,12 +946,27 @@ mod gpu {
                 }
             }
 
+            overlay_fn(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                &view,
+                self.config.format,
+                self.config.width,
+                self.config.height,
+            );
+
             self.queue.submit(Some(encoder.finish()));
             self.queue.present(frame);
         }
     }
 
-    fn create_depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
+    fn create_depth_view(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        sample_count: u32,
+    ) -> wgpu::TextureView {
         let tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("depth_tex"),
             size: wgpu::Extent3d {
@@ -752,7 +975,7 @@ mod gpu {
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
-            sample_count: 1,
+            sample_count: sample_count.max(1),
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Depth32Float,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -760,7 +983,30 @@ mod gpu {
         });
         tex.create_view(&wgpu::TextureViewDescriptor::default())
     }
+
+    fn create_msaa_color_view(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+        sample_count: u32,
+    ) -> wgpu::TextureView {
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("msaa_color_tex"),
+            size: wgpu::Extent3d {
+                width: width.max(1),
+                height: height.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: sample_count.max(1),
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        tex.create_view(&wgpu::TextureViewDescriptor::default())
+    }
 }
 
-#[cfg(target_arch = "wasm32")]
-pub use gpu::Renderer;
+pub use gpu::{QualityProfile, Renderer};

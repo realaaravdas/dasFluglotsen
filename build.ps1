@@ -1,7 +1,8 @@
 $ErrorActionPreference = "Stop"
 
-Write-Host "Building dasFluglotsen WASM..." -ForegroundColor Cyan
-cargo build --target wasm32-unknown-unknown --release
+Write-Host "Building dasFluglotsen WASM (WebGPU Demo)..." -ForegroundColor Cyan
+cargo build --lib --target wasm32-unknown-unknown --release
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 if (Test-Path "dist") {
     Remove-Item -Recurse -Force "dist"

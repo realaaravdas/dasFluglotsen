@@ -1,0 +1,441 @@
+#[cfg(not(target_arch = "wasm32"))]
+mod desktop_app {
+use das_fluglotsen::desktop_ui::{apply_yosemite_theme, draw_desktop_ui, DesktopUiState};
+use das_fluglotsen::render::{QualityProfile, Renderer};
+use das_fluglotsen::sim::tower::CutsceneKind;
+use das_fluglotsen::sim::Simulation;
+use das_fluglotsen::state::GameMode;
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::window::{Fullscreen, Window, WindowAttributes, WindowId};
+
+fn desktop_save_path() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    let base = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    #[cfg(not(target_os = "windows"))]
+    let base = std::env::var_os("HOME")
+        .map(|h| PathBuf::from(h).join(".local/share"))
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("dasFluglotsen").join("save.dfl")
+}
+
+fn save_to_disk(sim: &Simulation, path: &PathBuf) -> Result<String, String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("Failed creating save dir: {e}"))?;
+    }
+    let code = sim.state.export_save_code();
+    std::fs::write(path, code).map_err(|e| format!("Failed writing save file: {e}"))?;
+    Ok(path.display().to_string())
+}
+
+fn load_from_disk(sim: &mut Simulation, path: &PathBuf) -> Result<(), String> {
+    let raw = std::fs::read_to_string(path).map_err(|e| format!("No local save found ({e})"))?;
+    sim.state.import_save_code(raw.trim())?;
+    sim.rebuild_for_current_airport();
+    Ok(())
+}
+
+struct DesktopApp {
+    smoke_test: bool,
+    save_path: PathBuf,
+    window: Option<Arc<Window>>,
+    renderer: Option<Renderer>,
+    egui_ctx: egui::Context,
+    egui_state: Option<egui_winit::State>,
+    egui_renderer: Option<egui_wgpu::Renderer>,
+    sim: Simulation,
+    ui_state: DesktopUiState,
+    keys: HashSet<KeyCode>,
+    dragging: bool,
+    last_cursor: Option<(f64, f64)>,
+    pending_yaw: f32,
+    pending_pitch: f32,
+    start_time: Instant,
+    last_frame: Instant,
+    autosave_accum: f32,
+    fps_smooth: f32,
+    smoke_frames: u32,
+}
+
+impl DesktopApp {
+    fn new(smoke_test: bool) -> Self {
+        let save_path = if smoke_test {
+            std::env::temp_dir().join("dasFluglotsen_smoke.dfl")
+        } else {
+            desktop_save_path()
+        };
+        let mut sim = Simulation::new();
+        if smoke_test {
+            sim.start_freeform("KSFO", Some(17.25), None);
+        }
+        let now = Instant::now();
+        Self {
+            smoke_test,
+            save_path,
+            window: None,
+            renderer: None,
+            egui_ctx: egui::Context::default(),
+            egui_state: None,
+            egui_renderer: None,
+            sim,
+            ui_state: DesktopUiState::default(),
+            keys: HashSet::new(),
+            dragging: false,
+            last_cursor: None,
+            pending_yaw: 0.0,
+            pending_pitch: 0.0,
+            start_time: now,
+            last_frame: now,
+            autosave_accum: 0.0,
+            fps_smooth: 60.0,
+            smoke_frames: 0,
+        }
+    }
+
+    fn render_frame(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(window) = self.window.as_ref().cloned() else {
+            return;
+        };
+        let now = Instant::now();
+        let dt = (now - self.last_frame).as_secs_f32().clamp(0.0005, 0.1);
+        self.last_frame = now;
+        let inst_fps = 1.0 / dt.max(0.001);
+        self.fps_smooth = self.fps_smooth * 0.9 + inst_fps * 0.1;
+
+        let mut fwd = 0.0_f32;
+        let mut right = 0.0_f32;
+        if !self.egui_ctx.egui_wants_keyboard_input() {
+            if self.keys.contains(&KeyCode::KeyW) || self.keys.contains(&KeyCode::ArrowUp) {
+                fwd += 1.0;
+            }
+            if self.keys.contains(&KeyCode::KeyS) || self.keys.contains(&KeyCode::ArrowDown) {
+                fwd -= 1.0;
+            }
+            if self.keys.contains(&KeyCode::KeyD) || self.keys.contains(&KeyCode::ArrowRight) {
+                right += 1.0;
+            }
+            if self.keys.contains(&KeyCode::KeyA) || self.keys.contains(&KeyCode::ArrowLeft) {
+                right -= 1.0;
+            }
+        }
+
+        let cab_radius = {
+            let ap = self.sim.current_airport();
+            ap.towers[self.sim.state.current_tower_idx % ap.towers.len()].cab_radius_m
+        };
+        self.sim.tower.move_player(
+            fwd,
+            right,
+            self.pending_yaw,
+            self.pending_pitch,
+            cab_radius,
+            dt,
+        );
+        self.pending_yaw = 0.0;
+        self.pending_pitch = 0.0;
+
+        self.sim.tick(dt);
+
+        if !self.smoke_test && self.sim.state.mode != GameMode::Landing {
+            self.autosave_accum += dt;
+            if self.autosave_accum >= 10.0 {
+                self.autosave_accum = 0.0;
+                let _ = save_to_disk(&self.sim, &self.save_path);
+            }
+        }
+
+        let Some(renderer) = self.renderer.as_mut() else {
+            return;
+        };
+        let Some(egui_state) = self.egui_state.as_mut() else {
+            return;
+        };
+        let Some(egui_renderer) = self.egui_renderer.as_mut() else {
+            return;
+        };
+
+        let raw_input = egui_state.take_egui_input(&window);
+        let mut toggle_fs = false;
+        let sim_ptr = &mut self.sim;
+        let ui_state = &mut self.ui_state;
+        let save_path = &self.save_path;
+        let fps = self.fps_smooth;
+
+        let full_output = self.egui_ctx.run_ui(raw_input, |ui| {
+            let mut save_cb = |s: &Simulation| save_to_disk(s, save_path);
+            let mut load_cb = |s: &mut Simulation| load_from_disk(s, save_path);
+            draw_desktop_ui(
+                ui,
+                sim_ptr,
+                ui_state,
+                fps,
+                &mut save_cb,
+                &mut load_cb,
+                &mut toggle_fs,
+                dt,
+            );
+        });
+
+        if toggle_fs {
+            let fs = if window.fullscreen().is_some() {
+                None
+            } else {
+                Some(Fullscreen::Borderless(None))
+            };
+            window.set_fullscreen(fs);
+        }
+
+        egui_state.handle_platform_output(&window, full_output.platform_output);
+        let tris = self
+            .egui_ctx
+            .tessellate(full_output.shapes, full_output.pixels_per_point);
+        let textures_delta = full_output.textures_delta;
+        let elapsed = (now - self.start_time).as_secs_f32();
+
+        renderer.render_with_overlay(
+            &self.sim,
+            elapsed,
+            |device, queue, encoder, target_view, _format, width, height| {
+                let screen_desc = egui_wgpu::ScreenDescriptor {
+                    size_in_pixels: [width.max(1), height.max(1)],
+                    pixels_per_point: full_output.pixels_per_point,
+                };
+                for (id, deltas) in &textures_delta.set {
+                    for delta in deltas {
+                        egui_renderer.update_texture(device, queue, *id, delta);
+                    }
+                }
+                let user_cmds = egui_renderer.update_buffers(
+                    device,
+                    queue,
+                    encoder,
+                    &tris,
+                    &screen_desc,
+                );
+                if !user_cmds.is_empty() {
+                    queue.submit(user_cmds);
+                }
+                {
+                    let rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("egui_desktop_pass"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: target_view,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Load,
+                                store: wgpu::StoreOp::Store,
+                            },
+                            depth_slice: None,
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    let mut rpass_static = rpass.forget_lifetime();
+                    egui_renderer.render(&mut rpass_static, &tris, &screen_desc);
+                }
+                for id in &textures_delta.free {
+                    egui_renderer.free_texture(id);
+                }
+            },
+        );
+
+        if self.smoke_test {
+            self.smoke_frames += 1;
+            if self.smoke_frames == 1 {
+                self.sim.tower.cutscene = CutsceneKind::None;
+                self.sim.tower.computer_open = true;
+                let saved =
+                    save_to_disk(&self.sim, &self.save_path).expect("Smoke test disk save failed");
+                load_from_disk(&mut self.sim, &self.save_path)
+                    .expect("Smoke test disk load failed");
+                let _ = std::fs::remove_file(&saved);
+                println!("Smoke test disk save/load round-trip OK ({saved})");
+            }
+            if self.smoke_frames >= 5 {
+                println!(
+                    "Desktop smoke test PASSED: {} frames rendered cleanly on {}",
+                    self.smoke_frames, self.sim.backend_name
+                );
+                event_loop.exit();
+            }
+        }
+    }
+}
+
+impl ApplicationHandler for DesktopApp {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let attrs = WindowAttributes::default()
+            .with_title("dasFluglotsen — Native Desktop Ultra GPU Edition")
+            .with_inner_size(if self.smoke_test {
+                LogicalSize::new(1280.0, 720.0)
+            } else {
+                LogicalSize::new(1440.0, 900.0)
+            })
+            .with_visible(!self.smoke_test);
+
+        let window = Arc::new(
+            event_loop
+                .create_window(attrs)
+                .expect("Failed creating desktop window"),
+        );
+
+        let renderer = pollster::block_on(Renderer::new_native(
+            window.clone(),
+            QualityProfile::desktop_ultra(),
+        ))
+        .expect("Failed initializing native GPU renderer");
+
+        self.sim.backend_name = renderer.backend_name.clone();
+        println!("Native GPU Initialized: {}", self.sim.backend_name);
+
+        let max_side = renderer.device().limits().max_texture_dimension_2d as usize;
+        let egui_state = egui_winit::State::new(
+            self.egui_ctx.clone(),
+            egui::ViewportId::ROOT,
+            window.as_ref(),
+            Some(window.scale_factor() as f32),
+            None,
+            Some(max_side),
+        );
+        let egui_renderer = egui_wgpu::Renderer::new(
+            renderer.device(),
+            renderer.surface_format(),
+            egui_wgpu::RendererOptions {
+                msaa_samples: 1,
+                ..Default::default()
+            },
+        );
+        apply_yosemite_theme(&self.egui_ctx);
+
+        self.window = Some(window);
+        self.renderer = Some(renderer);
+        self.egui_state = Some(egui_state);
+        self.egui_renderer = Some(egui_renderer);
+
+        if self.smoke_test {
+            for _ in 0..5 {
+                self.render_frame(event_loop);
+            }
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        let Some(window) = self.window.as_ref().cloned() else {
+            return;
+        };
+
+        if let Some(egui_state) = &mut self.egui_state {
+            let resp = egui_state.on_window_event(&window, &event);
+            if resp.repaint {
+                window.request_redraw();
+            }
+        }
+
+        match event {
+            WindowEvent::CloseRequested => {
+                if !self.smoke_test && self.sim.state.mode != GameMode::Landing {
+                    let _ = save_to_disk(&self.sim, &self.save_path);
+                }
+                event_loop.exit();
+            }
+            WindowEvent::Resized(size) => {
+                if let Some(renderer) = &mut self.renderer {
+                    renderer.resize(size.width, size.height);
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                if let PhysicalKey::Code(code) = event.physical_key {
+                    let pressed = event.state == ElementState::Pressed;
+                    if pressed {
+                        self.keys.insert(code);
+                    } else {
+                        self.keys.remove(&code);
+                    }
+
+                    if pressed && !event.repeat && !self.egui_ctx.egui_wants_keyboard_input() {
+                        match code {
+                            KeyCode::KeyE => self.sim.interact_focused(),
+                            KeyCode::Tab => {
+                                if self.sim.state.mode != GameMode::Landing {
+                                    self.sim.tower.computer_open = !self.sim.tower.computer_open;
+                                }
+                            }
+                            KeyCode::Escape => {
+                                if self.sim.tower.computer_open {
+                                    self.sim.tower.computer_open = false;
+                                }
+                            }
+                            KeyCode::F11 => {
+                                let fs = if window.fullscreen().is_some() {
+                                    None
+                                } else {
+                                    Some(Fullscreen::Borderless(None))
+                                };
+                                window.set_fullscreen(fs);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                if button == MouseButton::Left {
+                    if state == ElementState::Pressed && !self.egui_ctx.egui_wants_pointer_input() {
+                        self.dragging = true;
+                    } else if state == ElementState::Released {
+                        self.dragging = false;
+                    }
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                if let Some((lx, ly)) = self.last_cursor {
+                    if self.dragging {
+                        let dx = (position.x - lx) as f32;
+                        let dy = (position.y - ly) as f32;
+                        self.pending_yaw += dx * 0.18;
+                        self.pending_pitch -= dy * 0.18;
+                    }
+                }
+                self.last_cursor = Some((position.x, position.y));
+            }
+            WindowEvent::RedrawRequested => {
+                self.render_frame(event_loop);
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+    }
+}
+
+pub fn run() {
+    let smoke_test = std::env::args().any(|a| a == "--smoke-test");
+    let event_loop = EventLoop::new().expect("Failed creating event loop");
+    event_loop.set_control_flow(ControlFlow::Poll);
+    let mut app = DesktopApp::new(smoke_test);
+    event_loop.run_app(&mut app).expect("Desktop event loop error");
+}
+}
+
+fn main() {
+    #[cfg(not(target_arch = "wasm32"))]
+    desktop_app::run();
+}

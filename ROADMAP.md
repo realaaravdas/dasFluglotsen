@@ -5,10 +5,10 @@
 ---
 
 ## Current Status
-- **Active Phase**: Complete — Ready for Cloudflare Pages (`dist/` output via `./build.sh` or `.\build.ps1`)
-- **Engine**: Rust (`wasm32-unknown-unknown`) + `wgpu` (WebGPU primary, WebGL2 fallback)
-- **Visual Style**: AAA WebGPU PBR-lite + *The Long Dark*–inspired painterly 8-layer procedural textures, 2048×2048 3×3 PCF soft sun shadows, bump perturbation, GGX specular, FBM clouds, and Apple macOS X Yosemite UI
-- **Target Output**: `dist/` (ready for Cloudflare Pages)
+- **Active Phase**: Native Desktop Ultra GPU Edition + Browser WebGPU Demo Complete
+- **Desktop Distribution (`das_fluglotsen_desktop`)**: Native **DX12 / Vulkan / Metal** (`wgpu` + `winit` + `egui` Yosemite UI), **4× MSAA**, **4096×4096 PCF shadows**, **16× anisotropic filtering**, **65,536-instance** capacity, unlocked native GPU limits, local disk saves (`%APPDATA%\dasFluglotsen\save.dfl`) — built via `.\build_desktop.ps1` → `dist-desktop/`
+- **Browser WebGPU Demo**: Serverless Rust (`wasm32-unknown-unknown`) + `wgpu` (WebGPU primary / WebGL2 fallback, 2048×2048 shadows, 24,576 instances) + Yosemite Aqua DOM UI — built via `./build.sh` or `.\build.ps1` → `dist/` (Cloudflare Pages)
+- **Visual Style**: AAA PBR-lite + *The Long Dark*–inspired painterly 10-layer procedural textures, soft sun shadows, bump perturbation, GGX specular, FBM clouds, and Apple macOS X Yosemite + Aqua UI
 
 ---
 
@@ -124,10 +124,16 @@
 - [x] `src/sim/aircraft.rs` & `src/sim/mod.rs` — 4-digit octal transponder squawk (`7700`/`7600` emergencies), ATIS Info letter & altimeter progression, and paced comms wiring with ~8% stepped-on talk-over chance
 - [x] `web/js/captions.js`, `web/js/atc_computer.js`, `web/js/ui.js` — Audio triggers per newly visible / interrupted caption, `.interrupted` visual styling, and `SQK xxxx` + `ATIS` / altimeter displays in menubar, radar, strips, and ATIS panel
 
+### Step 9: Native Desktop Distribution (Ultra GPU) & Web Demo Split
+- [x] `Cargo.toml` — Platform-split dependencies enabling native `das_fluglotsen_desktop` (`dx12`, `vulkan`, `metal`, `winit`, `pollster`, `egui`, `egui-wgpu`, `egui-winit`) alongside `wasm32` Web Demo (`--lib`)
+- [x] `src/render/mod.rs` — Cross-platform `QualityProfile` (`QualityProfile::desktop_ultra()` with 4× MSAA resolve render pass, 4096×4096 shadows, 16× anisotropic sampling, 65,536 instances, unlocked native GPU limits; `QualityProfile::web_demo()` for browser), `new_native`, and `render_with_overlay`
+- [x] `src/desktop_ui.rs` & `src/bin/desktop.rs` — Native frosted Yosemite `egui` HUD & full ATC Computer (STARS Radar, Flight Strips, ATIS & Disasters, Upgrades & 28 Airports, Comms Log, Local Disk Saves `%APPDATA%\dasFluglotsen\save.dfl` / `~/.local/share/dasFluglotsen/save.dfl` + `--smoke-test` harness)
+- [x] `build_desktop.ps1` & `web/index.html` — Stages `dist-desktop\das_fluglotsen_desktop.exe`, labels browser build as WebGPU Demo
+
 ---
 
-## Building & Deploying to Cloudflare Pages
-- **Local Build (Windows)**: `.\build.ps1`
-- **Local Build (Linux/macOS / Cloudflare Pages Build Command)**: `./build.sh`
-- **Build Output Directory**: `dist`
-- **Framework Preset**: None (Static HTML + WASM)
+## Building Desktop Distribution vs. WebGPU Demo
+- **Native Desktop Build (Windows Ultra GPU)**: `powershell -ExecutionPolicy Bypass -File .\build_desktop.ps1` → `.\dist-desktop\das_fluglotsen_desktop.exe` (`--smoke-test` supported)
+- **WebGPU Demo Build (Windows)**: `powershell -ExecutionPolicy Bypass -File .\build.ps1` → `dist/`
+- **WebGPU Demo Build (Linux/macOS / Cloudflare Pages Build Command)**: `./build.sh`
+- **Cloudflare Pages Build Output Directory**: `dist` (Framework Preset: None — Static HTML + WASM)

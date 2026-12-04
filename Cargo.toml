@@ -2,26 +2,33 @@
 name = "das_fluglotsen"
 version = "0.1.0"
 edition = "2021"
-description = "dasFluglotsen — Serverless WebGPU First-Person Air Traffic Controller Game"
+description = "dasFluglotsen — Native Desktop & WebGPU Demo First-Person Air Traffic Controller Game"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[[bin]]
+name = "das_fluglotsen_desktop"
+path = "src/bin/desktop.rs"
+
 [dependencies]
-wgpu = { version = "30.0.2", features = ["webgpu", "webgl", "wgsl"] }
-wasm-bindgen = "0.2.130"
-wasm-bindgen-futures = "0.4"
-js-sys = "0.3"
+wgpu = { version = "30.0.2", features = ["wgsl"] }
 bytemuck = { version = "1.21", features = ["derive"] }
 glam = { version = "0.29", features = ["serde"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 base64 = "0.22"
 rand = "0.8"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { version = "30.0.2", features = ["webgpu", "webgl"] }
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
 getrandom = { version = "0.2", features = ["js"] }
 console_error_panic_hook = "0.1"
 
-[dependencies.web-sys]
+[target.'cfg(target_arch = "wasm32")'.dependencies.web-sys]
 version = "0.3"
 features = [
   "Document",
@@ -32,7 +39,15 @@ features = [
   "console",
 ]
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wgpu = { version = "30.0.2", features = ["dx12", "vulkan", "metal", "wgsl"] }
+winit = "0.30.13"
+pollster = "1.0.3"
+egui = "0.38.0"
+egui-wgpu = { version = "0.38.0", default-features = false, features = ["winit"] }
+egui-winit = { version = "0.38.0", default-features = false, features = ["clipboard"] }
+
 [profile.release]
-opt-level = "s"
+opt-level = 3
 lto = true
 codegen-units = 1

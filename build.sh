@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-echo "Building dasFluglotsen WASM..."
-cargo build --target wasm32-unknown-unknown --release
+echo "Building dasFluglotsen WASM (WebGPU Demo)..."
+cargo build --lib --target wasm32-unknown-unknown --release
 
 rm -rf dist
 mkdir -p dist/pkg

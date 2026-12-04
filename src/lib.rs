@@ -1,4 +1,6 @@
 pub mod data;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod desktop_ui;
 pub mod render;
 pub mod sim;
 pub mod state;
@@ -267,8 +269,10 @@ mod wasm_api {
 #[cfg(target_arch = "wasm32")]
 pub use wasm_api::DasFluglotsenEngine;
 
+#[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 
+#[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 pub fn version() -> String {
     env!("CARGO_PKG_VERSION").to_string()

@@ -129,7 +129,8 @@ pub struct TowerSim {
     pub chair_spin_deg: f32,
     pub binoculars_zoom: bool,
     pub computer_open: bool,
-    pub blinds_tint: f32, // 0.0 clear .. 0.65 tinted
+    pub computer_zoom: f32, // 0.0 normal cab view .. 1.0 zoomed into center iMac monitor
+    pub blinds_tint: f32,   // 0.0 clear .. 0.65 tinted
     pub coffee_brewing_s: f32,
     pub elevator_door_open: f32, // 0..1
     pub elevator_riding_s: f32,
@@ -212,6 +213,7 @@ impl Default for TowerSim {
             chair_spin_deg: 0.0,
             binoculars_zoom: false,
             computer_open: false,
+            computer_zoom: 0.0,
             blinds_tint: 0.12,
             coffee_brewing_s: 0.0,
             elevator_door_open: 0.0,
@@ -340,6 +342,12 @@ impl TowerSim {
         if self.coffee_brewing_s > 0.0 {
             self.coffee_brewing_s = (self.coffee_brewing_s - dt).max(0.0);
         }
+        let target_zoom = if self.computer_open && self.cutscene == CutsceneKind::None {
+            1.0
+        } else {
+            0.0
+        };
+        self.computer_zoom += (target_zoom - self.computer_zoom) * (dt * 7.5).min(1.0);
         if self.light_gun_flash_s > 0.0 {
             self.light_gun_flash_s = (self.light_gun_flash_s - dt).max(0.0);
         }
@@ -475,7 +483,20 @@ impl TowerSim {
                     pos[2] - rad.cos() * prad.cos() * 100.0,
                 ];
                 let fov = if self.binoculars_zoom { 18.0 } else { 62.0 };
-                (pos, look, fov)
+                if self.computer_zoom > 0.001 {
+                    let z = self.computer_zoom.clamp(0.0, 1.0);
+                    let k = z * z * (3.0 - 2.0 * z);
+                    let pc_pos = [t.pos[0], cab_y + 1.11, t.pos[2] - 3.62];
+                    let pc_look = [t.pos[0], cab_y + 1.05, t.pos[2] - 4.55];
+                    let lerp3 = |a: [f32; 3], b: [f32; 3]| [
+                        a[0] + (b[0] - a[0]) * k,
+                        a[1] + (b[1] - a[1]) * k,
+                        a[2] + (b[2] - a[2]) * k,
+                    ];
+                    (lerp3(pos, pc_pos), lerp3(look, pc_look), fov + (42.0 - fov) * k)
+                } else {
+                    (pos, look, fov)
+                }
             }
         }
     }

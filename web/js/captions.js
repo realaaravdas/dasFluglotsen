@@ -11,12 +11,17 @@ export function renderCaptions(snap) {
     lastCapKey = capKey;
     container.innerHTML = active
       .map(
-        (c) => `
+        (c) => {
+          const ch = c.channel === "RADIO" ? "RADIO" : "LOCAL";
+          const chIcon = ch === "RADIO" ? "📻 RADIO" : "🗣 LOCAL";
+          return `
         <div class="caption-line cat-${escapeHtml(c.category)}">
+          <span class="channel-pill ch-${ch}">${chIcon}</span>
           <span class="caption-badge">${escapeHtml(c.badge)}</span>
           <span class="caption-speaker">${escapeHtml(c.speaker)}:</span>
           <span>${escapeHtml(c.text)}</span>
-        </div>`
+        </div>`;
+        }
       )
       .join("");
   }
@@ -28,13 +33,17 @@ export function renderCaptions(snap) {
       lastHistKey = hKey;
       histEl.innerHTML = snap.caption_history
         .map(
-          (c) => `
+          (c) => {
+            const ch = c.channel === "RADIO" ? "RADIO" : "LOCAL";
+            return `
           <div class="hud-card" style="padding:7px 10px; display:flex; gap:8px; align-items:center;">
             <span class="menubar-pill">${escapeHtml(c.timestamp_str)}</span>
+            <span class="channel-pill ch-${ch}">${ch}</span>
             <span class="menubar-pill">${escapeHtml(c.badge)}</span>
             <strong>${escapeHtml(c.speaker)}:</strong>
             <span>${escapeHtml(c.text)}</span>
-          </div>`
+          </div>`;
+          }
         )
         .join("");
     }

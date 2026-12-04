@@ -110,9 +110,18 @@ export function switchAtcApp(appName) {
 export function renderAtcComputer(engine, snap, airportsCatalog) {
   const desktop = document.getElementById("atc-desktop");
   if (!desktop) return;
-  const shouldOpen = snap.computer_open && snap.mode !== "Landing";
-  desktop.classList.toggle("hidden", !shouldOpen);
-  if (!shouldOpen) return;
+  const zoom = snap.computer_zoom ?? (snap.computer_open ? 1.0 : 0.0);
+  const shouldShow = (snap.computer_open || zoom > 0.35) && snap.mode !== "Landing";
+  desktop.classList.toggle("hidden", !shouldShow);
+  if (!shouldShow) return;
+
+  const bezel = desktop.querySelector(".imac-bezel");
+  if (bezel) {
+    const t = Math.max(0, Math.min(1, (zoom - 0.35) / 0.65));
+    const scale = 0.72 + 0.28 * t;
+    bezel.style.transform = `scale(${scale.toFixed(3)})`;
+    desktop.style.opacity = t.toFixed(3);
+  }
 
   document.getElementById("atc-window-title").textContent =
     `STARS+ Workstation — ${snap.airport_icao} (${snap.airport_name}) • ${snap.current_tower_name}`;

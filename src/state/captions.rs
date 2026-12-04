@@ -16,6 +16,7 @@ pub struct CaptionEntry {
     pub id: u64,
     pub speaker: String,
     pub badge: String,
+    pub channel: String, // "RADIO" or "LOCAL"
     pub category: CaptionCategory,
     pub text: String,
     pub remaining_s: f32,
@@ -44,10 +45,19 @@ impl CaptionQueue {
         let mins = (sim_clock_min as u32) % 1440;
         let h = mins / 60;
         let m = mins % 60;
+        let channel = match category {
+            CaptionCategory::Radio | CaptionCategory::GroundCrew | CaptionCategory::Emergency => {
+                "RADIO".to_string()
+            }
+            CaptionCategory::Colleague | CaptionCategory::System | CaptionCategory::Environment => {
+                "LOCAL".to_string()
+            }
+        };
         let entry = CaptionEntry {
             id: self.next_id,
             speaker: speaker.into(),
             badge: badge.into(),
+            channel,
             category,
             text: text.into(),
             remaining_s: duration_s,

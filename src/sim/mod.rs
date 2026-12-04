@@ -171,30 +171,44 @@ impl Simulation {
         self.ground.init_for_airport(ap, &mut self.rng);
         self.env.init_for_airport(ap);
         self.tower = TowerSim::default();
-        let active_r = ap.towers[self.state.current_tower_idx % ap.towers.len()].cab_radius_m;
-        self.tower.sync_to_cab_radius(active_r);
+        self.tower.sync_to_airport(ap, self.state.current_tower_idx);
 
-        // Populate initial lively traffic: 1 Close Final + 1 Mid Approach + 1 Active Taxiing + 3 Parked Jets
+        // Populate initial lively traffic: 1 Close Final + 1 Mid Approach + 1 Active Taxiing + 1 Takeoff Hold/Roll + 3 Parked Jets
         let gates: Vec<_> = ap.gate_nodes().map(|n| n.id.to_string()).collect();
 
-        // 1. Close Final Approach (1,350 m from threshold, clearly descending in sight!)
+        // 1. Short Final Approach + Active Midfield Landing Rollout right in front of the cab window!
         {
             let gid = gates[0].clone();
-            let rw_idx = 0usize;
+            let rw_idx = if ap.runways.len() > 2 { 2 } else { 0 };
             let rw = &ap.runways[rw_idx % ap.runways.len()];
             let (a_pt, _) = ap.runway_endpoints(rw);
             let mut ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, true, rw_idx, gid);
             let app_hdg = if rw.curved_approach { (rw.heading_deg - 47.0 + 360.0) % 360.0 } else { rw.heading_deg };
             let app_rad = app_hdg.to_radians();
-            let dist_m = 1350.0_f32;
+            let dist_m = 680.0_f32;
             ac.phase = FlightPhase::FinalApproach;
             ac.heading_deg = app_hdg;
             ac.pos[0] = a_pt[0] - app_rad.sin() * dist_m;
             ac.pos[2] = a_pt[1] + app_rad.cos() * dist_m;
-            ac.pos[1] = (dist_m * rw.steep_approach_deg.to_radians().tan()).max(95.0);
+            ac.pos[1] = (dist_m * rw.steep_approach_deg.to_radians().tan()).max(62.0);
             ac.target_altitude_m = ac.pos[1];
-            ac.speed_kts = ac.aircraft_type.approach_speed_kts() + 8.0;
-            ac.cleared_to_land = false;
+            ac.speed_kts = ac.aircraft_type.approach_speed_kts() + 6.0;
+            ac.cleared_to_land = true;
+            self.next_ac_id += 1;
+            self.aircraft.push(ac);
+        }
+
+        // 1b. Active Landing Rollout along Primary Runway Center right in front of the Tower!
+        {
+            let gid = gates[0].clone();
+            let rw = &ap.runways[0];
+            let mut ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, true, 0, gid);
+            let rad = rw.heading_deg.to_radians();
+            ac.phase = FlightPhase::LandingRollout;
+            ac.heading_deg = rw.heading_deg;
+            ac.pos = [rw.center[0] - rad.sin() * 260.0, 0.0, rw.center[1] + rad.cos() * 260.0];
+            ac.speed_kts = 88.0;
+            ac.gear_down = true;
             self.next_ac_id += 1;
             self.aircraft.push(ac);
         }
@@ -229,7 +243,24 @@ impl Simulation {
             self.aircraft.push(ac);
         }
 
-        // 4..6. Parked Airliners at Gates around the Terminal Concourses
+        // 4. Departure Holding Short / Ready on Runway 1 for Immediate Departure Action!
+        if ap.runways.len() > 1 {
+            let gid = gates[3 % gates.len()].clone();
+            let rw_idx = 1 % ap.runways.len();
+            let rw = &ap.runways[rw_idx];
+            let (a_pt, _) = ap.runway_endpoints(rw);
+            let mut ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, false, rw_idx, gid);
+            let rad = rw.heading_deg.to_radians();
+            ac.phase = FlightPhase::LineUpAndWait;
+            ac.pos = [a_pt[0] + rad.sin() * 45.0, 0.0, a_pt[1] - rad.cos() * 45.0];
+            ac.heading_deg = rw.heading_deg;
+            ac.speed_kts = 0.0;
+            ac.cleared_for_takeoff = false;
+            self.next_ac_id += 1;
+            self.aircraft.push(ac);
+        }
+
+        // 5..7. Parked Airliners at Gates around the Terminal Concourses
         for i in 0..3 {
             let gid = gates[(i + 1) % gates.len()].clone();
             let rw = i % ap.runways.len();

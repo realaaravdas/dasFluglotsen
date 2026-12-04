@@ -180,6 +180,7 @@ pub struct PaperAirplaneState {
 pub struct TowerSim {
     pub player_local_pos: [f32; 3], // relative to cab floor center
     pub yaw_deg: f32,
+    pub default_yaw_deg: f32,
     pub pitch_deg: f32,
     pub seated_in_chair: bool,
     pub chair_spin_deg: f32,
@@ -268,6 +269,7 @@ impl Default for TowerSim {
         Self {
             player_local_pos: [0.0, 1.68, -2.0],
             yaw_deg: 0.0,
+            default_yaw_deg: 0.0,
             pitch_deg: -11.5,
             seated_in_chair: false,
             chair_spin_deg: 0.0,
@@ -346,14 +348,51 @@ impl TowerSim {
         self.paper_plane.local_pos = [1.25, 1.08, -edge_r + 0.15];
     }
 
+    pub fn sync_to_airport(&mut self, ap: &AirportDef, tower_idx: usize) {
+        let tw = &ap.towers[tower_idx % ap.towers.len()];
+        self.sync_to_cab_radius(tw.cab_radius_m);
+
+        let mut target_x = 0.0_f32;
+        let mut target_z = 0.0_f32;
+        let mut weight = 0.0_f32;
+        if let Some(rw) = ap.runways.first() {
+            target_x += rw.center[0] * 0.65;
+            target_z += rw.center[1] * 0.65;
+            weight += 0.65;
+        }
+        if let Some(tm) = ap.terminals.first() {
+            target_x += tm.center[0] * 0.35;
+            target_z += tm.center[1] * 0.35;
+            weight += 0.35;
+        }
+        let target_yaw = if weight > 0.1 {
+            let cx = target_x / weight;
+            let cz = target_z / weight;
+            let dx = cx - tw.pos[0];
+            let dz = cz - tw.pos[2];
+            if dx * dx + dz * dz > 1.0 {
+                let b = dx.atan2(-dz).to_degrees().rem_euclid(360.0);
+                let signed = if b > 180.0 { b - 360.0 } else { b };
+                signed.clamp(-55.0, 55.0).rem_euclid(360.0)
+            } else {
+                0.0
+            }
+        } else {
+            0.0
+        };
+        self.default_yaw_deg = target_yaw;
+        self.yaw_deg = target_yaw;
+        self.pitch_deg = -10.5;
+    }
+
     pub fn start_tower_entry_cutscene(&mut self) {
         self.cutscene = CutsceneKind::TowerEntry;
         self.cutscene_t = 0.0;
         self.cutscene_duration = 9.2;
         self.cutscene_last_shot = 0;
         self.elevator_door_open = 0.0;
-        self.yaw_deg = 0.0;
-        self.pitch_deg = -11.5;
+        self.yaw_deg = self.default_yaw_deg;
+        self.pitch_deg = -10.5;
         self.computer_open = false;
     }
 

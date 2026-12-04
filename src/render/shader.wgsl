@@ -412,8 +412,8 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
             + cos(p.y * 0.46 + t * 2.5) * 0.024
             + sin((p.x - p.y) * 0.88 + t * 3.1) * 0.014;
         n = normalize(vec3<f32>(wx, 1.0, wz));
-        albedo = vec3<f32>(0.018, 0.085, 0.145);
-        rough = 0.035;
+        albedo = vec3<f32>(0.025, 0.145, 0.265);
+        rough = 0.032;
     }
 
     // True sRGB-to-Linear Albedo Decode so AgX Filmic Tone Mapping receives accurate physical reflectance

@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>dasFluglotsen — First-Person WebGPU Air Traffic Control</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="stylesheet" href="./styles/yosemite.css" />
+</head>
+<body>
+  <canvas id="gpu-canvas"></canvas>
+
+  <!-- Apple macOS X Yosemite Menu Bar -->
+  <header id="yosemite-menubar">
+    <div class="menubar-left">
+      <span class="menubar-brand">
+        <span>✈️</span>
+        <span>dasFluglotsen</span>
+      </span>
+      <span class="menubar-item" id="menu-airport-btn">Tower: <strong id="mb-airport">KSFO</strong></span>
+      <span class="menubar-item" id="menu-computer-btn">ATC Computer</span>
+      <span class="menubar-item" id="menu-landing-btn">Main Menu</span>
+    </div>
+    <div class="menubar-right">
+      <span class="menubar-pill webgpu" id="mb-backend">Initializing GPU…</span>
+      <span class="menubar-pill" id="mb-weather">Clear</span>
+      <span class="menubar-pill" id="mb-clock">16:30L</span>
+    </div>
+  </header>
+
+  <!-- Landing Page (Yosemite Welcome Sheet) -->
+  <section id="landing-overlay">
+    <div class="yosemite-window landing-window">
+      <div class="yosemite-titlebar">
+        <div class="traffic-lights">
+          <span class="tl-btn tl-red" title="Close">×</span>
+          <span class="tl-btn tl-yellow" title="Minimize">–</span>
+          <span class="tl-btn tl-green" title="Zoom">+</span>
+        </div>
+        <span class="titlebar-title">dasFluglotsen OS X 10.10 Yosemite — Tower Career &amp; Simulator</span>
+        <span class="titlebar-spacer"></span>
+      </div>
+
+      <div class="landing-body">
+        <div class="landing-hero">
+          <div>
+            <h1 class="hero-title">dasFluglotsen</h1>
+            <p class="hero-sub">First-Person WebGPU Air Traffic Controller • 28 Real-World Airports • 60+ Real Airlines • Captions Ready</p>
+          </div>
+          <div class="segmented-control" id="landing-mode-tabs">
+            <button class="seg-btn active" data-tab="story">Story Mode</button>
+            <button class="seg-btn" data-tab="freeform">Freeform Sandbox</button>
+            <button class="seg-btn" data-tab="load">Load Save / Code</button>
+          </div>
+        </div>
+
+        <!-- Story Tab -->
+        <div id="tab-story" class="landing-tab">
+          <div class="hud-card" style="display:flex; justify-content:space-between; align-items:center; gap:16px;">
+            <div>
+              <h3 style="margin:0 0 6px;">Career Story Campaign (7 Chapters → Grand Finale)</h3>
+              <p style="margin:0; color:#4b5563; line-height:1.45;">
+                Start in Arctic Lapland (<strong>ESUP Pajala</strong>) beneath the Aurora Borealis, advance through San Diego, Geneva, San Francisco's simultaneous landings, Hong Kong Kai Tak's active Kowloon buildings approach, London Heathrow, and finish with the multi-tower <strong>Atlanta Finale</strong> to earn Chief Air Traffic Controller!
+              </p>
+            </div>
+            <button class="aqua-btn primary" id="btn-start-story" style="white-space:nowrap; padding:10px 20px; font-size:14px;">
+              ▶ Start Story Mode
+            </button>
+          </div>
+        </div>
+
+        <!-- Freeform Tab -->
+        <div id="tab-freeform" class="landing-tab hidden">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+            <div class="segmented-control" id="region-filter">
+              <button class="seg-btn active" data-region="ALL">All (28)</button>
+              <button class="seg-btn" data-region="US">US (11)</button>
+              <button class="seg-btn" data-region="UK">UK (4)</button>
+              <button class="seg-btn" data-region="Sweden">Sweden (2)</button>
+              <button class="seg-btn" data-region="Switzerland">Swiss (2)</button>
+              <button class="seg-btn" data-region="Germany">Germany (3)</button>
+              <button class="seg-btn" data-region="India">India (2)</button>
+              <button class="seg-btn" data-region="ChinaHK">China/HK (4)</button>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <select class="aqua-select" id="freeform-time">
+                <option value="7.5">Morning (07:30)</option>
+                <option value="14.0">Afternoon (14:00)</option>
+                <option value="18.6" selected>Golden Sunset (18:35)</option>
+                <option value="22.5">Night / Aurora (22:30)</option>
+              </select>
+              <select class="aqua-select" id="freeform-weather">
+                <option value="Clear">Clear Skies</option>
+                <option value="Cloudy">Scattered Clouds</option>
+                <option value="Rain">Rain &amp; Wet Runway</option>
+                <option value="Fog">Marine Fog</option>
+                <option value="Snow">Winter Snow + De-Ice</option>
+                <option value="Thunderstorm">Thunderstorm</option>
+              </select>
+              <button class="aqua-btn primary" id="btn-start-freeform">▶ Launch Airport</button>
+            </div>
+          </div>
+          <div class="airport-grid" id="landing-airport-grid"></div>
+        </div>
+
+        <!-- Load Save Tab -->
+        <div id="tab-load" class="landing-tab hidden">
+          <div class="hud-card" style="display:flex; flex-direction:column; gap:10px;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <strong>Browser Cache Save (localStorage)</strong>
+              <button class="aqua-btn primary" id="btn-load-local">Resume Browser Autosave</button>
+            </div>
+            <div id="local-save-status" style="font-size:12px; color:#4b5563;">Checking local cache…</div>
+            <hr style="border:none; border-top:1px solid rgba(0,0,0,0.1); width:100%;" />
+            <strong>Or Paste Save Code (DFL1:...)</strong>
+            <textarea id="landing-save-code" class="aqua-textarea" rows="3" placeholder="Paste your DFL1:... save code here"></textarea>
+            <div style="display:flex; gap:10px; align-items:center;">
+              <button class="aqua-btn success" id="btn-import-landing-code">Import &amp; Launch Save</button>
+              <span id="landing-load-msg" style="font-size:12px; color:#b91c1c;"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- First-Person Control Tower HUD -->
+  <section id="tower-hud" class="hidden">
+    <div id="crosshair"></div>
+    <div id="interact-prompt" class="hidden"></div>
+
+    <div class="hud-top-left">
+      <div class="hud-card">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <strong id="hud-airport-title">KSFO — Tower</strong>
+          <span class="menubar-pill" id="hud-shift-badge">Afternoon</span>
+        </div>
+        <div id="hud-tower-name" style="color:#4b5563; margin-top:2px;">Main Control Cab</div>
+        <div id="hud-story-line" style="margin-top:4px; font-weight:600; color:#1d4ed8;"></div>
+        <div style="display:flex; gap:10px; margin-top:6px; font-size:11.5px;">
+          <span>XP: <strong id="hud-xp">0</strong></span>
+          <span>Budget: <strong id="hud-budget">$1500</strong></span>
+          <span>Rep: <strong id="hud-rep">92%</strong></span>
+        </div>
+        <div style="margin-top:6px; font-size:11px;">
+          Coffee / Alertness (<span id="hud-alert-pct">100%</span>)
+          <div class="alertness-bar-bg"><div class="alertness-bar-fill" id="hud-alert-bar" style="width:100%"></div></div>
+        </div>
+      </div>
+      <div id="hud-disaster-banner" class="disaster-banner hidden"></div>
+    </div>
+
+    <div class="hud-top-right">
+      <div class="hud-card" style="padding:8px;">
+        <div style="font-size:11px; color:#4b5563; margin-bottom:5px; text-align:right;">
+          WASD Move • Click+Drag Look • <strong>[E]</strong> Interact • <strong>[Tab]</strong> ATC PC
+        </div>
+        <div class="quick-actions-grid">
+          <button class="aqua-btn primary small" data-interact="computer">🖥 ATC Computer</button>
+          <button class="aqua-btn small" data-interact="coffee">☕ Coffee</button>
+          <button class="aqua-btn small" data-interact="chair">💺 Spin Chair</button>
+          <button class="aqua-btn small" data-interact="binoculars">🔭 Binoculars</button>
+          <button class="aqua-btn small" data-interact="light_gun">🔦 Light Gun</button>
+          <button class="aqua-btn small" data-interact="elevator">🛗 Elevator</button>
+          <button class="aqua-btn small" data-interact="blinds">🪟 Blinds</button>
+          <button class="aqua-btn small" data-interact="alarm">🚨 ARFF Alarm</button>
+          <button class="aqua-btn small" data-interact="paper_plane">📄 Paper Plane</button>
+          <button class="aqua-btn small" data-interact="donuts">🍩 Donuts</button>
+          <button class="aqua-btn small hidden" id="btn-hud-shuttle" data-interact="shuttle">🚐 Tower Shuttle</button>
+          <button class="aqua-btn danger small hidden" id="btn-hud-shoo">📣 Shoo Park!</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Cutscene Letterbox Overlay -->
+  <div id="cutscene-bars" class="hidden">
+    <div class="letterbox-top">
+      <span id="cutscene-label">CINEMATIC SEQUENCE</span>
+      <button class="aqua-btn small" id="btn-skip-cutscene">Skip Cutscene ⏭</button>
+    </div>
+    <div class="letterbox-bottom"></div>
+  </div>
+
+  <!-- Interactive Yosemite ATC Computer Desktop -->
+  <section id="atc-desktop" class="hidden">
+    <div class="yosemite-window atc-main-window">
+      <div class="yosemite-titlebar">
+        <div class="traffic-lights">
+          <span class="tl-btn tl-red" id="atc-close-btn" title="Exit ATC Computer">×</span>
+          <span class="tl-btn tl-yellow">–</span>
+          <span class="tl-btn tl-green">+</span>
+        </div>
+        <span class="titlebar-title" id="atc-window-title">STARS+ Air Traffic Control Workstation — macOS X Yosemite</span>
+        <button class="aqua-btn small" id="atc-exit-btn">Return to Tower View [Tab]</button>
+      </div>
+
+      <div class="atc-app-body">
+        <!-- App 1: Radar & Flight Clearances -->
+        <div id="app-radar" class="atc-app radar-layout">
+          <div class="radar-scope-wrap">
+            <canvas id="radar-canvas"></canvas>
+          </div>
+          <div class="atc-sidebar">
+            <div class="hud-card" id="selected-ac-panel">
+              <strong>Select an Aircraft Blip or Strip</strong>
+              <p style="margin:4px 0 0; color:#555;">Click any radar target or flight strip below to issue takeoff, landing, taxi, de-icing, or emergency clearances.</p>
+            </div>
+            <div class="strip-list" id="radar-strip-list"></div>
+          </div>
+        </div>
+
+        <!-- App 2: Full Flight Strips Board -->
+        <div id="app-strips" class="atc-app hidden" style="overflow-y:auto;">
+          <h3 style="margin:0 0 8px;">Electronic Flight Progress Strips</h3>
+          <div id="full-strips-grid" style="display:grid; grid-template-columns:repeat(3,1fr); gap:10px;"></div>
+        </div>
+
+        <!-- App 3: ATIS, Weather, Time & Disasters -->
+        <div id="app-atis" class="atc-app hidden" style="overflow-y:auto;">
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px;">
+            <div class="hud-card">
+              <h3 style="margin:0 0 8px;">Weather &amp; Daylight Control</h3>
+              <p id="atis-summary" style="margin:0 0 10px;"></p>
+              <label style="display:block; margin-bottom:8px;">
+                Local Time of Day: <strong id="atis-hour-lbl">16:30</strong>
+                <input type="range" id="atis-time-slider" min="0" max="23.9" step="0.25" value="16.5" style="width:100%;" />
+              </label>
+              <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                <button class="aqua-btn small" data-weather="Clear">☀ Clear</button>
+                <button class="aqua-btn small" data-weather="Cloudy">⛅ Cloudy</button>
+                <button class="aqua-btn small" data-weather="Rain">🌧 Rain</button>
+                <button class="aqua-btn small" data-weather="Fog">🌫 Fog</button>
+                <button class="aqua-btn small" data-weather="Snow">❄ Snow</button>
+                <button class="aqua-btn small" data-weather="Thunderstorm">⛈ Storm</button>
+              </div>
+            </div>
+            <div class="hud-card">
+              <h3 style="margin:0 0 8px;">Emergency &amp; Disaster Simulator</h3>
+              <p style="margin:0 0 10px; color:#555;">Test emergency response protocols or resolve active tower incidents:</p>
+              <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                <button class="aqua-btn danger small" data-disaster="EngineFire">🔥 Engine Fire</button>
+                <button class="aqua-btn danger small" data-disaster="GearMalfunction">🛞 Gear Fault</button>
+                <button class="aqua-btn danger small" data-disaster="MedicalEmergency">🚑 Medical</button>
+                <button class="aqua-btn danger small" data-disaster="RadioBlackout">📻 NORDO Blackout</button>
+                <button class="aqua-btn danger small" data-disaster="DroppedBagRunway">🧳 Dropped Bag FOD</button>
+                <button class="aqua-btn danger small" data-disaster="TowerPowerOutage">⚡ Power Outage</button>
+                <button class="aqua-btn danger small" data-disaster="Microburst">💨 Microburst</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- App 4: Upgrades & Global Transfers (28 Airports) -->
+        <div id="app-upgrades" class="atc-app hidden" style="overflow-y:auto;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <h3 style="margin:0;">Tower Upgrades &amp; Global Airport Transfers</h3>
+            <span>Available Budget: <strong id="upg-budget">$0</strong></span>
+          </div>
+          <div id="upgrades-list" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:8px; margin-bottom:14px;"></div>
+          <h3 style="margin:8px 0;">Transfer to Another Airport (US, UK, Sweden, Swiss, Germany, India, China/HK)</h3>
+          <div id="transfer-airport-grid" class="airport-grid"></div>
+        </div>
+
+        <!-- App 5: Comms & Captions Transcript -->
+        <div id="app-comms" class="atc-app hidden" style="overflow-y:auto;">
+          <h3 style="margin:0 0 8px;">Radio &amp; Tower Captions Log (Subtitles History)</h3>
+          <div id="comms-history-list" style="display:flex; flex-direction:column; gap:6px;"></div>
+        </div>
+
+        <!-- App 6: Save & Export Code -->
+        <div id="app-save" class="atc-app hidden" style="overflow-y:auto;">
+          <div class="hud-card" style="display:flex; flex-direction:column; gap:10px;">
+            <h3 style="margin:0;">Save Progress (Browser Cache &amp; Portable Save Code)</h3>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button class="aqua-btn primary" id="btn-save-browser">💾 Save to Browser Cache</button>
+              <button class="aqua-btn" id="btn-gen-code">🔑 Generate Save Code</button>
+              <button class="aqua-btn" id="btn-copy-code">📋 Copy Save Code</button>
+            </div>
+            <textarea id="atc-save-code" class="aqua-textarea" rows="4" placeholder="DFL1:... save code appears here"></textarea>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <button class="aqua-btn success" id="btn-import-atc-code">Import Code</button>
+              <span id="atc-save-msg" style="font-size:12px; color:#15803d;"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Yosemite Dock -->
+    <div id="yosemite-dock">
+      <div class="dock-item active" data-app="radar">📡<span class="dock-label">STARS Radar</span></div>
+      <div class="dock-item" data-app="strips">🎫<span class="dock-label">Flight Strips</span></div>
+      <div class="dock-item" data-app="atis">🌦<span class="dock-label">ATIS &amp; Disasters</span></div>
+      <div class="dock-item" data-app="upgrades">🌍<span class="dock-label">Upgrades &amp; Airports</span></div>
+      <div class="dock-item" data-app="comms">💬<span class="dock-label">Captions Log</span></div>
+      <div class="dock-item" data-app="save">💾<span class="dock-label">Save &amp; Code</span></div>
+      <div class="dock-item" id="dock-exit-btn">🗼<span class="dock-label">Back to Cab</span></div>
+    </div>
+  </section>
+
+  <!-- Story Ending Celebration Modal -->
+  <section id="story-ending-modal" class="hidden" style="position:fixed; inset:0; z-index:95; background:rgba(10,18,32,0.7); display:flex; align-items:center; justify-content:center;">
+    <div class="yosemite-window" style="width:min(540px, 92vw); padding:0;">
+      <div class="yosemite-titlebar">
+        <div class="traffic-lights"><span class="tl-btn tl-red">×</span><span class="tl-btn tl-yellow">–</span><span class="tl-btn tl-green">+</span></div>
+        <span class="titlebar-title">Career Finale Complete!</span>
+        <span class="titlebar-spacer"></span>
+      </div>
+      <div style="padding:22px; text-align:center;">
+        <div style="font-size:44px;">🏆✈️</div>
+        <h2 style="margin:6px 0;">Chief Air Traffic Controller</h2>
+        <p style="color:#4b5563;">You completed all 7 Story Chapters — from Arctic Pajala to Atlanta's Golden Shift! All 28 global airports (including Berlin Tempelhof!) are now unlocked.</p>
+        <div id="ending-stats" class="hud-card" style="margin:12px 0; text-align:left;"></div>
+        <div style="display:flex; gap:10px; justify-content:center;">
+          <button class="aqua-btn" id="btn-replay-ending">🎬 Replay Ending Flyover</button>
+          <button class="aqua-btn primary" id="btn-continue-freeform">Continue in Freeform →</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Captions / Subtitles Bar -->
+  <div id="captions-container"></div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>

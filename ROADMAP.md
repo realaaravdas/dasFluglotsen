@@ -5,7 +5,7 @@
 ---
 
 ## Current Status
-- **Active Phase**: Step 6 — Apple macOS X Yosemite (10.10) Aqua UI & Interactive ATC Computer (`web/`)
+- **Active Phase**: Step 7 — End-to-End Build, Live Browser Verification & Final Polish
 - **Engine**: Rust (`wasm32-unknown-unknown`) + `wgpu` (WebGPU primary, WebGL2 fallback)
 - **Target Output**: `dist/` (ready for Cloudflare Pages)
 
@@ -106,10 +106,10 @@
 - [x] `src/lib.rs` — Full WASM bridge (`DasFluglotsenEngine`)
 
 ### Step 6: macOS X Yosemite UI & Interactive ATC Computer
-- [ ] `web/styles/yosemite.css` — Authentic Aqua skeuomorphic UI, animated Dock, traffic lights, frosted glass
-- [ ] `web/index.html`, `web/js/main.js`, `web/js/ui.js` — Landing Page, Mode/Airport Selector, Save/Load, First-Person HUD, Story Ending screen
-- [ ] `web/js/atc_computer.js` — Interactive STARS Radar, Flight Strips, ATIS/Runway Control, Upgrades/Transfers, Save & Share
-- [ ] `web/js/captions.js` — Subtitles/captions bar & Comms log
+- [x] `web/styles/yosemite.css` — Authentic Aqua skeuomorphic UI, animated Dock, traffic lights, frosted glass
+- [x] `web/index.html`, `web/js/main.js`, `web/js/ui.js` — Landing Page, Mode/Airport Selector, Save/Load, First-Person HUD, Story Ending screen
+- [x] `web/js/atc_computer.js` — Interactive STARS Radar, Flight Strips, ATIS/Runway Control, Upgrades/Transfers, Save & Share
+- [x] `web/js/captions.js` — Subtitles/captions bar & Comms log
 
 ### Step 7: Build & Verification
 - [ ] `cargo test` passing

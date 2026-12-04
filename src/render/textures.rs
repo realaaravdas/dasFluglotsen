@@ -138,29 +138,29 @@ fn sample_layer_pbr(layer: u32, u: f32, v: f32) -> TexelPbr {
             } else {
                 let h = hash2(gx, gy, 331);
                 let floor_h = hash2(0, gy, 353);
-                let is_lit = h > 0.62 && floor_h > 0.35;
+                let is_lit = h > 0.72 && floor_h > 0.42;
                 let near_frame = fx < 0.15 || fx > 0.85 || fy < 0.19 || fy > 0.81;
                 if is_lit {
                     let curtain = if fy < 0.34 { 0.65 } else { 1.0 };
-                    let rgb = if h > 0.86 {
-                        [0.55 * curtain, 0.86 * curtain, 1.0]
+                    let rgb = if h > 0.88 {
+                        [0.52 * curtain, 0.84 * curtain, 1.0]
                     } else {
-                        [1.0 * curtain, 0.78 * curtain, 0.42]
+                        [1.0 * curtain, 0.76 * curtain, 0.40]
                     };
                     TexelPbr {
                         albedo: [rgb[0], rgb[1], rgb[2], 0.90],
                         height: 0.32,
-                        roughness: 0.04,
+                        roughness: 0.03,
                         ao: if near_frame { 0.62 } else { 0.98 },
                         normal_strength: 3.2,
                     }
                 } else {
-                    // Deep reflective dark architectural glass
+                    // Deep reflective dark architectural curtain-wall glass
                     TexelPbr {
-                        albedo: [0.06, 0.10, 0.15, 0.0],
-                        height: 0.30,
-                        roughness: 0.04,
-                        ao: if near_frame { 0.56 } else { 0.96 },
+                        albedo: [0.03, 0.06, 0.10, 0.0],
+                        height: 0.28,
+                        roughness: 0.03,
+                        ao: if near_frame { 0.52 } else { 0.96 },
                         normal_strength: 3.2,
                     }
                 }
@@ -235,17 +235,17 @@ fn sample_layer_pbr(layer: u32, u: f32, v: f32) -> TexelPbr {
                 normal_strength: 1.8,
             }
         }
-        // 7: Brushed Industrial Enamel & Anodized Metal Panels
+        // 7: Brushed Aerospace Anodized Aluminum & Clean Architectural Cladding
         7 => {
-            let brush = value_noise_tile(u * 0.5, v * 6.0, 32, 709);
-            let edge = if u < 0.025 || u > 0.975 || v < 0.025 || v > 0.975 { 1.0 } else { 0.0 };
-            let luma = (0.88 + brush * 0.10 - edge * 0.15).clamp(0.55, 1.0);
+            let grain = value_noise_tile(u * 0.25, v * 12.0, 48, 709);
+            let seam = if u < 0.014 || u > 0.986 || v < 0.014 || v > 0.986 { 1.0 } else { 0.0 };
+            let luma = (0.94 + grain * 0.03 - seam * 0.12).clamp(0.75, 1.0);
             TexelPbr {
                 albedo: [luma, luma, luma, 1.0],
-                height: 0.62 + brush * 0.10 - edge * 0.32,
-                roughness: (0.28 + brush * 0.12 + edge * 0.18).clamp(0.18, 0.58),
-                ao: (1.0 - edge * 0.38).clamp(0.5, 1.0),
-                normal_strength: 1.8,
+                height: 0.62 + grain * 0.02 - seam * 0.28,
+                roughness: (0.22 + grain * 0.04 + seam * 0.20).clamp(0.16, 0.48),
+                ao: (1.0 - seam * 0.35).clamp(0.55, 1.0),
+                normal_strength: 0.95,
             }
         }
         // 8: Live macOS Yosemite + STARS+ ATC Monitor Display

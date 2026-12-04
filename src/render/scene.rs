@@ -516,27 +516,85 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
     let active_tw = &ap.towers[sim.state.current_tower_idx % ap.towers.len()];
     push_tower_cab_interior(batches, sim, active_tw.pos[0], active_tw.cab_height_m, active_tw.pos[2], active_tw.cab_radius_m, time_s);
 
-    // 9. Jetbridges
+    // 9. Glass-Walled Concourse Jetbridges with Wheel Bogie Pillar & Rubber Docking Hood
     for jb in &sim.ground.jetbridges {
         let ext_len = 8.0 + jb.extension * 15.0;
         let rad = jb.heading_deg.to_radians();
-        let cx = jb.base_pos[0] + rad.sin() * (ext_len * 0.5);
-        let cz = jb.base_pos[1] - rad.cos() * (ext_len * 0.5);
+        let fx = rad.sin();
+        let fz = -rad.cos();
+        let cx = jb.base_pos[0] + fx * (ext_len * 0.5);
+        let cz = jb.base_pos[1] + fz * (ext_len * 0.5);
+        // Main glass-and-aluminum telescoping bridge tunnel
         batches.push(
-            MeshKind::Box,
+            MeshKind::ChamferBox,
             inst_tex(
                 make_transform(Vec3::new(cx, 4.6, cz), jb.heading_deg, 0.0, 0.0, Vec3::new(3.2, 2.8, ext_len)),
-                [0.78, 0.81, 0.86],
+                [0.42, 0.54, 0.66],
+                1.0,
+                [1.0, 0.90, 0.70],
+                night * 0.35 + 0.08,
+                0.14,
+                0.68,
+                0.0,
+                false,
+                TEX_WINDOWS,
+                [(ext_len / 5.0).max(2.0), 1.0],
+                0.85,
+            ),
+            false,
+        );
+        // White anodized roof & underside structural spine
+        batches.push(
+            MeshKind::ChamferBox,
+            inst_tex(
+                make_transform(Vec3::new(cx, 6.05, cz), jb.heading_deg, 0.0, 0.0, Vec3::new(3.35, 0.45, ext_len * 1.02)),
+                [0.84, 0.87, 0.91],
                 1.0,
                 [0.0, 0.0, 0.0],
                 0.0,
-                0.45,
-                0.5,
+                0.28,
+                0.55,
                 0.0,
                 false,
-                TEX_CONCRETE,
+                TEX_ENAMEL,
                 [1.0, 3.0],
+                0.8,
+            ),
+            false,
+        );
+        // Support drive column + wheel bogie near outer end
+        let bog_x = jb.base_pos[0] + fx * (ext_len * 0.82);
+        let bog_z = jb.base_pos[1] + fz * (ext_len * 0.82);
+        batches.push(
+            MeshKind::Cylinder,
+            inst(
+                make_transform(Vec3::new(bog_x, 2.1, bog_z), 0.0, 0.0, 0.0, Vec3::new(0.65, 4.2, 0.65)),
+                [0.72, 0.74, 0.78],
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.35,
                 0.75,
+                0.0,
+                false,
+            ),
+            false,
+        );
+        // Black pleated rubber aircraft docking hood
+        let hood_x = jb.base_pos[0] + fx * ext_len;
+        let hood_z = jb.base_pos[1] + fz * ext_len;
+        batches.push(
+            MeshKind::ChamferBox,
+            inst(
+                make_transform(Vec3::new(hood_x, 4.55, hood_z), jb.heading_deg, 0.0, 0.0, Vec3::new(3.5, 3.0, 1.4)),
+                [0.10, 0.11, 0.13],
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.85,
+                0.05,
+                0.0,
+                false,
             ),
             false,
         );
@@ -2330,12 +2388,12 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
             MeshKind::Box,
             inst(
                 make_transform(origin + Vec3::new(gx, 1.85, gz), g_ang.to_degrees(), -12.0, 0.0, Vec3::new(panel_w, 3.3, 0.035)),
-                [0.42, 0.68, 0.86],
-                0.10 + sim.tower.blinds_tint,
+                [0.82, 0.92, 1.0],
+                0.025 + sim.tower.blinds_tint * 0.45,
                 [0.0, 0.0, 0.0],
                 0.0,
-                0.05,
-                0.45,
+                0.02,
+                0.12,
                 0.0,
                 true,
             ),
@@ -2431,7 +2489,8 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
     }
 
     // Overhead Suspended ATC Wind / Altimeter / RVR Instrument Bar (above front window bay)
-    let ovh_pos = origin + Vec3::new(0.0, 3.12, -(r * 0.72));
+    let edge_r = (r * 0.84).max(4.4);
+    let ovh_pos = origin + Vec3::new(0.0, 3.12, -edge_r);
     batches.push(
         MeshKind::ChamferBox,
         inst(
@@ -2528,20 +2587,26 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         );
     }
 
-    // Wrap-Around Ergonomic ATC Control Consoles (Star-Citizen-inspired anodized frame + backlit accents + walnut worktop)
-    for mx in [-2.40_f32, 0.0, 2.40] {
-        let cyaw = mx * -5.2;
-        let cpos = origin + Vec3::new(mx, 0.44, -4.35 + mx.abs() * 0.11);
+    // Wrap-Around Perimeter ATC Control Consoles hugging the outer curved cab glass edge (5 bays)
+    let bay_angles: &[f32] = &[-58.0, -29.0, 0.0, 29.0, 58.0];
+    for &bay_deg in bay_angles {
+        let brad = bay_deg.to_radians();
+        let dir_x = brad.sin();
+        let dir_z = -brad.cos();
+        let in_x = -dir_x;
+        let in_z = -dir_z;
+        let cyaw = -bay_deg;
+        let cpos = origin + Vec3::new(dir_x * edge_r, 0.39, dir_z * edge_r);
         batches.push(
             MeshKind::DeskConsole,
             inst_tex(
-                make_transform(cpos, cyaw, 0.0, 0.0, Vec3::new(2.18, 0.82, 1.15)),
-                [0.22, 0.25, 0.30],
+                make_transform(cpos, cyaw, 0.0, 0.0, Vec3::new(2.12, 0.72, 1.05)),
+                [0.20, 0.23, 0.28],
                 1.0,
-                [0.04, 0.08, 0.12],
-                0.18,
-                0.34,
-                0.58,
+                [0.04, 0.07, 0.11],
+                0.16,
+                0.28,
+                0.65,
                 0.0,
                 false,
                 TEX_ENAMEL,
@@ -2550,15 +2615,15 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
             ),
             false,
         );
-        // Backlit cyan/amber console edge light strip under the walnut desktop
+        // Backlit cyan console edge strip along the inward wrist lip
         batches.push(
             MeshKind::Box,
             inst(
-                make_transform(cpos + Vec3::new(0.0, 0.115, 0.49), cyaw, 0.0, 0.0, Vec3::new(1.96, 0.022, 0.02)),
-                [0.24, 0.82, 1.0],
+                make_transform(cpos + Vec3::new(in_x * 0.48, 0.10, in_z * 0.48), cyaw, 0.0, 0.0, Vec3::new(1.92, 0.022, 0.02)),
+                [0.22, 0.80, 1.0],
                 1.0,
-                [0.24, 0.85, 1.0],
-                1.45,
+                [0.22, 0.85, 1.0],
+                1.6,
                 0.15,
                 0.0,
                 0.0,
@@ -2566,15 +2631,15 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
             ),
             false,
         );
-        // Warm walnut wrist-rest worktop trim strip
+        // Warm walnut wrist-rest worktop strip
         batches.push(
             MeshKind::ChamferBox,
             inst_tex(
-                make_transform(cpos + Vec3::new(0.0, 0.16, 0.18), cyaw, 0.0, 0.0, Vec3::new(2.12, 0.05, 0.62)),
+                make_transform(cpos + Vec3::new(in_x * 0.16, 0.14, in_z * 0.16), cyaw, 0.0, 0.0, Vec3::new(2.06, 0.045, 0.56)),
                 [0.54, 0.38, 0.26],
                 1.0,
                 [0.06, 0.04, 0.02],
-                0.12,
+                0.10,
                 0.42,
                 0.05,
                 0.0,
@@ -2585,86 +2650,79 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
             ),
             false,
         );
-    }
 
-    // Sleek 3D iMac Yosemite ATC Monitors centered cleanly on each DeskConsole bay
-    for mx in [-2.40_f32, 0.0, 2.40] {
-        let myaw = mx * -5.2;
-        let cz = -4.55 + mx.abs() * 0.11;
-        // Aluminum L-stand column
+        // Low-profile 27" brushed-aluminum iMac Yosemite monitor seated along outer rim so sightlines down to airfield are wide open
+        let mon_r = edge_r + 0.16;
+        let mp = origin + Vec3::new(dir_x * mon_r, 0.0, dir_z * mon_r);
         batches.push(
             MeshKind::Cylinder,
             inst(
-                make_transform(origin + Vec3::new(mx, 0.935, cz - 0.035), myaw, -6.0, 0.0, Vec3::new(0.11, 0.24, 0.07)),
+                make_transform(mp + Vec3::new(-in_x * 0.03, 0.82, -in_z * 0.03), cyaw, -6.0, 0.0, Vec3::new(0.10, 0.21, 0.06)),
                 [0.82, 0.84, 0.88],
                 1.0,
                 [0.0, 0.0, 0.0],
                 0.0,
-                0.20,
-                0.88,
+                0.18,
+                0.90,
                 0.0,
                 false,
             ),
             false,
         );
-        // Beveled aluminum base foot (resting flush on DeskConsole rear shelf y=0.825)
         batches.push(
             MeshKind::ChamferBox,
             inst(
-                make_transform(origin + Vec3::new(mx, 0.835, cz + 0.03), myaw, 0.0, 0.0, Vec3::new(0.24, 0.018, 0.18)),
+                make_transform(mp + Vec3::new(in_x * 0.03, 0.755, in_z * 0.03), cyaw, 0.0, 0.0, Vec3::new(0.22, 0.016, 0.16)),
                 [0.82, 0.84, 0.88],
                 1.0,
                 [0.0, 0.0, 0.0],
                 0.0,
-                0.20,
-                0.88,
+                0.18,
+                0.90,
                 0.0,
                 false,
             ),
             false,
         );
-        // Chamfered glossy black display bezel backing
         batches.push(
             MeshKind::ChamferBox,
             inst(
-                make_transform(origin + Vec3::new(mx, 1.105, cz), myaw, -10.0, 0.0, Vec3::new(0.86, 0.49, 0.04)),
+                make_transform(mp + Vec3::new(0.0, 0.99, 0.0), cyaw, -10.0, 0.0, Vec3::new(0.84, 0.45, 0.036)),
                 [0.07, 0.08, 0.10],
                 1.0,
                 [0.0, 0.0, 0.0],
                 0.0,
-                0.12,
-                0.72,
+                0.10,
+                0.76,
                 0.0,
                 false,
             ),
             false,
         );
-        // Brushed aluminum iMac chin strip
         batches.push(
             MeshKind::ChamferBox,
             inst(
-                make_transform(origin + Vec3::new(mx, 0.885, cz + 0.04), myaw, -10.0, 0.0, Vec3::new(0.85, 0.07, 0.045)),
+                make_transform(mp + Vec3::new(in_x * 0.035, 0.79, in_z * 0.035), cyaw, -10.0, 0.0, Vec3::new(0.83, 0.06, 0.04)),
                 [0.84, 0.86, 0.90],
                 1.0,
                 [0.0, 0.0, 0.0],
                 0.0,
-                0.20,
-                0.88,
+                0.18,
+                0.90,
                 0.0,
                 false,
             ),
             false,
         );
-        // Live Yosemite + STARS Radar Display Panel (Layer 8!)
         batches.push(
             MeshKind::Box,
             inst_tex(
-                make_transform(origin + Vec3::new(mx, 1.125, cz + 0.025), myaw, -10.0, 0.0, Vec3::new(0.79, 0.41, 0.018)),
+                make_transform(mp + Vec3::new(in_x * 0.024, 1.005, in_z * 0.024), cyaw, -10.0, 0.0, Vec3::new(0.77, 0.38, 0.016)),
                 [0.95, 0.97, 1.0],
                 1.0,
-                [0.10, 0.25, 0.42],
-                0.38,
-                0.06,
+                [0.10, 0.26, 0.44],
+                0.42,
+                0.05,
                 0.40,
                 0.0,
                 false,
@@ -2674,17 +2732,16 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
             ),
             false,
         );
-        // Beveled aluminum wireless keyboard on desk
         batches.push(
             MeshKind::ChamferBox,
             inst(
-                make_transform(origin + Vec3::new(mx, 0.635, cz + 0.37), myaw, 4.0, 0.0, Vec3::new(0.38, 0.022, 0.13)),
+                make_transform(mp + Vec3::new(in_x * 0.34, 0.56, in_z * 0.34), cyaw, 4.0, 0.0, Vec3::new(0.36, 0.02, 0.12)),
                 [0.86, 0.88, 0.91],
                 1.0,
                 [0.0, 0.0, 0.0],
                 0.0,
-                0.24,
-                0.78,
+                0.22,
+                0.80,
                 0.0,
                 false,
             ),
@@ -2692,12 +2749,12 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         );
     }
 
-    // Sculpted Ergonomic Task Chair
+    // Sculpted Ergonomic Task Chair behind center bay
     let chair_yaw = if sim.tower.seated_in_chair { sim.tower.yaw_deg + sim.tower.chair_spin_deg } else { 0.0 };
     batches.push(
         MeshKind::OfficeChair,
         inst_tex(
-            make_transform(origin + Vec3::new(0.0, 0.52, -3.15), chair_yaw, 0.0, 0.0, Vec3::new(0.70, 1.04, 0.70)),
+            make_transform(origin + Vec3::new(0.0, 0.50, -(edge_r - 1.15)), chair_yaw, 0.0, 0.0, Vec3::new(0.68, 1.0, 0.68)),
             [0.20, 0.23, 0.28],
             1.0,
             [0.04, 0.04, 0.05],
@@ -2714,10 +2771,12 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
     );
 
     // Cozy Walnut Coffee Counter, Espresso Machine + Rising Steam Puffs & Pink Donut Box!
+    let coffee_x = -r * 0.38;
+    let coffee_z = r * 0.34;
     batches.push(
         MeshKind::ChamferBox,
         inst_tex(
-            make_transform(origin + Vec3::new(-3.8, 0.52, 2.3), 0.0, 0.0, 0.0, Vec3::new(2.2, 0.95, 0.9)),
+            make_transform(origin + Vec3::new(coffee_x, 0.52, coffee_z), 0.0, 0.0, 0.0, Vec3::new(2.2, 0.95, 0.9)),
             [0.56, 0.40, 0.26],
             1.0,
             [0.10, 0.07, 0.04],
@@ -2736,7 +2795,7 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
     batches.push(
         MeshKind::Box,
         inst_tex(
-            make_transform(origin + Vec3::new(-4.2, 1.25, 2.2), 0.0, 0.0, 0.0, Vec3::new(0.55, 0.62, 0.48)),
+            make_transform(origin + Vec3::new(-r * 0.42, 1.25, coffee_z), 0.0, 0.0, 0.0, Vec3::new(0.55, 0.62, 0.48)),
             [0.74, 0.76, 0.80],
             1.0,
             [1.0, 0.45, 0.08],
@@ -2757,7 +2816,7 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
             batches.push(
                 MeshKind::Dome,
                 inst(
-                    make_transform(origin + Vec3::new(-4.2, 1.6 + rise, 2.2), 0.0, 0.0, 0.0, Vec3::new(0.16, 0.16, 0.16)),
+                    make_transform(origin + Vec3::new(-r * 0.42, 1.6 + rise, coffee_z), 0.0, 0.0, 0.0, Vec3::new(0.16, 0.16, 0.16)),
                     [0.95, 0.96, 0.98],
                     0.45 * (1.0 - rise),
                     [0.9, 0.9, 0.95],
@@ -2774,7 +2833,7 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
     batches.push(
         MeshKind::Box,
         inst(
-            make_transform(origin + Vec3::new(-3.3, 1.06, 2.4), 12.0, 0.0, 0.0, Vec3::new(0.52, 0.16, 0.42)),
+            make_transform(origin + Vec3::new(-r * 0.30, 1.06, coffee_z + 0.12), 12.0, 0.0, 0.0, Vec3::new(0.52, 0.16, 0.42)),
             [0.96, 0.62, 0.74],
             1.0,
             [0.0, 0.0, 0.0],
@@ -2789,10 +2848,11 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
 
     // Elevator Shaft & Sliding Doors
     let slide = sim.tower.elevator_door_open * 0.72;
+    let elev_z = r * 0.46;
     batches.push(
         MeshKind::Box,
         inst_tex(
-            make_transform(origin + Vec3::new(-0.55 - slide, 1.25, 5.2), 0.0, 0.0, 0.0, Vec3::new(0.95, 2.4, 0.14)),
+            make_transform(origin + Vec3::new(-0.55 - slide, 1.25, elev_z), 0.0, 0.0, 0.0, Vec3::new(0.95, 2.4, 0.14)),
             [0.64, 0.68, 0.74],
             1.0,
             [0.0, 0.0, 0.0],
@@ -2810,7 +2870,7 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
     batches.push(
         MeshKind::Box,
         inst_tex(
-            make_transform(origin + Vec3::new(0.55 + slide, 1.25, 5.2), 0.0, 0.0, 0.0, Vec3::new(0.95, 2.4, 0.14)),
+            make_transform(origin + Vec3::new(0.55 + slide, 1.25, elev_z), 0.0, 0.0, 0.0, Vec3::new(0.95, 2.4, 0.14)),
             [0.64, 0.68, 0.74],
             1.0,
             [0.0, 0.0, 0.0],
@@ -2826,11 +2886,11 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         false,
     );
 
-    // Binoculars, Light Gun, Multi-Frond Fern (flush on desk surfaces without bezel clipping)
+    // Binoculars, Light Gun, Multi-Frond Fern seated cleanly along the perimeter console bays
     batches.push(
         MeshKind::Cylinder,
         inst(
-            make_transform(origin + Vec3::new(2.90, 0.90, -4.35), 0.0, 82.0, 0.0, Vec3::new(0.22, 0.40, 0.22)),
+            make_transform(origin + Vec3::new(edge_r * 0.48, 0.78, -edge_r * 0.87), -29.0, 82.0, 0.0, Vec3::new(0.22, 0.40, 0.22)),
             [0.14, 0.15, 0.18],
             1.0,
             [0.0, 0.0, 0.0],
@@ -2850,7 +2910,7 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
     batches.push(
         MeshKind::Cylinder,
         inst(
-            make_transform(origin + Vec3::new(-2.85, 0.69, -4.05), 18.0, 88.0, 0.0, Vec3::new(0.10, 0.34, 0.10)),
+            make_transform(origin + Vec3::new(-edge_r * 0.48, 0.68, -edge_r * 0.87), 29.0, 88.0, 0.0, Vec3::new(0.10, 0.34, 0.10)),
             [0.24, 0.25, 0.28],
             1.0,
             lg_col,
@@ -2862,11 +2922,13 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         ),
         false,
     );
-    // Detailed Multi-Frond Potted Fern (seated cleanly on walnut center bay corner y=0.625)
+    // Detailed Multi-Frond Potted Fern on left edge of center perimeter console
+    let fern_x = -1.25_f32;
+    let fern_z = -edge_r + 0.15;
     batches.push(
         MeshKind::Cylinder,
         inst_tex(
-            make_transform(origin + Vec3::new(-0.88, 0.735, -4.12), 0.0, 0.0, 0.0, Vec3::new(0.24, 0.22, 0.24)),
+            make_transform(origin + Vec3::new(fern_x, 0.675, fern_z), 0.0, 0.0, 0.0, Vec3::new(0.24, 0.22, 0.24)),
             [0.68, 0.34, 0.20],
             1.0,
             [0.0, 0.0, 0.0],
@@ -2884,7 +2946,7 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
     batches.push(
         MeshKind::Cylinder,
         inst(
-            make_transform(origin + Vec3::new(-0.88, 0.845, -4.12), 0.0, 0.0, 0.0, Vec3::new(0.21, 0.03, 0.21)),
+            make_transform(origin + Vec3::new(fern_x, 0.785, fern_z), 0.0, 0.0, 0.0, Vec3::new(0.21, 0.03, 0.21)),
             [0.20, 0.14, 0.10],
             1.0,
             [0.0, 0.0, 0.0],
@@ -2899,13 +2961,13 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
     for f in 0..10 {
         let ang = (f as f32 / 10.0) * std::f32::consts::TAU;
         let tilt = 28.0 + ((f % 3) as f32) * 14.0;
-        let fx = -0.88 + ang.sin() * 0.11;
-        let fz = -4.12 - ang.cos() * 0.11;
+        let fx = fern_x + ang.sin() * 0.11;
+        let fz = fern_z - ang.cos() * 0.11;
         let leaf_col = if f % 2 == 0 { [0.16, 0.48, 0.20] } else { [0.22, 0.56, 0.26] };
         batches.push(
             MeshKind::SweptWing,
             inst_tex(
-                make_transform(origin + Vec3::new(fx, 0.94 + ((f % 2) as f32) * 0.05, fz), ang.to_degrees(), tilt, 0.0, Vec3::new(0.14, 0.04, 0.30)),
+                make_transform(origin + Vec3::new(fx, 0.88 + ((f % 2) as f32) * 0.05, fz), ang.to_degrees(), tilt, 0.0, Vec3::new(0.14, 0.04, 0.30)),
                 leaf_col,
                 1.0,
                 [0.0, 0.0, 0.0],
@@ -2925,7 +2987,7 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
     batches.push(
         MeshKind::Box,
         inst(
-            make_transform(origin + Vec3::new(4.0, 1.4, 2.2), 0.0, 0.0, 0.0, Vec3::new(0.36, 0.48, 0.22)),
+            make_transform(origin + Vec3::new(r * 0.42, 1.4, r * 0.32), 0.0, 0.0, 0.0, Vec3::new(0.36, 0.48, 0.22)),
             [0.88, 0.12, 0.12],
             1.0,
             [1.0, 0.1, 0.1],
@@ -3248,7 +3310,7 @@ fn push_aircraft(batches: &mut SceneBatches, ac: &Aircraft, time_s: f32, night: 
         );
     }
 
-    // Fuselage with Panel Seams & Cabin Window Strip!
+    // Glossy Clearcoat Fuselage with Panel Seams & Cabin Window Strip!
     batches.push(
         MeshKind::Fuselage,
         inst_tex(
@@ -3257,8 +3319,8 @@ fn push_aircraft(batches: &mut SceneBatches, ac: &Aircraft, time_s: f32, night: 
             1.0,
             [0.0, 0.0, 0.0],
             0.0,
-            0.24,
-            0.52,
+            0.14,
+            0.34,
             0.0,
             false,
             TEX_FUSELAGE,
@@ -3344,18 +3406,19 @@ fn push_aircraft(batches: &mut SceneBatches, ac: &Aircraft, time_s: f32, night: 
         false,
     );
 
-    // Wingtip Nav Lights mounted at the sculpted SweptWing sharklet tips!
+    // Wingtip Nav Lights + Blazing Wingtip Strobe Flashes mounted at the sculpted SweptWing tips!
+    let strobe_flash = if ((time_s * 2.2 + ac.id as f32 * 0.7).fract()) < 0.14 { 5.5 } else { 0.0 };
     for side in [-1.0f32, 1.0] {
         let tip = root + Vec3::new(rx * (span * 0.50 * side) - fx * (len * 0.11), diam * 0.25, rz * (span * 0.50 * side) - fz * (len * 0.11));
         let nav_col = if side < 0.0 { [1.0, 0.12, 0.12] } else { [0.12, 1.0, 0.32] };
         batches.push(
             MeshKind::Dome,
             inst(
-                make_transform(tip, 0.0, 0.0, 0.0, Vec3::new(0.50, 0.45, 0.50)),
+                make_transform(tip, 0.0, 0.0, 0.0, Vec3::new(0.55, 0.50, 0.55)),
                 nav_col,
                 1.0,
                 nav_col,
-                1.5 + night * 0.8,
+                2.2 + night * 1.4,
                 0.15,
                 0.0,
                 0.0,
@@ -3363,6 +3426,23 @@ fn push_aircraft(batches: &mut SceneBatches, ac: &Aircraft, time_s: f32, night: 
             ),
             false,
         );
+        if strobe_flash > 0.1 {
+            batches.push(
+                MeshKind::Dome,
+                inst(
+                    make_transform(tip + Vec3::new(0.0, 0.25, 0.0), 0.0, 0.0, 0.0, Vec3::new(0.95, 0.95, 0.95)),
+                    [1.0, 0.99, 0.95],
+                    1.0,
+                    [1.0, 0.99, 0.95],
+                    strobe_flash,
+                    0.1,
+                    0.0,
+                    0.0,
+                    true,
+                ),
+                false,
+            );
+        }
     }
 
     // Sculpted High-Bypass Turbofan Engine Nacelles (-Z intake spinner -> +Z exhaust) + Landing Gear
@@ -3440,51 +3520,82 @@ fn push_aircraft(batches: &mut SceneBatches, ac: &Aircraft, time_s: f32, night: 
         );
     }
 
-    if ac.beacon_flash > 0.75 {
-        batches.push(
-            MeshKind::Box,
-            inst(
-                make_transform(root + Vec3::new(0.0, diam * 0.65, 0.0), 0.0, 0.0, 0.0, Vec3::new(0.9, 0.9, 0.9)),
-                [1.0, 0.15, 0.12],
-                1.0,
-                [1.0, 0.15, 0.10],
-                2.0,
-                0.2,
-                0.0,
-                0.0,
-                true,
-            ),
-            false,
-        );
+    if ac.beacon_flash > 0.65 {
+        for &by in &[diam * 0.68, -diam * 0.54] {
+            batches.push(
+                MeshKind::Dome,
+                inst(
+                    make_transform(root + Vec3::new(0.0, by, 0.0), 0.0, 0.0, 0.0, Vec3::new(1.05, 1.05, 1.05)),
+                    [1.0, 0.14, 0.10],
+                    1.0,
+                    [1.0, 0.14, 0.10],
+                    4.8,
+                    0.15,
+                    0.0,
+                    0.0,
+                    true,
+                ),
+                false,
+            );
+        }
     }
     if ac.landing_lights {
         let nose = root + Vec3::new(fx * (len * 0.48), -0.3, fz * (len * 0.48));
-        batches.push(
-            MeshKind::Box,
-            inst(
-                make_transform(nose, 0.0, 0.0, 0.0, Vec3::new(1.4, 1.1, 1.4)),
-                [1.0, 0.98, 0.88],
-                1.0,
-                [1.0, 0.96, 0.82],
-                2.2,
-                0.2,
-                0.0,
-                0.0,
-                true,
-            ),
-            false,
-        );
-        // Volumetric-look landing light beam cone!
-        if night > 0.15 {
+        // Blazing HDR Nose + Wing-Root Landing Headlights
+        for lp in [
+            nose,
+            root + Vec3::new(rx * span * 0.14 + fx * len * 0.06, -diam * 0.25, rz * span * 0.14 + fz * len * 0.06),
+            root + Vec3::new(-rx * span * 0.14 + fx * len * 0.06, -diam * 0.25, -rz * span * 0.14 + fz * len * 0.06),
+        ] {
+            batches.push(
+                MeshKind::Dome,
+                inst(
+                    make_transform(lp, 0.0, 0.0, 0.0, Vec3::new(1.5, 1.2, 1.5)),
+                    [1.0, 0.98, 0.90],
+                    1.0,
+                    [1.0, 0.97, 0.85],
+                    5.5,
+                    0.1,
+                    0.0,
+                    0.0,
+                    true,
+                ),
+                false,
+            );
+        }
+        // Subtle volumetric landing light beam cone in dusk/night OR when airborne
+        if night > 0.02 || ac.pos[1] > 5.0 {
+            let beam_alpha = (0.14 * night).max(0.06);
             batches.push(
                 MeshKind::Cone,
                 inst(
-                    make_transform(nose + Vec3::new(fx * 18.0, -2.5, fz * 18.0), ac.heading_deg, 96.0, 0.0, Vec3::new(7.5, 36.0, 7.5)),
+                    make_transform(nose + Vec3::new(fx * 22.0, -3.0, fz * 22.0), ac.heading_deg, 96.0, 0.0, Vec3::new(8.5, 44.0, 8.5)),
+                    [1.0, 0.96, 0.84],
+                    beam_alpha,
                     [1.0, 0.95, 0.80],
-                    0.14 * night,
-                    [1.0, 0.95, 0.78],
-                    0.45,
+                    0.85,
                     0.3,
+                    0.0,
+                    0.0,
+                    true,
+                ),
+                true,
+            );
+        }
+    }
+    // High-speed approach / climbout wingtip aerodynamic vapor trails so distant aircraft stand out in the sky!
+    if ac.pos[1] > 18.0 && ac.speed_kts > 110.0 {
+        for side in [-1.0_f32, 1.0] {
+            let trail_pos = root + Vec3::new(rx * (span * 0.48 * side) - fx * (len * 0.85), diam * 0.22, rz * (span * 0.48 * side) - fz * (len * 0.85));
+            batches.push(
+                MeshKind::Cylinder,
+                inst(
+                    make_transform(trail_pos, ac.heading_deg, ac.pitch_deg + 90.0, 0.0, Vec3::new(0.45, len * 1.4, 0.45)),
+                    [0.94, 0.97, 1.0],
+                    0.18,
+                    [0.94, 0.97, 1.0],
+                    0.25,
+                    0.6,
                     0.0,
                     0.0,
                     true,

@@ -235,8 +235,8 @@ pub fn spawn_aircraft<R: Rng>(
     if inbound {
         let hdg = rw.heading_deg;
         let rad = hdg.to_radians();
-        // Start 6.5 km back on final
-        let dist_m = 5400.0 + rng.gen_range(0.0..1800.0);
+        // Start 3.2–4.6 km back on final so traffic is clearly visible approaching in the 3D sky
+        let dist_m = 3200.0 + rng.gen_range(0.0..1400.0);
         let approach_hdg = if rw.curved_approach {
             // Kai Tak IGS 13: approach from northwest/west (heading ~89 deg) before 47 deg right turn!
             (hdg - 47.0 + 360.0) % 360.0

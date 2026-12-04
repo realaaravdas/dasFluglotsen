@@ -36,8 +36,8 @@ fn fs_bloom_extract(in: PostOut) -> @location(0) vec4<f32> {
     let c = (c0 + c1 + c2 + c3) * 0.25;
 
     let lum = max(c.r, max(c.g, c.b));
-    let threshold = 1.05;
-    let knee = 0.45;
+    let threshold = 1.15;
+    let knee = 0.35;
     let rq = clamp(lum - threshold + knee, 0.0, 2.0 * knee);
     let soft = (rq * rq) / max(4.0 * knee, 0.0001);
     let weight = max(soft, lum - threshold) / max(lum, 0.0001);
@@ -84,18 +84,29 @@ fn interleaved_gradient_noise(frag_xy: vec2<f32>) -> f32 {
 
 @fragment
 fn fs_composite(in: PostOut) -> @location(0) vec4<f32> {
-    let scene_hdr = textureSampleLevel(t_hdr, s_linear, in.uv, 0.0).rgb;
-    let bloom = textureSampleLevel(t_bloom, s_linear, in.uv, 0.0).rgb;
+    let dims = vec2<f32>(textureDimensions(t_hdr));
+    let px = 1.0 / max(dims, vec2<f32>(1.0));
 
-    var col = (scene_hdr + bloom * 0.44) * 1.12;
+    let c_center = textureSampleLevel(t_hdr, s_linear, in.uv, 0.0).rgb;
+    let c_n = textureSampleLevel(t_hdr, s_linear, in.uv + vec2<f32>(0.0, -px.y), 0.0).rgb;
+    let c_s = textureSampleLevel(t_hdr, s_linear, in.uv + vec2<f32>(0.0,  px.y), 0.0).rgb;
+    let c_w = textureSampleLevel(t_hdr, s_linear, in.uv + vec2<f32>(-px.x, 0.0), 0.0).rgb;
+    let c_e = textureSampleLevel(t_hdr, s_linear, in.uv + vec2<f32>( px.x, 0.0), 0.0).rgb;
+    // 5-tap Contrast Adaptive Sharpening (CAS-lite) before tone mapping
+    let avg_nbr = (c_n + c_s + c_w + c_e) * 0.25;
+    let sharp = max(c_center + (c_center - avg_nbr) * 0.36, vec3<f32>(0.0));
+
+    let bloom = textureSampleLevel(t_bloom, s_linear, in.uv, 0.0).rgb;
+    var col = (sharp + bloom * 0.40) * 1.10;
 
     // Subtle cinematic peripheral lens vignette
     let dist_center = length((in.uv - vec2<f32>(0.5)) * vec2<f32>(1.18, 1.0));
-    let vig = 1.0 - smoothstep(0.55, 1.38, dist_center) * 0.24;
+    let vig = 1.0 - smoothstep(0.58, 1.40, dist_center) * 0.22;
     col *= vig;
 
     var ldr = aces_filmic(col);
-    // Subtle micro-dither prevents 8-bit banding in sunset sky gradients
+    // Subtle cinematic micro-contrast curve + 8-bit gradient dithering
+    ldr = clamp(mix(ldr, ldr * ldr * (3.0 - 2.0 * ldr), 0.18), vec3<f32>(0.0), vec3<f32>(1.0));
     let dither = (interleaved_gradient_noise(in.clip_pos.xy) - 0.5) / 255.0;
     ldr = clamp(ldr + vec3<f32>(dither), vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(ldr, 1.0);

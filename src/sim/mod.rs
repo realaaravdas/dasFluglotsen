@@ -164,27 +164,77 @@ impl Simulation {
         self.ground.init_for_airport(ap, &mut self.rng);
         self.env.init_for_airport(ap);
         self.tower = TowerSim::default();
+        let active_r = ap.towers[self.state.current_tower_idx % ap.towers.len()].cab_radius_m;
+        self.tower.sync_to_cab_radius(active_r);
 
-        // Populate initial lively traffic: 2 inbound + 2 parked at gates
+        // Populate initial lively traffic: 1 Close Final + 1 Mid Approach + 1 Active Taxiing + 3 Parked Jets
         let gates: Vec<_> = ap.gate_nodes().map(|n| n.id.to_string()).collect();
-        for i in 0..2 {
-            let gid = gates[i % gates.len()].clone();
-            let rw = i % ap.runways.len();
-            let ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, true, rw, gid);
+
+        // 1. Close Final Approach (1,350 m from threshold, clearly descending in sight!)
+        {
+            let gid = gates[0].clone();
+            let rw_idx = 0usize;
+            let rw = &ap.runways[rw_idx % ap.runways.len()];
+            let (a_pt, _) = ap.runway_endpoints(rw);
+            let mut ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, true, rw_idx, gid);
+            let app_hdg = if rw.curved_approach { (rw.heading_deg - 47.0 + 360.0) % 360.0 } else { rw.heading_deg };
+            let app_rad = app_hdg.to_radians();
+            let dist_m = 1350.0_f32;
+            ac.phase = FlightPhase::FinalApproach;
+            ac.heading_deg = app_hdg;
+            ac.pos[0] = a_pt[0] - app_rad.sin() * dist_m;
+            ac.pos[2] = a_pt[1] + app_rad.cos() * dist_m;
+            ac.pos[1] = (dist_m * rw.steep_approach_deg.to_radians().tan()).max(95.0);
+            ac.target_altitude_m = ac.pos[1];
+            ac.speed_kts = ac.aircraft_type.approach_speed_kts() + 8.0;
+            ac.cleared_to_land = false;
             self.next_ac_id += 1;
             self.aircraft.push(ac);
         }
-        for i in 0..2 {
+
+        // 2. Mid Inbound Approach
+        {
+            let gid = gates[1 % gates.len()].clone();
+            let rw_idx = 1 % ap.runways.len();
+            let ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, true, rw_idx, gid);
+            self.next_ac_id += 1;
+            self.aircraft.push(ac);
+        }
+
+        // 3. Active Taxiing Departure moving along visible apron/taxiway toward Runway 0
+        {
+            let gid = gates[2 % gates.len()].clone();
+            let mut ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, false, 0, gid.clone());
+            let rw = &ap.runways[0];
+            let route = find_taxi_path(ap, &gid, rw.node_a);
+            if route.len() >= 2 {
+                ac.phase = FlightPhase::TaxiToRunway;
+                ac.taxi_route = route;
+                ac.taxi_step = 1;
+                ac.speed_kts = 16.0;
+                ac.cleared_for_takeoff = false;
+                if let Some(n1) = ap.taxi_nodes.iter().find(|n| n.id == ac.taxi_route[1]) {
+                    ac.heading_deg = heading_to([ac.pos[0], ac.pos[2]], n1.pos);
+                    ac.current_taxiway = taxiway_label_between(ap, &ac.taxi_route[0], n1.id).to_string();
+                }
+            }
+            self.next_ac_id += 1;
+            self.aircraft.push(ac);
+        }
+
+        // 4..6. Parked Airliners at Gates around the Terminal Concourses
+        for i in 0..3 {
             let gid = gates[(i + 1) % gates.len()].clone();
             let rw = i % ap.runways.len();
             let mut ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, false, rw, gid);
+            ac.turnaround_timer_s = 10.0 + i as f32 * 8.0;
             if self.state.weather == WeatherType::Snow {
                 ac.needs_deice = !ap.deice_nodes().next().is_none();
             }
             self.next_ac_id += 1;
             self.aircraft.push(ac);
         }
-        self.spawn_timer_s = 7.0;
+        self.spawn_timer_s = 6.0;
     }
 
     pub fn start_story(&mut self) {

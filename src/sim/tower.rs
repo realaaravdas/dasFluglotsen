@@ -206,15 +206,15 @@ impl Default for TowerSim {
         ];
 
         Self {
-            player_local_pos: [0.0, 1.68, -1.8],
+            player_local_pos: [0.0, 1.68, -2.0],
             yaw_deg: 0.0,
-            pitch_deg: -9.5,
+            pitch_deg: -11.5,
             seated_in_chair: false,
             chair_spin_deg: 0.0,
             binoculars_zoom: false,
             computer_open: false,
             computer_zoom: 0.0,
-            blinds_tint: 0.12,
+            blinds_tint: 0.0,
             coffee_brewing_s: 0.0,
             elevator_door_open: 0.0,
             elevator_riding_s: 0.0,
@@ -243,14 +243,52 @@ impl Default for TowerSim {
 }
 
 impl TowerSim {
+    pub fn sync_to_cab_radius(&mut self, cab_radius: f32) {
+        let edge_r = (cab_radius * 0.84).max(4.4);
+        self.player_local_pos = [0.0, 1.68, -(edge_r - 2.35)];
+        self.pitch_deg = -11.5;
+
+        for item in &mut self.interactables {
+            item.local_pos = match item.id {
+                InteractableId::AtcComputer => [0.0, 1.02, -edge_r],
+                InteractableId::OfficeChair => [0.0, 0.7, -(edge_r - 1.15)],
+                InteractableId::Binoculars => [edge_r * 0.48, 1.15, -edge_r * 0.87],
+                InteractableId::LightGun => [-edge_r * 0.48, 1.15, -edge_r * 0.87],
+                InteractableId::DeskPlant => [-1.25, 1.05, -edge_r + 0.15],
+                InteractableId::PaperAirplane => [1.25, 1.02, -edge_r + 0.15],
+                InteractableId::StickyNotes => [-0.65, 1.08, -edge_r - 0.05],
+                InteractableId::Elevator => [0.0, 1.2, cab_radius * 0.46],
+                InteractableId::CoffeeMachine => [-cab_radius * 0.42, 1.1, cab_radius * 0.34],
+                InteractableId::DonutBox => [-cab_radius * 0.30, 1.05, cab_radius * 0.36],
+                InteractableId::EmergencyAlarm => [cab_radius * 0.42, 1.4, cab_radius * 0.32],
+                InteractableId::WindowBlinds => [edge_r * 0.82, 1.5, -edge_r * 0.45],
+                InteractableId::WallClock => [cab_radius * 0.25, 2.1, cab_radius * 0.42],
+                InteractableId::ShuttleCall => [-1.6, 1.25, cab_radius * 0.44],
+            };
+        }
+
+        if let Some(elena) = self.colleagues.get_mut(0) {
+            elena.base_pos = [-edge_r * 0.50, 0.0, -edge_r * 0.78];
+            elena.local_pos = elena.base_pos;
+        }
+        if let Some(marcus) = self.colleagues.get_mut(1) {
+            marcus.base_pos = [edge_r * 0.50, 0.0, -edge_r * 0.78];
+            marcus.local_pos = marcus.base_pos;
+        }
+        if let Some(supervisor) = self.colleagues.get_mut(2) {
+            supervisor.base_pos = [cab_radius * 0.24, 0.0, cab_radius * 0.16];
+            supervisor.local_pos = supervisor.base_pos;
+        }
+        self.paper_plane.local_pos = [1.25, 1.08, -edge_r + 0.15];
+    }
+
     pub fn start_tower_entry_cutscene(&mut self) {
         self.cutscene = CutsceneKind::TowerEntry;
         self.cutscene_t = 0.0;
         self.cutscene_duration = 5.5;
         self.elevator_door_open = 0.0;
-        self.player_local_pos = [0.0, 1.68, -1.8];
         self.yaw_deg = 0.0;
-        self.pitch_deg = -7.0;
+        self.pitch_deg = -10.5;
         self.computer_open = false;
     }
 
@@ -417,6 +455,7 @@ impl TowerSim {
                     }
                     if p >= 1.0 {
                         *current_tower_idx = self.shuttle_target_tower % ap.towers.len();
+                        self.sync_to_cab_radius(to_t.cab_radius_m);
                         self.cutscene = CutsceneKind::None;
                     }
                 }
@@ -486,8 +525,9 @@ impl TowerSim {
                 if self.computer_zoom > 0.001 {
                     let z = self.computer_zoom.clamp(0.0, 1.0);
                     let k = z * z * (3.0 - 2.0 * z);
-                    let pc_pos = [t.pos[0], cab_y + 1.11, t.pos[2] - 3.62];
-                    let pc_look = [t.pos[0], cab_y + 1.05, t.pos[2] - 4.55];
+                    let edge_r = (t.cab_radius_m * 0.84).max(4.4);
+                    let pc_pos = [t.pos[0], cab_y + 1.08, t.pos[2] - (edge_r - 0.88)];
+                    let pc_look = [t.pos[0], cab_y + 1.02, t.pos[2] - (edge_r + 0.05)];
                     let lerp3 = |a: [f32; 3], b: [f32; 3]| [
                         a[0] + (b[0] - a[0]) * k,
                         a[1] + (b[1] - a[1]) * k,

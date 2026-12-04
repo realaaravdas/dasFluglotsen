@@ -858,16 +858,18 @@ mod gpu {
             let view_proj = proj * view;
             let inv_view_proj = view_proj.inverse();
 
-            // Directional Sun Light View-Proj centered on active airfield
+            // Directional Sun Light View-Proj tightly centered around the active tower/terminals/runways
+            let active_tw = &ap.towers[sim.state.current_tower_idx % ap.towers.len()];
+            let tw_center = Vec3::new(active_tw.pos[0], 0.0, active_tw.pos[2]);
             let sun_dir = Vec3::from(sim.env.sun_dir).normalize_or_zero();
             let light_dir = if sun_dir.y > 0.08 { sun_dir } else { Vec3::new(0.45, 0.55, 0.45).normalize() };
-            let light_pos = light_dir * 1900.0;
-            let light_view = Mat4::look_at_rh(light_pos, Vec3::ZERO, Vec3::Y);
-            let light_proj = Mat4::orthographic_rh(-1300.0, 1300.0, -1300.0, 1300.0, 50.0, 4200.0);
+            let light_pos = tw_center + light_dir * 1650.0;
+            let light_view = Mat4::look_at_rh(light_pos, tw_center, Vec3::Y);
+            let light_proj = Mat4::orthographic_rh(-780.0, 780.0, -780.0, 780.0, 50.0, 3800.0);
             let light_view_proj = light_proj * light_view;
 
             let (fog_rgb, fog_density, wet) = match sim.state.weather {
-                WeatherType::Clear => ([0.66, 0.80, 0.94], 0.000055, 0.0),
+                WeatherType::Clear => ([0.66, 0.80, 0.94], 0.000018, 0.0),
                 WeatherType::Cloudy => ([0.58, 0.67, 0.77], 0.00014, 0.1),
                 WeatherType::Rain => ([0.36, 0.45, 0.56], 0.00038, 1.0),
                 WeatherType::Fog => ([0.74, 0.79, 0.84], 0.00125, 0.35),
@@ -882,7 +884,6 @@ mod gpu {
                 fog_rgb[2] * (1.0 - night * 0.68),
             ];
 
-            let active_tw = &ap.towers[sim.state.current_tower_idx % ap.towers.len()];
             let uniforms = Uniforms {
                 view_proj: view_proj.to_cols_array_2d(),
                 inv_view_proj: inv_view_proj.to_cols_array_2d(),
@@ -898,7 +899,7 @@ mod gpu {
                 ],
                 fog_color_density: [fog_col[0], fog_col[1], fog_col[2], fog_density],
                 env_params: [time_s, night, sim.env.aurora_strength, wet],
-                cab_light_pos: [active_tw.pos[0], active_tw.cab_height_m + 3.0, active_tw.pos[2] - 1.8, 18.0],
+                cab_light_pos: [active_tw.pos[0], active_tw.cab_height_m + 3.0, active_tw.pos[2] - 1.8, 11.5],
             };
             self.queue
                 .write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));

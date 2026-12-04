@@ -26,6 +26,8 @@ pub static US_AIRPORTS: &[AirportDef] = &[
             tnode!("G_C4", -340.0, 320.0, Gate, 284.0, false),
             tnode!("G_E8", -220.0, 230.0, Gate, 14.0, false),
             tnode!("G_G92", -110.0, 340.0, Gate, 104.0, false),
+            tnode!("G_G94", -125.0, 175.0, Gate, 14.0, false),
+            tnode!("G_F14", -495.0, 195.0, Gate, 14.0, false),
             tnode!("R_CARGO", -680.0, 60.0, RemoteStand, 14.0, true),
             tnode!("DEICE_1", -520.0, 120.0, DeIcePad, 104.0, false),
             tnode!("TW_A1", -480.0, 160.0, Taxi, 0.0, false),
@@ -46,6 +48,7 @@ pub static US_AIRPORTS: &[AirportDef] = &[
         ],
         taxi_edges: &[
             tedge!("G_B12", "TW_A1", "B"), tedge!("G_C4", "TW_A1", "C"), tedge!("G_E8", "TW_A2", "A"),
+            tedge!("G_G94", "TW_A2", "G"), tedge!("G_F14", "TW_A1", "F"),
             tedge!("G_G92", "TW_A2", "G"), tedge!("R_CARGO", "DEICE_1", "W"), tedge!("DEICE_1", "TW_A1", "A"),
             tedge!("TW_A1", "TW_A2", "A"), tedge!("TW_A1", "TW_C2", "A"), tedge!("TW_A2", "TW_B1", "B"),
             tedge!("TW_B1", "TW_B2", "B"), tedge!("TW_B2", "TW_C1", "C"),
@@ -57,6 +60,8 @@ pub static US_AIRPORTS: &[AirportDef] = &[
             tedge!("RW01R_A", "RW01R_B", "01R"), tedge!("RW01L_A", "RW01L_B", "01L"),
         ],
         terminals: &[
+            term!("Boarding Area G (Intl Pier)", -85.0, 125.0, 190.0, 26.0, 56.0, 14.0, Crescent, [0.76, 0.82, 0.88]),
+            term!("Boarding Area F (T3 Pier)", -525.0, 145.0, 195.0, 24.0, 54.0, 284.0, Concourse, [0.78, 0.83, 0.88]),
             term!("International Terminal", -190.0, 410.0, 260.0, 26.0, 90.0, 14.0, Crescent, [0.85, 0.88, 0.92]),
             term!("Terminal 2 & 3", -450.0, 350.0, 230.0, 22.0, 85.0, 284.0, Concourse, [0.82, 0.85, 0.89]),
         ],

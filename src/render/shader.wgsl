@@ -326,18 +326,18 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     let pmode = i32(in.material_params.z + 0.5);
     let unlit = in.material_params.w;
 
-    // Layer 3 active windows (dark mirrored curtain-wall glass + sparse warm/cool lit offices)
+    // Layer 3 active windows (dark mirrored curtain-wall glass by day, warm/cool illuminated offices at dusk/night)
     if layer_idx == 3 && tex_blend > 0.2 {
         let win_mask = tex_sample.a;
-        let night_boost = 0.32 + u.env_params.y * 2.15;
+        let night_boost = smoothstep(0.18, 0.75, u.env_params.y) * 2.4;
         let flicker = 0.92 + 0.08 * sin(u.env_params.x * 1.4 + in.world_pos.x * 0.07);
         emissive += tex_sample.rgb * win_mask * night_boost * flicker;
     }
 
     // Layer 5 aircraft cabin windows
     if layer_idx == 5 && tex_sample.a > 0.3 {
-        rough = 0.05;
-        emissive += vec3<f32>(1.0, 0.86, 0.58) * u.env_params.y * 0.45;
+        rough = 0.04;
+        emissive += vec3<f32>(1.0, 0.86, 0.58) * (0.25 + u.env_params.y * 0.65);
     }
 
     // Layer 8 crisp glowing STARS+ ATC monitor screen inside tower cab
@@ -355,15 +355,23 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         let g1 = fbm4(in.world_pos.xz * 0.006);
         let g2 = noise2d(in.world_pos.xz * 0.05);
         albedo *= (0.72 + g1 * 0.38 + g2 * 0.14);
-        // Subtle alpine slope darkening/rock strata on hills
         let slope_rock = clamp(1.0 - base_n.y, 0.0, 1.0);
         albedo = mix(albedo, albedo * vec3<f32>(0.82, 0.80, 0.78), smoothstep(0.18, 0.55, slope_rock));
     } else if pmode == 4 {
+        // 5-octave directional Gerstner-inspired ocean swell + capillary shimmer
         let t = u.env_params.x;
-        let wx = sin(in.world_pos.x * 0.11 + t * 1.4) * 0.07 + cos(in.world_pos.z * 0.19 - t * 1.9) * 0.06;
-        let wz = cos(in.world_pos.z * 0.13 + t * 1.2) * 0.07 + sin((in.world_pos.x + in.world_pos.z) * 0.07 - t * 1.6) * 0.06;
+        let p = in.world_pos.xz;
+        let wx = sin(p.x * 0.09 + p.y * 0.03 + t * 1.4) * 0.055
+            + cos(p.y * 0.17 - p.x * 0.06 - t * 1.9) * 0.045
+            + sin(p.x * 0.42 + t * 2.7) * 0.024
+            + cos((p.x + p.y) * 0.85 - t * 3.4) * 0.014;
+        let wz = cos(p.y * 0.11 - p.x * 0.04 + t * 1.2) * 0.055
+            + sin((p.x + p.y) * 0.08 - t * 1.7) * 0.045
+            + cos(p.y * 0.46 + t * 2.5) * 0.024
+            + sin((p.x - p.y) * 0.88 + t * 3.1) * 0.014;
         n = normalize(vec3<f32>(wx, 1.0, wz));
-        rough = 0.05;
+        albedo = vec3<f32>(0.014, 0.058, 0.11);
+        rough = 0.035;
     }
 
     let raw_ndotl = max(dot(n, l), 0.0);
@@ -371,25 +379,32 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
 
     var lit_color = albedo;
     if unlit < 0.5 {
-        // Pure physically-based direct + hemisphere sky/ground IBL + Fresnel sky reflections (no cartoonish stepping!)
-        let direct_diff = raw_ndotl * mix(0.24, 1.0, shadow);
+        // Energy-conserving Cook-Torrance PBR + Dual-Lobe Clearcoat + Analytical Sky/Sun IBL
+        let direct_diff = raw_ndotl * mix(0.20, 1.0, shadow);
 
         let hemi = 0.5 + 0.5 * n.y;
-        let sky_hemi = u.ambient_color.rgb * vec3<f32>(0.92, 1.02, 1.18);
-        let ground_bounce = u.ambient_color.rgb * vec3<f32>(0.62, 0.56, 0.50);
+        let sky_hemi = u.ambient_color.rgb * vec3<f32>(0.90, 1.02, 1.20);
+        let ground_bounce = u.ambient_color.rgb * vec3<f32>(0.54, 0.48, 0.44);
         let ambient = mix(ground_bounce, sky_hemi, hemi) * ao;
 
         let ndoth = max(dot(n, h), 0.0);
         let ndotv = max(dot(n, v), 0.001);
         let f0 = mix(vec3<f32>(0.04), albedo, metal);
-        let spec = ggx_spec(ndoth, ndotv, max(raw_ndotl, 0.001), rough, f0) * raw_ndotl * mix(0.15, 1.0, shadow);
+        let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - ndotv, 5.0);
+        let k_d = (vec3<f32>(1.0) - fresnel) * (1.0 - metal);
 
-        // Analytical Sky IBL specular reflection for glass, metal, ocean water, wet runways & chamfered edges
+        let base_spec = ggx_spec(ndoth, ndotv, max(raw_ndotl, 0.001), rough, f0);
+        let clearcoat = select(0.0, 0.42, rough < 0.25);
+        let cc_spec = ggx_spec(ndoth, ndotv, max(raw_ndotl, 0.001), 0.04, vec3<f32>(0.04)) * clearcoat;
+        let spec = (base_spec + cc_spec) * raw_ndotl * mix(0.15, 1.0, shadow);
+
+        // Analytical Sky & Sun IBL reflection + crisp golden sun glitter across water & glass
         let refl_dir = reflect(-v, n);
         let sky_refl = compute_sky_base(refl_dir, l, u.env_params.y);
-        let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - ndotv, 5.0);
-        let env_vis = pow(1.0 - rough, 2.0) * mix(0.28, 1.0, shadow * 0.5 + 0.5);
-        let ibl_spec = sky_refl * fresnel * env_vis * ao * (0.48 + metal * 0.65);
+        let sun_refl_pow = mix(180.0, 14.0, rough);
+        let sun_refl = u.sun_color.rgb * pow(max(dot(refl_dir, l), 0.0), sun_refl_pow) * mix(1.45, 0.06, rough);
+        let env_vis = pow(1.0 - rough, 1.8) * mix(0.32, 1.0, shadow * 0.5 + 0.5);
+        let ibl_spec = (sky_refl + sun_refl) * fresnel * env_vis * ao * (0.52 + metal * 0.68);
 
         // Warm practical point light inside tower cab
         var local_glow = vec3<f32>(0.0);
@@ -399,17 +414,17 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
             let att = pow(1.0 - cl_dist / max(u.cab_light_pos.w, 1.0), 1.8);
             let cl_dir = cl_vec / max(cl_dist, 0.001);
             let cl_ndotl = max(dot(n, cl_dir), 0.0) * 0.65 + 0.35;
-            local_glow = vec3<f32>(1.0, 0.80, 0.56) * att * cl_ndotl * 0.72 * ao;
+            local_glow = vec3<f32>(1.0, 0.80, 0.56) * att * cl_ndotl * 0.68 * ao;
         }
 
-        lit_color = albedo * (ambient + u.sun_color.rgb * direct_diff + local_glow)
+        lit_color = k_d * albedo * (ambient + u.sun_color.rgb * direct_diff + local_glow)
             + u.sun_color.rgb * spec
             + ibl_spec;
     }
 
     lit_color += emissive;
 
-    // Luminous Aerial Perspective & Distance Haze
+    // Luminous Aerial Perspective (crisp foreground, realistic distant mountain/skyline haze, never fogging cab glass!)
     let night = u.env_params.y;
     let sun_dot = max(dot(-v, l), 0.0);
     let twilight = clamp(1.0 - abs(l.y) * 2.4, 0.0, 1.0);
@@ -420,8 +435,11 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     );
     let fog_tint = mix(clear_haze, u.fog_color_density.rgb, clamp(u.fog_color_density.w * 1200.0, 0.0, 1.0));
     let fog_factor = 1.0 - exp(-dist * u.fog_color_density.w);
-    let aerial = smoothstep(320.0, 7200.0, dist) * 0.42;
-    let total_fog = clamp(fog_factor + aerial * (1.0 - fog_factor), 0.0, 0.92);
+    let aerial = smoothstep(1400.0, 14000.0, dist) * 0.25;
+    var total_fog = clamp(fog_factor + aerial * (1.0 - fog_factor), 0.0, 0.90);
+    if dist < 28.0 && in.base_color_alpha.a < 0.5 {
+        total_fog = 0.0;
+    }
 
     let out_rgb = mix(lit_color, fog_tint, total_fog);
     // Linear HDR radiance (bloomed + ACES tone-mapped in post.wgsl)

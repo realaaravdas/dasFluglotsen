@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>dasFluglotsen — First-Person WebGPU Air Traffic Control</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-  <link rel="stylesheet" href="./styles/yosemite.css?v=20261204c" />
+  <link rel="stylesheet" href="./styles/yosemite.css?v=20261204d" />
 </head>
 <body>
   <canvas id="gpu-canvas"></canvas>
@@ -182,6 +182,8 @@
 
   <!-- First-Person Control Tower HUD -->
   <section id="tower-hud" class="hidden">
+    <div id="world-ac-tags"></div>
+    <div id="world-atc-bar" class="hidden"></div>
     <div id="crosshair"></div>
     <div id="interact-prompt" class="hidden"></div>
 
@@ -421,6 +423,6 @@
   <!-- Captions / Subtitles Bar -->
   <div id="captions-container"></div>
 
-  <script type="module" src="./js/main.js?v=20261204c"></script>
+  <script type="module" src="./js/main.js?v=20261204d"></script>
 </body>
 </html>

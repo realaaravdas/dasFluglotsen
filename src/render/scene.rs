@@ -860,6 +860,46 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
         push_aircraft(batches, ac, time_s, night);
     }
 
+    // 12a. Active 3D Volumetric Tower Light Gun Signal Beam
+    if sim.tower.light_gun_flash_s > 0.0 {
+        let tw = &ap.towers[sim.state.current_tower_idx % ap.towers.len()];
+        let origin = Vec3::new(
+            tw.pos[0] + sim.tower.player_local_pos[0],
+            tw.cab_height_m + 1.55,
+            tw.pos[2] + sim.tower.player_local_pos[2],
+        );
+        let dir = if let Some(nordo) = sim.aircraft.iter().find(|a| a.emergency == EmergencyKind::RadioBlackout) {
+            (Vec3::from(nordo.pos) + Vec3::Y * 4.0 - origin).normalize_or_zero()
+        } else {
+            let yr = sim.tower.yaw_deg.to_radians();
+            let pr = sim.tower.pitch_deg.to_radians();
+            Vec3::new(yr.sin() * pr.cos(), pr.sin(), -yr.cos() * pr.cos()).normalize_or_zero()
+        };
+        let b_yaw = dir.x.atan2(-dir.z).to_degrees();
+        let b_pitch = dir.y.asin().to_degrees() + 90.0;
+        let b_col = match sim.tower.light_gun_color {
+            LightGunColor::Green => [0.16, 1.0, 0.36],
+            LightGunColor::Red => [1.0, 0.16, 0.14],
+            LightGunColor::White => [0.96, 0.98, 1.0],
+        };
+        let pulse = 0.72 + 0.28 * (time_s * 18.0).sin();
+        batches.push(
+            MeshKind::Cone,
+            inst(
+                make_transform(origin + dir * 130.0, b_yaw, b_pitch, 0.0, Vec3::new(14.0, 260.0, 14.0)),
+                b_col,
+                0.34 * pulse,
+                b_col,
+                4.5 * pulse,
+                0.2,
+                0.0,
+                0.0,
+                true,
+            ),
+            true,
+        );
+    }
+
     // 12b. Cutscene 3D Props (Airside Shuttle Van & Story Ending Heritage Formation)
     if let Some((van_pos, van_hdg)) = sim.tower.shuttle_van_pose(ap) {
         push_airside_shuttle_van(batches, van_pos, van_hdg, night, time_s);
@@ -5127,21 +5167,77 @@ fn push_aircraft(batches: &mut SceneBatches, ac: &Aircraft, time_s: f32, night: 
     }
 
     if ac.emergency == EmergencyKind::EngineFire {
-        let flame = 0.7 + 0.3 * (time_s * 16.0).sin();
+        let flame = 0.72 + 0.28 * (time_s * 18.0).sin();
+        let eng_pos = root + Vec3::new(rx * span * 0.22, -diam * 0.35, rz * span * 0.22);
         batches.push(
             MeshKind::Cone,
             inst(
-                make_transform(root + Vec3::new(rx * span * 0.22, -diam * 0.35, rz * span * 0.22), ac.heading_deg, -90.0, 0.0, Vec3::new(4.5, 16.0 * flame, 4.5)),
-                [1.0, 0.42, 0.08],
-                0.85,
-                [1.0, 0.45, 0.05],
-                2.2,
-                0.4,
+                make_transform(eng_pos, ac.heading_deg, -90.0, 0.0, Vec3::new(5.2, 20.0 * flame, 5.2)),
+                [1.0, 0.45, 0.06],
+                0.92,
+                [1.0, 0.52, 0.08],
+                6.8,
+                0.25,
                 0.0,
                 0.0,
                 true,
             ),
             true,
+        );
+        // Trailing dark smoke plume billowing from burning engine
+        for si in 1..=5 {
+            let back = si as f32 * 9.5 + (time_s * 4.0).fract() * 4.0;
+            let puff_pos = eng_pos - Vec3::new(fx * back, -(si as f32 * 2.2), fz * back);
+            let puff_r = 2.6 + si as f32 * 1.1;
+            batches.push(
+                MeshKind::Dome,
+                inst(
+                    make_transform(puff_pos, 0.0, 0.0, 0.0, Vec3::new(puff_r, puff_r * 0.85, puff_r)),
+                    [0.14, 0.14, 0.16],
+                    0.56 - si as f32 * 0.07,
+                    [0.25, 0.10, 0.03],
+                    if si == 1 { 0.8 } else { 0.0 },
+                    0.92,
+                    0.0,
+                    0.0,
+                    true,
+                ),
+                true,
+            );
+        }
+    } else if ac.emergency == EmergencyKind::GearMalfunction && ac.pos[1] < 4.5 && ac.speed_kts > 15.0 {
+        let spark = 0.6 + 0.4 * (time_s * 24.0).sin();
+        batches.push(
+            MeshKind::Cone,
+            inst(
+                make_transform(root + Vec3::new(-fx * (len * 0.2), -diam * 0.45, -fz * (len * 0.2)), ac.heading_deg, -82.0, 0.0, Vec3::new(4.8, 14.0 * spark, 4.8)),
+                [1.0, 0.72, 0.18],
+                0.85,
+                [1.0, 0.78, 0.22],
+                6.5,
+                0.2,
+                0.0,
+                0.0,
+                true,
+            ),
+            true,
+        );
+    } else if ac.emergency == EmergencyKind::RadioBlackout {
+        let nordo_pulse = if (time_s * 3.0).fract() < 0.4 { 4.8 } else { 1.0 };
+        batches.push(
+            MeshKind::Dome,
+            inst(
+                make_transform(root + Vec3::new(0.0, diam * 1.25, 0.0), 0.0, 0.0, 0.0, Vec3::new(2.8, 2.8, 2.8)),
+                [1.0, 0.22, 0.12],
+                0.9,
+                [1.0, 0.24, 0.12],
+                nordo_pulse,
+                0.2,
+                0.0,
+                0.0,
+                true,
+            ),
+            false,
         );
     }
 

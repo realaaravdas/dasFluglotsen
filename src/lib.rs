@@ -51,6 +51,7 @@ mod wasm_api {
         sim: Simulation,
         renderer: Renderer,
         elapsed_s: f32,
+        viewport_aspect: f32,
     }
 
     #[wasm_bindgen]
@@ -67,6 +68,7 @@ mod wasm_api {
                 .dyn_into::<web_sys::HtmlCanvasElement>()
                 .map_err(|_| JsValue::from_str("Element is not a canvas"))?;
 
+            let aspect = (canvas.width().max(1) as f32 / canvas.height().max(1) as f32).clamp(0.4, 4.0);
             let renderer = Renderer::new(canvas)
                 .await
                 .map_err(|e| JsValue::from_str(&e))?;
@@ -78,10 +80,12 @@ mod wasm_api {
                 sim,
                 renderer,
                 elapsed_s: 0.0,
+                viewport_aspect: aspect,
             })
         }
 
         pub fn resize(&mut self, width: u32, height: u32) {
+            self.viewport_aspect = (width.max(1) as f32 / height.max(1) as f32).clamp(0.4, 4.0);
             self.renderer.resize(width, height);
         }
 
@@ -159,6 +163,10 @@ mod wasm_api {
             self.sim.tower.start_tower_entry_cutscene();
         }
 
+        pub fn look_at_aircraft(&mut self, ac_id: u32) {
+            self.sim.look_at_aircraft(ac_id);
+        }
+
         pub fn trigger_story_ending_cutscene(&mut self) {
             self.sim.tower.start_story_ending_cutscene();
         }
@@ -218,7 +226,7 @@ mod wasm_api {
         }
 
         pub fn get_snapshot_json(&self) -> String {
-            serde_json::to_string(&self.sim.ui_snapshot()).unwrap_or_else(|_| "{}".to_string())
+            serde_json::to_string(&self.sim.ui_snapshot_with_aspect(self.viewport_aspect)).unwrap_or_else(|_| "{}".to_string())
         }
 
         pub fn get_airports_catalog_json(&self) -> String {

@@ -1,8 +1,8 @@
-import init, { DasFluglotsenEngine } from "../pkg/das_fluglotsen.js?v=20261204b";
-import { unlockAudio, toggleMute } from "./audio_sfx.js?v=20261204b";
-import { initAtcComputer, renderAtcComputer } from "./atc_computer.js?v=20261204b";
-import { renderCaptions } from "./captions.js?v=20261204b";
-import { initLandingUi, renderHud } from "./ui.js?v=20261204c";
+import init, { DasFluglotsenEngine } from "../pkg/das_fluglotsen.js?v=20261204d";
+import { unlockAudio, toggleMute } from "./audio_sfx.js?v=20261204d";
+import { initAtcComputer, renderAtcComputer } from "./atc_computer.js?v=20261204d";
+import { renderCaptions } from "./captions.js?v=20261204d";
+import { initLandingUi, renderHud } from "./ui.js?v=20261204d";
 
 const SAVE_STORAGE_KEY = "dasFluglotsen_autosave_v1";
 
@@ -114,6 +114,13 @@ async function bootstrap() {
       } else {
         engine.close_computer();
       }
+    } else if (e.code === "Digit1" || e.code === "Digit2") {
+      const idx = e.code === "Digit1" ? 0 : 1;
+      const bar = document.getElementById("world-atc-bar");
+      if (bar && !bar.classList.contains("hidden")) {
+        const btns = bar.querySelectorAll("[data-wcmd]");
+        if (btns[idx]) btns[idx].click();
+      }
     }
   });
 
@@ -170,7 +177,7 @@ async function bootstrap() {
     if (uiAccum >= 0.1) {
       uiAccum = 0;
       const snap = JSON.parse(engine.get_snapshot_json());
-      renderHud(snap);
+      renderHud(snap, engine);
       renderCaptions(snap);
       renderAtcComputer(engine, snap, airportsCatalog);
 

@@ -130,7 +130,9 @@ function renderLandingAirports(airportsCatalog) {
   });
 }
 
-export function renderHud(snap) {
+export function renderHud(snap, engine) {
+  if (engine) window.__engine = engine;
+  const eng = engine || window.__engine;
   // Menu bar
   document.getElementById("mb-airport").textContent = snap.airport_icao;
   document.getElementById("mb-backend").textContent = snap.backend_name || "WebGPU";
@@ -228,6 +230,9 @@ export function renderHud(snap) {
   document.getElementById("btn-hud-shuttle")?.classList.toggle("hidden", !snap.has_shuttle);
   document.getElementById("btn-hud-shoo")?.classList.toggle("hidden", snap.airport_icao !== "EDDI");
 
+  // 3D World Aircraft Spatial Callsign Tags & Direct Out-the-Window Clearance Bar
+  renderWorldAircraftOverlay(snap, eng, !snap.computer_open && !inCutscene);
+
   // Story Ending celebration popup (once when ending triggered)
   if (snap.story_ending_triggered && !window.__endingShown) {
     window.__endingShown = true;
@@ -241,4 +246,149 @@ export function renderHud(snap) {
       <div>Final Reputation: <strong>${Math.round(snap.reputation)}%</strong></div>
     `;
   }
+}
+
+let lastWorldAtcKey = "";
+
+function renderWorldAircraftOverlay(snap, engine, active) {
+  const tagsRoot = document.getElementById("world-ac-tags");
+  const barEl = document.getElementById("world-atc-bar");
+  if (!tagsRoot || !barEl) return;
+
+  if (!active) {
+    tagsRoot.innerHTML = "";
+    barEl.classList.add("hidden");
+    return;
+  }
+
+  const aircraft = snap.aircraft || [];
+  if (window.__selectedAcId == null || !aircraft.some((a) => a.id === window.__selectedAcId)) {
+    const prio = aircraft.find((a) => a.needs_action) || aircraft[0];
+    window.__selectedAcId = prio ? prio.id : null;
+  }
+
+  const seenIds = new Set();
+  for (const ac of aircraft) {
+    if (!ac.screen_pos) continue;
+    const [sx, sy] = ac.screen_pos;
+    if (sx < 0.03 || sx > 0.97 || sy < 0.08 || sy > 0.88) continue;
+
+    seenIds.add(String(ac.id));
+    let tag = tagsRoot.querySelector(`.world-ac-tag[data-ac-id="${ac.id}"]`);
+    if (!tag) {
+      tag = document.createElement("div");
+      tag.className = "world-ac-tag";
+      tag.dataset.acId = String(ac.id);
+      tag.innerHTML = `<div class="world-ac-tag-top"><span class="world-ac-dot"></span><span class="wac-cs"></span></div><div class="world-ac-sub"></div>`;
+      tag.addEventListener("click", (e) => {
+        e.stopPropagation();
+        window.__selectedAcId = ac.id;
+        lastWorldAtcKey = "";
+        if (engine) renderHud(JSON.parse(engine.get_snapshot_json()), engine);
+      });
+      tagsRoot.appendChild(tag);
+    }
+
+    const isSel = ac.id === window.__selectedAcId;
+    const isEmg = ac.emergency !== "None";
+    const isClr = ac.cleared_to_land || ac.cleared_for_takeoff || ac.cleared_line_up;
+    tag.classList.toggle("selected", isSel);
+    tag.classList.toggle("emergency", isEmg);
+    tag.classList.toggle("needs-action", !isEmg && ac.needs_action);
+    tag.classList.toggle("cleared", !isEmg && !ac.needs_action && isClr);
+
+    tag.style.left = `${(sx * 100).toFixed(2)}%`;
+    tag.style.top = `${(sy * 100).toFixed(2)}%`;
+    const csEl = tag.querySelector(".wac-cs");
+    const subEl = tag.querySelector(".world-ac-sub");
+    if (csEl) csEl.textContent = `${ac.callsign}${isEmg ? " 🚨" : ""}`;
+    if (subEl) {
+      const distKm = ac.dist_m ? `${(ac.dist_m / 1000).toFixed(1)}km` : "";
+      subEl.textContent = `${ac.phase} • ${ac.y_ft}ft • ${ac.speed_kts}kt • ${distKm}`;
+    }
+  }
+
+  for (const child of Array.from(tagsRoot.children)) {
+    if (!seenIds.has(child.dataset.acId)) {
+      child.remove();
+    }
+  }
+
+  const sel = aircraft.find((a) => a.id === window.__selectedAcId);
+  if (!sel || !engine) {
+    barEl.classList.add("hidden");
+    return;
+  }
+
+  barEl.classList.remove("hidden");
+  const key = `${sel.id}:${sel.phase}:${sel.cleared_to_land}:${sel.cleared_for_takeoff}:${sel.cleared_line_up}:${sel.emergency}:${sel.squawk}:${sel.needs_deice}:${sel.deiced}`;
+  if (key === lastWorldAtcKey) return;
+  lastWorldAtcKey = key;
+
+  const btns = [];
+  if (sel.phase === "InboundApproach" || sel.phase === "FinalApproach" || sel.phase === "GoAround") {
+    if (!sel.cleared_to_land) {
+      btns.push(`<button class="aqua-btn success small" data-wcmd="ClearLand">[1] Clear Land (${escapeHtml(sel.runway_name)})</button>`);
+    }
+    btns.push(`<button class="aqua-btn danger small" data-wcmd="GoAround">[2] Go Around</button>`);
+  }
+  if (sel.phase === "HoldShort") {
+    if (!sel.cleared_line_up) {
+      btns.push(`<button class="aqua-btn small" data-wcmd="LineUpAndWait">[1] Line Up & Wait</button>`);
+    }
+    if (!sel.cleared_for_takeoff) {
+      btns.push(`<button class="aqua-btn success small" data-wcmd="ClearTakeoff">[2] Clear Takeoff</button>`);
+    }
+  }
+  if (sel.phase === "LineUpAndWait" && !sel.cleared_for_takeoff) {
+    btns.push(`<button class="aqua-btn success small" data-wcmd="ClearTakeoff">[1] Clear Takeoff (${escapeHtml(sel.runway_name)})</button>`);
+  }
+  if (sel.phase === "AtGateTurnaround") {
+    btns.push(`<button class="aqua-btn primary small" data-wcmd="TaxiToRunway">[1] Taxi Out (${escapeHtml(sel.runway_name)})</button>`);
+    if (sel.needs_deice && !sel.deiced) {
+      btns.push(`<button class="aqua-btn small" data-wcmd="SendToDeIce">❄️ De-Ice</button>`);
+    }
+  }
+  if (sel.phase === "LandingRollout" || sel.phase === "TaxiToGate") {
+    btns.push(`<button class="aqua-btn small" data-wcmd="TaxiToGate">🛬 Taxi Gate</button>`);
+  }
+  if (sel.emergency !== "None") {
+    btns.push(`<button class="aqua-btn danger small" data-wcmd="GrantEmergencyPriority">🚨 Emergency Priority</button>`);
+  }
+  btns.push(`<button class="aqua-btn small" data-wtrack="${sel.id}">🔭 Track in 3D</button>`);
+  btns.push(`<button class="aqua-btn small" data-wradar="1">🖥 Radar [Tab]</button>`);
+
+  barEl.innerHTML = `
+    <div class="world-atc-info">
+      <span class="world-atc-cs">${escapeHtml(sel.radio_callsign)} <span style="opacity:0.75;font-weight:500;">(${escapeHtml(sel.aircraft_type)})</span></span>
+      <span class="world-atc-meta">${escapeHtml(sel.phase)} • RWY ${escapeHtml(sel.runway_name)} • SQK ${sel.squawk} • ${sel.y_ft}ft • ${sel.speed_kts}kt</span>
+    </div>
+    <div class="world-atc-actions">${btns.join("")}</div>
+  `;
+
+  barEl.querySelectorAll("[data-wcmd]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      try {
+        engine.issue_command_json(JSON.stringify({
+          action: btn.dataset.wcmd,
+          aircraft_id: sel.id,
+          runway_idx: 0,
+        }));
+        lastWorldAtcKey = "";
+        renderHud(JSON.parse(engine.get_snapshot_json()), engine);
+      } catch (err) {
+        console.warn(err);
+      }
+    });
+  });
+
+  barEl.querySelector("[data-wtrack]")?.addEventListener("click", () => {
+    engine.look_at_aircraft(sel.id);
+    lastWorldAtcKey = "";
+    renderHud(JSON.parse(engine.get_snapshot_json()), engine);
+  });
+
+  barEl.querySelector("[data-wradar]")?.addEventListener("click", () => {
+    engine.open_computer();
+  });
 }

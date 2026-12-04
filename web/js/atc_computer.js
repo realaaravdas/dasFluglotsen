@@ -43,6 +43,7 @@ export function initAtcComputer(engine, airportsCatalog, onSaveBrowser, onLoadCo
     }
     if (bestId !== null) {
       selectedAcId = bestId;
+      window.__selectedAcId = bestId;
       renderAtcComputer(engine, snap, airportsCatalog);
     }
   });
@@ -121,6 +122,10 @@ export function renderAtcComputer(engine, snap, airportsCatalog) {
     const scale = 0.72 + 0.28 * t;
     bezel.style.transform = `scale(${scale.toFixed(3)})`;
     desktop.style.opacity = t.toFixed(3);
+  }
+
+  if (window.__selectedAcId !== undefined && window.__selectedAcId !== selectedAcId) {
+    selectedAcId = window.__selectedAcId;
   }
 
   document.getElementById("atc-window-title").textContent =

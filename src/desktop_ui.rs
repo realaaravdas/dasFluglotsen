@@ -92,22 +92,25 @@ pub fn apply_yosemite_theme(ctx: &egui::Context) {
     ctx.set_style_of(egui::Theme::Light, style);
 }
 
-fn aqua_primary_button<'a>(text: &'a str) -> egui::Button<'a> {
-    egui::Button::new(RichText::new(text).color(Color32::WHITE).strong())
+fn aqua_primary_button(text: impl Into<String>) -> egui::Button<'static> {
+    let s: String = text.into();
+    egui::Button::new(RichText::new(s).color(Color32::WHITE).strong())
         .fill(Color32::from_rgb(22, 118, 248))
         .stroke(Stroke::new(1.0, Color32::from_rgb(10, 75, 178)))
         .corner_radius(CornerRadius::same(7))
 }
 
-fn aqua_green_button<'a>(text: &'a str) -> egui::Button<'a> {
-    egui::Button::new(RichText::new(text).color(Color32::WHITE).strong())
+fn aqua_green_button(text: impl Into<String>) -> egui::Button<'static> {
+    let s: String = text.into();
+    egui::Button::new(RichText::new(s).color(Color32::WHITE).strong())
         .fill(Color32::from_rgb(28, 165, 58))
         .stroke(Stroke::new(1.0, Color32::from_rgb(15, 105, 34)))
         .corner_radius(CornerRadius::same(7))
 }
 
-fn aqua_danger_button<'a>(text: &'a str) -> egui::Button<'a> {
-    egui::Button::new(RichText::new(text).color(Color32::WHITE).strong())
+fn aqua_danger_button(text: impl Into<String>) -> egui::Button<'static> {
+    let s: String = text.into();
+    egui::Button::new(RichText::new(s).color(Color32::WHITE).strong())
         .fill(Color32::from_rgb(218, 42, 36))
         .stroke(Stroke::new(1.0, Color32::from_rgb(145, 22, 18)))
         .corner_radius(CornerRadius::same(7))
@@ -126,7 +129,9 @@ pub fn draw_desktop_ui(
 ) {
     let ctx = root_ui.ctx().clone();
     ui_state.radar_sweep = (ui_state.radar_sweep + dt * 1.4) % std::f32::consts::TAU;
-    let snap = sim.ui_snapshot();
+    let rect = ctx.content_rect();
+    let aspect = (rect.width() / rect.height().max(1.0)).clamp(0.4, 4.0);
+    let snap = sim.ui_snapshot_with_aspect(aspect);
 
     // 1. Top OS X Yosemite Frosted Menu Bar
     egui::Panel::top("yosemite_menubar")
@@ -278,8 +283,8 @@ pub fn draw_desktop_ui(
                 });
             });
     } else if !snap.computer_open {
-        // 4. First-Person Tower HUD
-        draw_tower_hud(&ctx, sim, &snap);
+        // 4. First-Person Tower HUD + 3D World Aircraft Spatial Tags & Direct Clearance Bar
+        draw_tower_hud(&ctx, sim, ui_state, &snap);
     }
 
     // 5. Interactive ATC Computer Window
@@ -515,11 +520,133 @@ fn draw_landing_window(
         });
 }
 
-fn draw_tower_hud(ctx: &egui::Context, sim: &mut Simulation, snap: &UiSnapshot) {
+fn draw_tower_hud(
+    ctx: &egui::Context,
+    sim: &mut Simulation,
+    ui_state: &mut DesktopUiState,
+    snap: &UiSnapshot,
+) {
     // Center reticle + interact prompt
-    let center = ctx.content_rect().center();
+    let screen = ctx.content_rect();
+    let center = screen.center();
     let painter = ctx.layer_painter(egui::LayerId::background());
     painter.circle_stroke(center, 5.0, Stroke::new(1.5, Color32::from_rgba_unmultiplied(255, 255, 255, 215)));
+
+    // Sync / default world aircraft selection
+    let valid_sel = ui_state
+        .selected_ac_id
+        .map(|id| snap.aircraft.iter().any(|a| a.id == id))
+        .unwrap_or(false);
+    if !valid_sel {
+        ui_state.selected_ac_id = snap
+            .aircraft
+            .iter()
+            .find(|a| a.needs_action)
+            .or_else(|| snap.aircraft.first())
+            .map(|a| a.id);
+    }
+
+    // Floating clickable 3D Spatial Aircraft Callsign Badges locked over the real aircraft outside the cab
+    for ac in &snap.aircraft {
+        let Some([sx, sy]) = ac.screen_pos else {
+            continue;
+        };
+        if !(0.04..=0.96).contains(&sx) || !(0.09..=0.84).contains(&sy) {
+            continue;
+        }
+        let is_sel = ui_state.selected_ac_id == Some(ac.id);
+        let is_emg = ac.emergency != crate::sim::aircraft::EmergencyKind::None;
+        let fill = if is_emg {
+            Color32::from_rgba_unmultiplied(128, 18, 24, 218)
+        } else if is_sel {
+            Color32::from_rgba_unmultiplied(14, 52, 102, 224)
+        } else {
+            Color32::from_rgba_unmultiplied(12, 18, 30, 195)
+        };
+        let stroke_col = if is_emg {
+            Color32::from_rgb(239, 68, 68)
+        } else if is_sel {
+            Color32::from_rgb(56, 189, 248)
+        } else if ac.needs_action {
+            Color32::from_rgb(245, 158, 11)
+        } else {
+            Color32::from_rgb(52, 211, 153)
+        };
+        let px = Pos2::new(screen.left() + sx * screen.width(), screen.top() + sy * screen.height());
+        egui::Area::new(egui::Id::new(("world_ac_tag", ac.id)))
+            .fixed_pos(Pos2::new(px.x - 54.0, px.y - 38.0))
+            .show(ctx, |ui| {
+                let resp = egui::Frame::NONE
+                    .fill(fill)
+                    .stroke(Stroke::new(1.2, stroke_col))
+                    .corner_radius(CornerRadius::same(6))
+                    .inner_margin(egui::Margin::symmetric(7, 3))
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(&ac.callsign).color(Color32::WHITE).strong().size(11.0));
+                        ui.label(
+                            RichText::new(format!("{:?} · {}ft", ac.phase, ac.y_ft))
+                                .color(Color32::from_rgb(203, 213, 225))
+                                .size(9.5),
+                        );
+                    })
+                    .response
+                    .interact(egui::Sense::click());
+                if resp.clicked() {
+                    ui_state.selected_ac_id = Some(ac.id);
+                }
+            });
+    }
+
+    // Direct Out-the-Window Clearance Bar for the Selected 3D Aircraft
+    if let Some(sel) = ui_state.selected_ac_id.and_then(|id| snap.aircraft.iter().find(|a| a.id == id)).cloned() {
+        egui::Area::new(egui::Id::unique("world_direct_atc_bar"))
+            .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -118.0))
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(Color32::from_rgba_unmultiplied(12, 19, 32, 222))
+                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(148, 163, 184, 110)))
+                    .corner_radius(CornerRadius::same(11))
+                    .inner_margin(egui::Margin::symmetric(14, 8))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(RichText::new(format!("{} ({})", sel.radio_callsign, sel.aircraft_type)).color(Color32::from_rgb(125, 211, 252)).strong());
+                                ui.label(RichText::new(format!("{:?} · RWY {} · SQK {} · {}ft", sel.phase, sel.runway_name, sel.squawk, sel.y_ft)).color(Color32::from_rgb(203, 213, 225)).size(11.0));
+                            });
+                            ui.separator();
+                            use crate::sim::aircraft::{EmergencyKind, FlightPhase};
+                            if matches!(sel.phase, FlightPhase::InboundApproach | FlightPhase::FinalApproach | FlightPhase::GoAround) {
+                                if !sel.cleared_to_land && ui.add(aqua_green_button(format!("Clear Land {}", sel.runway_name))).clicked() {
+                                    let _ = sim.issue_command(AtcCommand::ClearLand { aircraft_id: sel.id, runway_idx: None });
+                                }
+                                if ui.add(aqua_danger_button("Go Around")).clicked() {
+                                    let _ = sim.issue_command(AtcCommand::GoAround { aircraft_id: sel.id });
+                                }
+                            }
+                            if sel.phase == FlightPhase::HoldShort {
+                                if !sel.cleared_line_up && ui.button("Line Up & Wait").clicked() {
+                                    let _ = sim.issue_command(AtcCommand::LineUpAndWait { aircraft_id: sel.id });
+                                }
+                                if !sel.cleared_for_takeoff && ui.add(aqua_green_button("Clear Takeoff")).clicked() {
+                                    let _ = sim.issue_command(AtcCommand::ClearTakeoff { aircraft_id: sel.id });
+                                }
+                            }
+                            if sel.phase == FlightPhase::LineUpAndWait && !sel.cleared_for_takeoff && ui.add(aqua_green_button(format!("Clear Takeoff {}", sel.runway_name))).clicked() {
+                                let _ = sim.issue_command(AtcCommand::ClearTakeoff { aircraft_id: sel.id });
+                            }
+                            if sel.phase == FlightPhase::AtGateTurnaround && ui.add(aqua_primary_button("Taxi Out")).clicked() {
+                                let _ = sim.issue_command(AtcCommand::TaxiToRunway { aircraft_id: sel.id, runway_idx: 0 });
+                            }
+                            if sel.emergency != EmergencyKind::None && ui.add(aqua_danger_button("Emergency Priority")).clicked() {
+                                let _ = sim.issue_command(AtcCommand::GrantEmergencyPriority { aircraft_id: sel.id });
+                            }
+                            if ui.button("Track in 3D").clicked() {
+                                sim.look_at_aircraft(sel.id);
+                            }
+                        });
+                    });
+            });
+    }
 
     if let Some(ref prompt) = snap.focused_prompt {
         egui::Area::new(egui::Id::unique("interact_prompt"))

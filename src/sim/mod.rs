@@ -15,7 +15,8 @@ use aircraft::{
 };
 use disasters::{ActiveDisaster, DisasterKind};
 use environment::{shift_from_hour, visibility_for_weather, EnvironmentSim};
-use ground::GroundOps;
+use glam::{Mat4, Vec3, Vec4};
+use ground::{GroundOps, GroundVehicleKind};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
@@ -61,6 +62,9 @@ pub struct AircraftSnapshot {
     pub deiced: bool,
     pub squawk: u16,
     pub emergency: EmergencyKind,
+    pub screen_pos: Option<[f32; 2]>,
+    pub dist_m: f32,
+    pub needs_action: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -440,6 +444,22 @@ impl Simulation {
             }
             InteractableId::EmergencyAlarm => {
                 self.tower.alarm_flash_s = 5.0;
+                // Physically dispatch ARFF fire trucks & ambulances in 3D toward emergency aircraft or active runway!
+                let em_target = self
+                    .aircraft
+                    .iter()
+                    .find(|a| a.emergency != EmergencyKind::None)
+                    .map(|a| [a.pos[0], a.pos[2]])
+                    .or_else(|| ap.runways.first().map(|r| r.center));
+                if let Some(target_xz) = em_target {
+                    for v in &mut self.ground.vehicles {
+                        if matches!(v.kind, GroundVehicleKind::FireTruck | GroundVehicleKind::Ambulance) {
+                            v.target_pos = target_xz;
+                            v.beacon_on = true;
+                            v.speed_mps = 24.0;
+                        }
+                    }
+                }
                 if let Some(d) = &self.active_disaster {
                     if d.kind == DisasterKind::TowerPowerOutage {
                         self.resolve_disaster(DisasterKind::TowerPowerOutage);
@@ -1368,8 +1388,54 @@ impl Simulation {
         }
     }
 
-    pub fn ui_snapshot(&self) -> UiSnapshot {
+    pub fn look_at_aircraft(&mut self, ac_id: u32) {
+        let Some(ac) = self.aircraft.iter().find(|a| a.id == ac_id) else {
+            return;
+        };
         let ap = self.current_airport();
+        let tw = &ap.towers[self.state.current_tower_idx % ap.towers.len()];
+        let eye_y = if self.tower.seated_in_chair { 1.28 } else { 1.68 };
+        let ex = tw.pos[0] + self.tower.player_local_pos[0];
+        let ey = tw.cab_height_m + eye_y;
+        let ez = tw.pos[2] + self.tower.player_local_pos[2];
+        let dx = ac.pos[0] - ex;
+        let dy = (ac.pos[1] + 5.0) - ey;
+        let dz = ac.pos[2] - ez;
+        let horiz = (dx * dx + dz * dz).sqrt().max(0.1);
+        self.tower.yaw_deg = dx.atan2(-dz).to_degrees().rem_euclid(360.0);
+        if self.tower.seated_in_chair {
+            self.tower.chair_spin_deg = 0.0;
+        }
+        self.tower.pitch_deg = dy.atan2(horiz).to_degrees().clamp(-72.0, 68.0);
+        self.tower.binoculars_zoom = true;
+    }
+
+    pub fn ui_snapshot(&self) -> UiSnapshot {
+        self.ui_snapshot_with_aspect(16.0 / 9.0)
+    }
+
+    pub fn ui_snapshot_with_aspect(&self, aspect: f32) -> UiSnapshot {
+        let ap = self.current_airport();
+        let (cam_pos, look_at, fov_deg, roll_deg) = if self.state.mode == GameMode::Landing {
+            ([0.0_f32, 175.0, 560.0], [0.0_f32, 12.0, 0.0], 54.0, 0.0)
+        } else {
+            self.tower.camera_world_pose(ap, self.state.current_tower_idx)
+        };
+        let safe_aspect = aspect.clamp(0.4, 4.0);
+        let proj = Mat4::perspective_rh(fov_deg.to_radians(), safe_aspect, 0.25, 18000.0);
+        let cam_v = Vec3::from(cam_pos);
+        let look_v = Vec3::from(look_at);
+        let fwd = (look_v - cam_v).normalize_or_zero();
+        let right = fwd.cross(Vec3::Y).normalize_or_zero();
+        let base_up = right.cross(fwd).normalize_or_zero();
+        let rr = roll_deg.to_radians();
+        let cam_up = if right.length_squared() > 0.001 && roll_deg.abs() > 0.001 {
+            (base_up * rr.cos() + right * rr.sin()).normalize_or_zero()
+        } else {
+            Vec3::Y
+        };
+        let view = Mat4::look_at_rh(cam_v, look_v, cam_up);
+        let view_proj = proj * view;
         let ch_title = if self.state.mode == GameMode::Story {
             crate::state::story::get_chapter(self.state.profile.story_chapter)
                 .map(|c| c.title.to_string())
@@ -1395,30 +1461,54 @@ impl Simulation {
         let ac_snaps: Vec<AircraftSnapshot> = self
             .aircraft
             .iter()
-            .map(|ac| AircraftSnapshot {
-                id: ac.id,
-                callsign: ac.callsign.clone(),
-                radio_callsign: ac.radio_callsign.clone(),
-                airline_name: ac.airline_name.clone(),
-                aircraft_type: ac.aircraft_type.label().to_string(),
-                is_cargo: ac.is_cargo,
-                phase: ac.phase,
-                x: ac.pos[0],
-                y_ft: (ac.pos[1] * 3.28084) as i32,
-                z: ac.pos[2],
-                heading_deg: ac.heading_deg.round() as i32,
-                speed_kts: ac.speed_kts.round() as i32,
-                runway_name: ap.runways[ac.assigned_runway % ap.runways.len()].name.to_string(),
-                gate_id: ac.assigned_gate_id.clone(),
-                current_taxiway: ac.current_taxiway.clone(),
-                cleared_to_land: ac.cleared_to_land,
-                cleared_for_takeoff: ac.cleared_for_takeoff,
-                cleared_line_up: ac.cleared_line_up,
-                hold_short: ac.hold_short,
-                needs_deice: ac.needs_deice,
-                deiced: ac.deiced,
-                squawk: ac.squawk,
-                emergency: ac.emergency,
+            .map(|ac| {
+                let target_w = Vec3::new(ac.pos[0], ac.pos[1] + 9.0, ac.pos[2]);
+                let dist_m = (target_w - cam_v).length();
+                let clip = view_proj * Vec4::new(target_w.x, target_w.y, target_w.z, 1.0);
+                let screen_pos = if clip.w > 0.25 {
+                    let nx = clip.x / clip.w;
+                    let ny = clip.y / clip.w;
+                    let nz = clip.z / clip.w;
+                    if (-0.98..=0.98).contains(&nx) && (-0.98..=0.98).contains(&ny) && (0.0..=1.0).contains(&nz) {
+                        Some([nx * 0.5 + 0.5, 0.5 - ny * 0.5])
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                let needs_action = ac.emergency != EmergencyKind::None
+                    || (ac.phase == FlightPhase::FinalApproach && !ac.cleared_to_land)
+                    || (matches!(ac.phase, FlightPhase::HoldShort | FlightPhase::LineUpAndWait) && !ac.cleared_for_takeoff)
+                    || (ac.phase == FlightPhase::AtGateTurnaround && ac.turnaround_timer_s <= 0.5);
+                AircraftSnapshot {
+                    id: ac.id,
+                    callsign: ac.callsign.clone(),
+                    radio_callsign: ac.radio_callsign.clone(),
+                    airline_name: ac.airline_name.clone(),
+                    aircraft_type: ac.aircraft_type.label().to_string(),
+                    is_cargo: ac.is_cargo,
+                    phase: ac.phase,
+                    x: ac.pos[0],
+                    y_ft: (ac.pos[1] * 3.28084) as i32,
+                    z: ac.pos[2],
+                    heading_deg: ac.heading_deg.round() as i32,
+                    speed_kts: ac.speed_kts.round() as i32,
+                    runway_name: ap.runways[ac.assigned_runway % ap.runways.len()].name.to_string(),
+                    gate_id: ac.assigned_gate_id.clone(),
+                    current_taxiway: ac.current_taxiway.clone(),
+                    cleared_to_land: ac.cleared_to_land,
+                    cleared_for_takeoff: ac.cleared_for_takeoff,
+                    cleared_line_up: ac.cleared_line_up,
+                    hold_short: ac.hold_short,
+                    needs_deice: ac.needs_deice,
+                    deiced: ac.deiced,
+                    squawk: ac.squawk,
+                    emergency: ac.emergency,
+                    screen_pos,
+                    dist_m,
+                    needs_action,
+                }
             })
             .collect();
 
@@ -1563,5 +1653,22 @@ mod tests {
         }
         assert_eq!(end_shots, vec![1, 2, 3, 4], "Expected all 4 StoryEnding director shots");
         assert_eq!(sim.tower.cutscene, CutsceneKind::None);
+    }
+
+    #[test]
+    fn world_aircraft_projection_and_direct_look_at_sync() {
+        let mut sim = Simulation::new();
+        sim.start_freeform("KSFO", Some(17.25), Some(WeatherType::Clear));
+        sim.tower.cutscene = CutsceneKind::None;
+        let first_id = sim.aircraft.first().expect("aircraft present").id;
+        sim.look_at_aircraft(first_id);
+        let snap = sim.ui_snapshot_with_aspect(16.0 / 9.0);
+        let projected = snap
+            .aircraft
+            .iter()
+            .find(|a| a.id == first_id)
+            .and_then(|a| a.screen_pos)
+            .expect("looked-at aircraft should project into viewport");
+        assert!((projected[0] - 0.5).abs() < 0.12 && (projected[1] - 0.5).abs() < 0.16, "Expected centered screen_pos, got {:?}", projected);
     }
 }

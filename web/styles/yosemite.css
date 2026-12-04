@@ -102,7 +102,7 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 14px;
+  padding: 0 10px;
   background: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0.64) 0%,
@@ -114,14 +114,17 @@ html, body {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.78),
     0 2px 10px rgba(0, 0, 0, 0.16);
-  font-size: 12.5px;
+  font-size: 12px;
   text-shadow: 0 1px 0 rgba(255, 255, 255, 0.65);
+  white-space: nowrap;
 }
 
 .menubar-left, .menubar-right {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 7px;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .menubar-brand {
@@ -129,13 +132,16 @@ html, body {
   letter-spacing: -0.01em;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  white-space: nowrap;
 }
 
 .menubar-item {
   cursor: pointer;
-  padding: 2px 8px;
+  padding: 2px 6px;
   border-radius: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
 }
 
@@ -151,8 +157,10 @@ html, body {
 .menubar-pill {
   font-size: 11px;
   font-weight: 600;
-  padding: 2px 9px;
+  padding: 2px 7px;
   border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.58), rgba(226, 234, 246, 0.38));
   border: 1px solid rgba(15, 23, 42, 0.15);
   box-shadow:

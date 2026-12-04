@@ -114,6 +114,7 @@ pub struct UiSnapshot {
     pub total_takeoffs: u32,
     pub total_emergencies_handled: u32,
     pub total_bags_rescued: u32,
+    pub swearing_enabled: bool,
     pub backend_name: String,
 }
 
@@ -245,6 +246,24 @@ impl Simulation {
             self.state.first_tower_entry_seen = true;
             self.tower.start_tower_entry_cutscene();
         }
+    }
+
+    pub fn toggle_swearing(&mut self) -> bool {
+        let next = !self.state.profile.swearing_enabled;
+        self.state.profile.swearing_enabled = next;
+        self.state.chat_engine.swearing_enabled = next;
+        self.state.push_caption(
+            "ATC Settings",
+            if next { "SWEAR ON" } else { "CLEAN" },
+            CaptionCategory::System,
+            if next {
+                "Swearing: ON — pilots, ramp crew & cab staff will swear when things go bad."
+            } else {
+                "Swearing: OFF — strict clean ICAO radio phraseology enabled."
+            },
+            3.5,
+        );
+        next
     }
 
     pub fn start_freeform(&mut self, icao: &str, hour: Option<f32>, weather: Option<WeatherType>) {
@@ -528,14 +547,16 @@ impl Simulation {
                     };
                     ac.squawk = if kind == DisasterKind::RadioBlackout { 7600 } else { 7700 };
                     target_id = Some(ac.id);
-                    let msg = match kind {
-                        DisasterKind::EngineFire => format!("MAYDAY MAYDAY! {} squawking 7700 — #2 engine fire / bird strike, requesting immediate priority landing!", ac.radio_callsign),
-                        DisasterKind::GearMalfunction => format!("PAN-PAN! {} squawking 7700 — unsafe nose gear indication, requesting emergency runway & ARFF standing by!", ac.radio_callsign),
-                        DisasterKind::MedicalEmergency => format!("MEDEVAC PRIORITY! {} squawking 7700 — ill passenger aboard, requesting direct clearance!", ac.radio_callsign),
-                        DisasterKind::RadioBlackout => format!("NORDO ALERT: {} squawking 7600 — lost VHF radio! Look at them and flash GREEN Light Gun to clear!", ac.radio_callsign),
-                        _ => String::new(),
+                    let key = match kind {
+                        DisasterKind::EngineFire => "ENGINE_FIRE",
+                        DisasterKind::GearMalfunction => "GEAR",
+                        DisasterKind::MedicalEmergency => "MEDICAL",
+                        _ => "NORDO",
                     };
-                    self.state.push_paced_caption(&ac.radio_callsign, "MAYDAY", CaptionCategory::Emergency, msg, 8.0, true, false);
+                    let rw_des = ap.runways[ac.assigned_runway % ap.runways.len()].designator_a;
+                    let cs = ac.radio_callsign.clone();
+                    let msg = self.state.chat_engine.gen_emergency_callout(&mut self.rng, key, &cs, rw_des);
+                    self.state.push_paced_caption(&cs, "MAYDAY", CaptionCategory::Emergency, msg, 8.0, true, false);
                 }
             }
             DisasterKind::DroppedBagRunway => {
@@ -548,32 +569,35 @@ impl Simulation {
                     remaining_s: 28.0,
                     resolved: false,
                 });
+                let msg = self.state.chat_engine.gen_emergency_callout(&mut self.rng, "FOD", "Ops Patrol", rw.name);
                 self.state.push_caption(
                     "Ops Patrol",
                     "RUNWAY FOD",
                     CaptionCategory::Emergency,
-                    format!("FOD ALERT on Runway {}: A rogue suitcase fell off a baggage tug! Ops truck dispatching!", rw.name),
+                    msg,
                     7.5,
                 );
                 return;
             }
             DisasterKind::TowerPowerOutage => {
+                let msg = self.state.chat_engine.gen_emergency_callout(&mut self.rng, "POWER", "Tower", ap.runways[0].designator_a);
                 self.state.push_caption(
                     "Tower Facilities",
                     "POWER OUT",
                     CaptionCategory::Emergency,
-                    "GRID POWER LOSS! Hit the red Emergency Alarm switch to kick in the backup generator!",
+                    msg,
                     8.0,
                 );
             }
             DisasterKind::Microburst => {
                 self.state.weather = WeatherType::WindShear;
                 self.state.wind_speed_kts = 34.0;
+                let msg = self.state.chat_engine.gen_emergency_callout(&mut self.rng, "MICROBURST", "ATIS", ap.runways[0].designator_a);
                 self.state.push_caption(
                     "ATIS Weather",
                     "WINDSHEAR",
                     CaptionCategory::Emergency,
-                    "MICROBURST ALERT: Severe +/-25 kt wind shear on short final! Expect go-arounds.",
+                    msg,
                     7.5,
                 );
             }
@@ -1020,6 +1044,7 @@ impl Simulation {
 
     fn step_aircraft(&mut self, ap: &AirportDef, dt: f32) {
         let mut completed_movements: Vec<(bool, String, EmergencyKind)> = Vec::new();
+        let mut auto_goarounds: Vec<(String, String)> = Vec::new();
         let auto_mode = self.state.mode == GameMode::Landing;
         let has_cat3 = self.state.profile.upgrade_level(UpgradeId::CatIiiIls) > 0;
         let crew_mult = 1.0 + f32::from(self.state.profile.upgrade_level(UpgradeId::ExtraGroundCrew)) * 0.25;
@@ -1071,6 +1096,7 @@ impl Simulation {
                         } else {
                             ac.phase = FlightPhase::GoAround;
                             ac.cleared_to_land = false;
+                            auto_goarounds.push((ac.radio_callsign.clone(), rw.designator_a.to_string()));
                         }
                     }
                 }
@@ -1244,6 +1270,11 @@ impl Simulation {
         self.aircraft.retain(|a| a.phase != FlightPhase::Departed);
 
         if self.state.mode != GameMode::Landing {
+            let alt = self.state.altimeter_inhg;
+            for (cs, rwy) in auto_goarounds {
+                let msg = self.state.chat_engine.gen_clearance_readback(&mut self.rng, "GOAROUND", &cs, &rwy, "", alt);
+                self.state.push_paced_caption(&cs, "GO AROUND", CaptionCategory::Radio, msg, 5.5, true, false);
+            }
             for (is_landing, cs, emg) in completed_movements {
                 self.state.record_movement(is_landing);
                 if emg != EmergencyKind::None {
@@ -1378,6 +1409,7 @@ impl Simulation {
             total_takeoffs: self.state.profile.total_takeoffs,
             total_emergencies_handled: self.state.profile.total_emergencies_handled,
             total_bags_rescued: self.state.profile.total_bags_rescued,
+            swearing_enabled: self.state.profile.swearing_enabled,
             backend_name: self.backend_name.clone(),
         }
     }

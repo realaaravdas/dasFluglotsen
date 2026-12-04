@@ -163,6 +163,10 @@ pub fn draw_desktop_ui(
                 if ui.button("Fullscreen [F11]").clicked() {
                     *toggle_fullscreen_req = true;
                 }
+                let swear_lbl = if snap.swearing_enabled { "🤬 Swearing: ON" } else { "😇 Swearing: OFF" };
+                if ui.button(swear_lbl).clicked() {
+                    sim.toggle_swearing();
+                }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(RichText::new(format!("{:.0} FPS", fps)).monospace().size(11.5));

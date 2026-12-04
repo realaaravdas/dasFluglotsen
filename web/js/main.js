@@ -1,8 +1,8 @@
-import init, { DasFluglotsenEngine } from "../pkg/das_fluglotsen.js";
-import { unlockAudio, toggleMute } from "./audio_sfx.js";
-import { initAtcComputer, renderAtcComputer } from "./atc_computer.js";
-import { renderCaptions } from "./captions.js";
-import { initLandingUi, renderHud } from "./ui.js";
+import init, { DasFluglotsenEngine } from "../pkg/das_fluglotsen.js?v=20261204";
+import { unlockAudio, toggleMute } from "./audio_sfx.js?v=20261204";
+import { initAtcComputer, renderAtcComputer } from "./atc_computer.js?v=20261204";
+import { renderCaptions } from "./captions.js?v=20261204";
+import { initLandingUi, renderHud } from "./ui.js?v=20261204";
 
 const SAVE_STORAGE_KEY = "dasFluglotsen_autosave_v1";
 
@@ -70,6 +70,12 @@ async function bootstrap() {
     unlockAudio();
     const muted = toggleMute();
     sfxBtn.textContent = muted ? "🔇 Muted" : "🔊 SFX";
+  });
+  const swearBtn = document.getElementById("menu-swear-btn");
+  swearBtn?.addEventListener("click", () => {
+    unlockAudio();
+    const on = engine.toggle_swearing();
+    swearBtn.textContent = on ? "🤬 Swearing: ON" : "😇 Swearing: OFF";
   });
 
   // Input state

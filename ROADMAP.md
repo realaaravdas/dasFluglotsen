@@ -119,15 +119,15 @@
 - [x] `web/js/captions.js` — Subtitles/captions bar with `RADIO` vs `LOCAL` channel indicators & Comms log
 
 ### Step 7: Build & Verification
-- [x] `cargo test --lib` passing (10/10 unit tests)
+- [x] `cargo test --lib` passing (11/11 unit tests, including `chat_engine_swearing_toggle_gates_profanity` and outward winding validation across all 16 meshes)
 - [x] `.\build_desktop.ps1` + `das_fluglotsen_desktop.exe --smoke-test` passing on `Vulkan · NVIDIA GeForce RTX 5080 Laptop GPU (4x MSAA · 4096px Shadows)`
 - [x] `.\build.ps1` producing complete Cloudflare Pages `dist/`
-- [x] Live browser verification (`WebGPU` active, 0 console/WGSL errors, AgX PBR & 6-octave clouds/cirrus, solid winding-verified buildings/TerrainHills/articulated full-sphere colleague, 5-bay perimeter console layout & ultra-clear cab glass, visible KSFO Boarding Area piers & jetbridges + 7 simulated aircraft synced across 3D world & STARS+ radar, Story cutscene at `ESUP`, ATC Computer clearances/`SQK`/`ATIS`, Freeform `KSFO` & `VHHX`, Save Codes, `🔊 SFX` toggle)
+- [x] Live browser verification (`WebGPU` active, 0 console/WGSL errors, AgX PBR & 6-octave clouds/cirrus, solid winding-verified buildings/TerrainHills/articulated full-sphere colleague, 5-bay perimeter console layout & ultra-clear cab glass, visible KSFO Boarding Area piers & jetbridges + 7 simulated aircraft synced across 3D world & STARS+ radar, Story cutscene at `ESUP`, ATC Computer clearances/`SQK`/`ATIS`, Freeform `KSFO` & `VHHX`, Save Codes, `🔊 SFX` toggle, `🤬 Swearing: ON` / `😇 Swearing: OFF` toggle verified across live emergencies)
 
 ### Step 8: Procedural Chat Engine, Pacing, Interruptions & Barotrauma-Style SFX
 - [x] `web/js/audio_sfx.js` — Web Audio procedural synthesizer inspired by *Barotrauma* (`radio` PTT click + bandpass static squelch + transceive chirp, `stepped_on` dual-carrier heterodyne + snap, `emergency` degraded VHF dual-tone squelch, warm non-radio `local` proximity cab cue) + menubar `🔊 SFX` / `🔇 Muted` toggle
-- [x] `src/sim/aircraft.rs` & `src/sim/mod.rs` — 4-digit octal transponder squawk (`7700`/`7600` emergencies), ATIS Info letter & altimeter progression, and paced comms wiring with ~8% stepped-on talk-over chance
-- [x] `web/js/captions.js`, `web/js/atc_computer.js`, `web/js/ui.js` — Audio triggers per newly visible / interrupted caption, `.interrupted` visual styling, and `SQK xxxx` + `ATIS` / altimeter displays in menubar, radar, strips, and ATIS panel
+- [x] `src/sim/aircraft.rs`, `src/sim/mod.rs`, `src/state/mod.rs` & `src/state/chat_engine.rs` — 4-digit octal transponder squawk (`7700`/`7600` emergencies), ATIS Info letter & altimeter progression, paced comms with ~8% stepped-on talk-over chance, and `swearing_enabled`-gated `gen_emergency_callout` / go-around / FOD / severe-weather profanity (persisted in `PlayerProfile` save codes)
+- [x] `web/js/captions.js`, `web/js/atc_computer.js`, `web/js/ui.js`, `web/js/main.js`, `src/desktop_ui.rs` — Audio triggers per newly visible / interrupted caption, `.interrupted` visual styling, `SQK xxxx` + `ATIS` / altimeter displays, and menubar `🤬 Swearing: ON / 😇 Swearing: OFF` toggle button in both Desktop Ultra and WebGPU Demo UIs
 
 ### Step 9: Native Desktop Distribution (Ultra GPU) & Web Demo Split
 - [x] `Cargo.toml` — Platform-split dependencies enabling native `das_fluglotsen_desktop` (`dx12`, `vulkan`, `metal`, `winit`, `pollster`, `egui`, `egui-wgpu`, `egui-winit`) alongside `wasm32` Web Demo (`--lib`)

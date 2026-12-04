@@ -18,6 +18,10 @@ pub enum GameMode {
     Freeform,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlayerProfile {
     pub callsign: String,
@@ -34,6 +38,8 @@ pub struct PlayerProfile {
     pub total_takeoffs: u32,
     pub total_emergencies_handled: u32,
     pub total_bags_rescued: u32,
+    #[serde(default = "default_true")]
+    pub swearing_enabled: bool,
 }
 
 impl Default for PlayerProfile {
@@ -57,6 +63,7 @@ impl Default for PlayerProfile {
             total_takeoffs: 0,
             total_emergencies_handled: 0,
             total_bags_rescued: 0,
+            swearing_enabled: true,
         }
     }
 }
@@ -367,6 +374,7 @@ impl GameState {
         self.shift_period = snap.shift_period;
         self.shift_movements = snap.shift_movements;
         self.profile = snap.profile;
+        self.chat_engine.swearing_enabled = self.profile.swearing_enabled;
         self.first_tower_entry_seen = true;
         self.push_caption(
             "Save Loaded",

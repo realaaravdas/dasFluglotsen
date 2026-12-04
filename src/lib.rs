@@ -121,6 +121,10 @@ mod wasm_api {
             self.sim.tower.computer_open = true;
         }
 
+        pub fn toggle_swearing(&mut self) -> bool {
+            self.sim.toggle_swearing()
+        }
+
         pub fn start_story(&mut self) {
             self.sim.start_story();
         }

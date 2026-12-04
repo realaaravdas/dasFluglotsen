@@ -14,9 +14,19 @@ pub fn atis_word(letter: char) -> &'static str {
     NATO_PHONETIC.get(idx).copied().unwrap_or("Alpha")
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ChatEngine {
     recent_templates: VecDeque<u32>,
+    pub swearing_enabled: bool,
+}
+
+impl Default for ChatEngine {
+    fn default() -> Self {
+        Self {
+            recent_templates: VecDeque::new(),
+            swearing_enabled: true,
+        }
+    }
 }
 
 impl ChatEngine {
@@ -188,12 +198,82 @@ impl ChatEngine {
                 1 => format!("Clear of the active, rolling to {} on {}, {}.", detail, rwy, callsign),
                 _ => format!("Following the yellow line to Gate {}, {}.", detail, callsign),
             },
-            "GOAROUND" => match t {
-                0 => format!("Going around! TOGA power set, climbing 3,000, {}!", callsign),
-                1 => format!("Roger, executing missed approach Runway {}, gear coming up, {}.", rwy, callsign),
-                _ => format!("Climbing out on the go-around, say heading for vectors, {}.", callsign),
-            },
+            "GOAROUND" => {
+                if self.swearing_enabled {
+                    match t {
+                        0 => format!("Shit, going around! Runway {} isn't clear, TOGA power, {}!", rwy, callsign),
+                        1 => format!("Damn it, rolling TOGA off Runway {} — executing missed approach, {}!", rwy, callsign),
+                        2 => format!("What the hell, we're climbing out on the go-around off {}, {}!", rwy, callsign),
+                        _ => format!("Crap, aborting approach Runway {}, climbing 3,000, say heading, {}!", rwy, callsign),
+                    }
+                } else {
+                    match t {
+                        0 => format!("Going around! TOGA power set, climbing 3,000, {}!", callsign),
+                        1 => format!("Roger, executing missed approach Runway {}, gear coming up, {}.", rwy, callsign),
+                        _ => format!("Climbing out on the go-around, say heading for vectors, {}.", callsign),
+                    }
+                }
+            }
             _ => format!("Wilco, {}, {}.", detail, callsign),
+        }
+    }
+
+    pub fn gen_emergency_callout<R: Rng>(
+        &mut self,
+        rng: &mut R,
+        kind: &str,
+        callsign: &str,
+        rwy: &str,
+    ) -> String {
+        let t = self.pick_unique(rng, 9, 3);
+        if self.swearing_enabled {
+            match kind {
+                "ENGINE_FIRE" => match t {
+                    0 => format!("MAYDAY MAYDAY! Oh shit, {} squawking 7700 — #2 engine's on fire, clear Runway {} now!", callsign, rwy),
+                    1 => format!("Holy shit, {} lost #2 engine in a bird strike — compressor stall and fire! Priority landing {}!", callsign, rwy),
+                    _ => format!("MAYDAY! Goddamn bird strike took out our right engine, {} squawking 7700 — need trucks at Runway {}!", callsign, rwy),
+                },
+                "GEAR" => match t {
+                    0 => format!("PAN-PAN! Damn nose gear won't lock green on {} — squawking 7700, roll ARFF to Runway {}!", callsign, rwy),
+                    1 => format!("Shit, {}'s nose gear indicator is stuck red! Squawking 7700, get foam on Runway {}!", callsign, rwy),
+                    _ => format!("Hell of a hydraulic leak — {} showing unsafe gear! Priority Runway {}, emergency crews please!", callsign, rwy),
+                },
+                "MEDICAL" => match t {
+                    0 => format!("MEDEVAC PRIORITY! {} squawking 7700 — passenger's crashing back there, clear us straight onto {} damn fast!", callsign, rwy),
+                    1 => format!("Shit, flight attendants calling cardiac emergency on {} — 7700 set, need shortest vector to {}!", callsign, rwy),
+                    _ => format!("PRIORITY! Medical crisis aboard {}, squawking 7700 — get paramedics waiting at Runway {}!", callsign, rwy),
+                },
+                "NORDO" => match t {
+                    0 => format!("NORDO ALERT: {}'s damn VHF transceiver just died (7600) — aim that Light Gun and flash GREEN!", callsign),
+                    1 => format!("Shit, {} went total radio blackout on 7600! Grab the Light Gun on the console!", callsign),
+                    _ => format!("Lost every damn comm frequency on {} (squawking 7600) — watching the tower for GREEN light gun!", callsign),
+                },
+                "FOD" => match t {
+                    0 => format!("FOD ALERT on Runway {}: Some dumbass baggage cart spilled a suitcase onto the active! Ops dispatching!", rwy),
+                    1 => format!("Shit, suitcase right in the touchdown zone of Runway {}! Ops truck rolling to grab it!", rwy),
+                    _ => format!("Damn bag fell straight off a tug onto Runway {} — hold short till Ops clears the FOD!", rwy),
+                },
+                "POWER" => match t {
+                    0 => "GRID POWER LOSS! Everything just went black — hit that damn red Emergency Alarm switch to kick in the generator!".to_string(),
+                    1 => "Shit, main transformer tripped! Tower cab on battery — slam the Emergency Alarm switch now!".to_string(),
+                    _ => "What the hell, lost main grid power! Hit the red Emergency Alarm switch for backup generators!".to_string(),
+                },
+                _ => match t {
+                    0 => "MICROBURST ALERT: Holy shit, +/-25 kt wind shear slamming short final! Expect go-arounds!".to_string(),
+                    1 => "Windshear warning! Damn microburst sitting right over final — airspeed jumping everywhere!".to_string(),
+                    _ => "Oh shit, severe microburst & downdrafts on final — +/-25 kt shear, warn inbound crews!".to_string(),
+                },
+            }
+        } else {
+            match kind {
+                "ENGINE_FIRE" => format!("MAYDAY MAYDAY! {} squawking 7700 — #2 engine fire / bird strike, requesting immediate priority landing Runway {}!", callsign, rwy),
+                "GEAR" => format!("PAN-PAN! {} squawking 7700 — unsafe nose gear indication, requesting emergency Runway {} & ARFF standing by!", callsign, rwy),
+                "MEDICAL" => format!("MEDEVAC PRIORITY! {} squawking 7700 — ill passenger aboard, requesting direct clearance to {}!", callsign, rwy),
+                "NORDO" => format!("NORDO ALERT: {} squawking 7600 — lost VHF radio! Look at them and flash GREEN Light Gun to clear!", callsign),
+                "FOD" => format!("FOD ALERT on Runway {}: A rogue suitcase fell off a baggage tug! Ops truck dispatching!", rwy),
+                "POWER" => "GRID POWER LOSS! Hit the red Emergency Alarm switch to kick in the backup generator!".to_string(),
+                _ => "MICROBURST ALERT: Severe +/-25 kt wind shear on short final! Expect go-arounds.".to_string(),
+            }
         }
     }
 
@@ -219,7 +299,16 @@ impl ChatEngine {
             );
         }
         if alertness < 55.0 && t == 1 {
+            if self.swearing_enabled {
+                return "You look wrecked over there — grab a damn espresso before we lose separation!".to_string();
+            }
             return "You're looking a bit faded over there — brew a fresh cup from the espresso counter!".to_string();
+        }
+        if matches!(weather, WeatherType::Thunderstorm | WeatherType::WindShear) && t == 2 {
+            if self.swearing_enabled {
+                return format!("This weather at {} is absolute hell today — brace for missed approaches.", ap.icao);
+            }
+            return format!("Heavy convective weather around {} today — stay sharp on go-arounds.", ap.icao);
         }
         match role {
             "Ground Controller" => match t {
@@ -264,10 +353,18 @@ impl ChatEngine {
     pub fn gen_ground_baggage_drop<R: Rng>(&mut self, rng: &mut R, rescued: bool) -> String {
         let t = self.pick_unique(rng, 6, 3);
         if !rescued {
-            match t {
-                0 => "Ramp Baggage #2: Whoa, hard left turn — suitcase bounced off Cart 2! Stopping to grab it.".to_string(),
-                1 => "Ramp Crew: Hold ramp behind Tug 2, someone's hard-shell roller just popped onto the tarmac!".to_string(),
-                _ => "Tug Driver: Hey, lost a bright red duffel off the trailer — hopping out to retrieve it!".to_string(),
+            if self.swearing_enabled {
+                match t {
+                    0 => "Ramp Baggage #2: Oh shit, took that turn too fast — suitcase just flew off Cart 2! Stopping to grab it.".to_string(),
+                    1 => "Ramp Crew: Damn it, hold ramp behind Tug 2, someone's bag just bounced onto the apron!".to_string(),
+                    _ => "Tug Driver: Crap, lost a red duffel off the trailer again — hopping out to grab it!".to_string(),
+                }
+            } else {
+                match t {
+                    0 => "Ramp Baggage #2: Whoa, hard left turn — suitcase bounced off Cart 2! Stopping to grab it.".to_string(),
+                    1 => "Ramp Crew: Hold ramp behind Tug 2, someone's hard-shell roller just popped onto the tarmac!".to_string(),
+                    _ => "Tug Driver: Hey, lost a bright red duffel off the trailer — hopping out to retrieve it!".to_string(),
+                }
             }
         } else {
             match t {
@@ -299,10 +396,18 @@ impl ChatEngine {
 
     pub fn gen_interruption_callout<R: Rng>(&mut self, rng: &mut R, callsign: &str) -> String {
         let t = self.pick_unique(rng, 8, 3);
-        match t {
-            0 => format!("Break, break! {} stepping on frequency — say again, Tower?", callsign),
-            1 => format!("Two at once! {} — sorry, go ahead after that last station!", callsign),
-            _ => format!("Blocked transmission — {} checking in, did you copy our last?", callsign),
+        if self.swearing_enabled {
+            match t {
+                0 => format!("Break, break! Damn frequency is jammed — {} stepping in, say again Tower?", callsign),
+                1 => format!("Two at once! Hell, blocked transmission — {} standing by, go ahead!", callsign),
+                _ => format!("Shit, stepped on again — {} checking in, did you copy our last?", callsign),
+            }
+        } else {
+            match t {
+                0 => format!("Break, break! {} stepping on frequency — say again, Tower?", callsign),
+                1 => format!("Two at once! {} — sorry, go ahead after that last station!", callsign),
+                _ => format!("Blocked transmission — {} checking in, did you copy our last?", callsign),
+            }
         }
     }
 }
@@ -325,6 +430,35 @@ mod tests {
             seen.insert(eng.gen_inbound_checkin(&mut rng, ap, "UNITED 889 Heavy", "28R", 'C', 29.96, WeatherType::Fog, 4312));
         }
         assert!(seen.len() >= 5, "Expected >=5 distinct lines, got {}", seen.len());
+    }
+
+    #[test]
+    fn chat_engine_swearing_toggle_gates_profanity() {
+        let mut eng = ChatEngine::default();
+        let mut rng = StdRng::seed_from_u64(77);
+        let swear_words = ["shit", "damn", "hell", "crap", "dumbass"];
+
+        eng.swearing_enabled = false;
+        for kind in ["ENGINE_FIRE", "GEAR", "MEDICAL", "NORDO", "FOD", "POWER", "MICROBURST"] {
+            for _ in 0..4 {
+                let s = eng.gen_emergency_callout(&mut rng, kind, "UAL889", "28R").to_lowercase();
+                assert!(
+                    !swear_words.iter().any(|w| s.contains(w)),
+                    "Clean mode should never emit profanity, got: {s}"
+                );
+            }
+        }
+
+        eng.swearing_enabled = true;
+        let mut saw_profanity = false;
+        for kind in ["ENGINE_FIRE", "GEAR", "MEDICAL", "NORDO", "FOD", "POWER", "MICROBURST"] {
+            let s = eng.gen_emergency_callout(&mut rng, kind, "UAL889", "28R").to_lowercase();
+            if swear_words.iter().any(|w| s.contains(w)) {
+                saw_profanity = true;
+                break;
+            }
+        }
+        assert!(saw_profanity, "Swearing ON mode must emit profanity on bad events");
     }
 
     #[test]

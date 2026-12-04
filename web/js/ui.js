@@ -131,6 +131,10 @@ export function renderHud(snap) {
   if (mbAtis) {
     mbAtis.textContent = `ATIS ${snap.atis_letter || "A"} • ${(snap.altimeter_inhg ?? 29.92).toFixed(2)}"`;
   }
+  const mbSwear = document.getElementById("menu-swear-btn");
+  if (mbSwear && typeof snap.swearing_enabled === "boolean") {
+    mbSwear.textContent = snap.swearing_enabled ? "🤬 Swearing: ON" : "😇 Swearing: OFF";
+  }
   document.getElementById("mb-weather").textContent = `${snap.weather} • ${snap.wind_speed_kts}kt`;
   document.getElementById("mb-clock").textContent = snap.time_str;
 

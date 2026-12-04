@@ -5,9 +5,13 @@
 ---
 
 ## Current Status
-- **Active Phase**: Native Desktop Ultra GPU Edition + Browser WebGPU Demo Complete
+- **Active Phase**: Native Desktop Ultra GPU Edition (Primary) + Apple Showcase & Short WebGPU Demo
+- **Development Policy (Desktop-First + Web Demo Sync)**:
+  - **Primary Target**: All upcoming gameplay, graphics, and engine work focuses on the **Native Desktop Distribution** (`das_fluglotsen_desktop`) to harness full DX12 / Vulkan / Metal GPU power.
+  - **Website Showcase & Short Demo**: `web/` (deployed to Cloudflare Pages `dist/`) serves as an **Apple-inspired product showcase** displaying the game and Desktop Edition alongside a **short 3-airport WebGPU Demo** (`KSFO`, `VHHX`, `ESUP`, 3-movement demo shift).
+  - **Sync Rule**: Whenever a major visual, simulation, or audio feature changes on Desktop, reflect the core change in the WebGPU Demo as well and verify both `.\build_desktop.ps1` and `.\build.ps1`.
 - **Desktop Distribution (`das_fluglotsen_desktop`)**: Native **DX12 / Vulkan / Metal** (`wgpu` + `winit` + `egui` Yosemite UI), **4× MSAA**, **4096×4096 PCF shadows**, **16× anisotropic filtering**, **65,536-instance** capacity, unlocked native GPU limits, local disk saves (`%APPDATA%\dasFluglotsen\save.dfl`) — built via `.\build_desktop.ps1` → `dist-desktop/`
-- **Browser WebGPU Demo**: Serverless Rust (`wasm32-unknown-unknown`) + `wgpu` (WebGPU primary / WebGL2 fallback, 2048×2048 shadows, 24,576 instances) + Yosemite Aqua DOM UI — built via `./build.sh` or `.\build.ps1` → `dist/` (Cloudflare Pages)
+- **Browser WebGPU Demo**: Serverless Rust (`wasm32-unknown-unknown`) + `wgpu` (WebGPU primary / WebGL2 fallback, 2048×2048 shadows, 24,576 instances) + Apple Showcase & Yosemite Aqua UI — built via `./build.sh` or `.\build.ps1` → `dist/` (Cloudflare Pages)
 - **Visual Style**: AAA PBR-lite + *The Long Dark*–inspired painterly 10-layer procedural textures, soft sun shadows, bump perturbation, GGX specular, FBM clouds, and Apple macOS X Yosemite + Aqua UI
 
 ---
@@ -110,7 +114,7 @@
 
 ### Step 6: macOS X Yosemite UI & Interactive ATC Computer
 - [x] `web/styles/yosemite.css` — Deep Mac OS X Aqua gel skeuomorphic controls (top specular caps, luminous breathing primary fill, 3D traffic light gems, animated candy-striped progress tube) & OS X 10.10 Yosemite vibrancy translucency (frosted menubar, frosted HUD cards & Dock over Half-Dome Sierra sunset iMac wallpaper, smoked-glass captions, macOS scrollbars)
-- [x] `web/index.html`, `web/js/main.js`, `web/js/ui.js` — Landing Page, Mode/Airport Selector, Save/Load, First-Person HUD, Story Ending screen, smooth 3D monitor camera zoom
+- [x] `web/js/ui.js`, `web/index.html`, `web/js/main.js` — Apple-style Product Showcase Landing Page, 3-airport Short WebGPU Demo (`KSFO`, `VHHX`, `ESUP`) with 3-movement preview & Live 3D Peek toggle, First-Person HUD, smooth 3D monitor camera zoom
 - [x] `web/js/atc_computer.js` — Interactive STARS Radar, Flight Strips (in-place DOM updates), ATIS/Runway Control, Upgrades/Transfers, Save & Share
 - [x] `web/js/captions.js` — Subtitles/captions bar with `RADIO` vs `LOCAL` channel indicators & Comms log
 

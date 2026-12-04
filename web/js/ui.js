@@ -1,39 +1,44 @@
 import { escapeHtml } from "./captions.js";
 
-let selectedRegion = "ALL";
+const DEMO_ICAOS = ["KSFO", "VHHX", "ESUP"];
 let selectedFreeformIcao = "KSFO";
 
 export function initLandingUi(engine, airportsCatalog, onLoadBrowserSave, onLoadCode) {
-  // Segmented tabs on Landing Page
-  document.querySelectorAll("#landing-mode-tabs .seg-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll("#landing-mode-tabs .seg-btn").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      document.querySelectorAll(".landing-tab").forEach((t) => t.classList.add("hidden"));
-      document.getElementById(`tab-${btn.dataset.tab}`)?.classList.remove("hidden");
-    });
-  });
-
-  // Region filter
-  document.querySelectorAll("#region-filter .seg-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll("#region-filter .seg-btn").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      selectedRegion = btn.dataset.region;
-      renderLandingAirports(airportsCatalog);
-    });
-  });
-
   renderLandingAirports(airportsCatalog);
 
-  document.getElementById("btn-start-story")?.addEventListener("click", () => {
-    engine.start_story();
+  document.getElementById("btn-hero-play-demo")?.addEventListener("click", () => {
+    const h = parseFloat(document.getElementById("freeform-time")?.value || "17.25");
+    const w = document.getElementById("freeform-weather")?.value || "Clear";
+    engine.start_freeform(selectedFreeformIcao, h, w);
+  });
+
+  document.getElementById("btn-hero-desktop")?.addEventListener("click", () => {
+    document.getElementById("desktop-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+
+  document.getElementById("btn-peek-3d")?.addEventListener("click", () => {
+    document.getElementById("apple-showcase-content")?.classList.add("hidden");
+    document.getElementById("landing-peek-bar")?.classList.remove("hidden");
+  });
+
+  document.getElementById("btn-unpeek-3d")?.addEventListener("click", () => {
+    document.getElementById("landing-peek-bar")?.classList.add("hidden");
+    document.getElementById("apple-showcase-content")?.classList.remove("hidden");
   });
 
   document.getElementById("btn-start-freeform")?.addEventListener("click", () => {
-    const h = parseFloat(document.getElementById("freeform-time")?.value || "18.6");
+    const h = parseFloat(document.getElementById("freeform-time")?.value || "17.25");
     const w = document.getElementById("freeform-weather")?.value || "Clear";
     engine.start_freeform(selectedFreeformIcao, h, w);
+  });
+
+  document.getElementById("btn-demo-keep-playing")?.addEventListener("click", () => {
+    document.getElementById("demo-complete-modal")?.classList.add("hidden");
+  });
+
+  document.getElementById("btn-demo-back-showcase")?.addEventListener("click", () => {
+    document.getElementById("demo-complete-modal")?.classList.add("hidden");
+    engine.return_to_landing();
   });
 
   document.getElementById("btn-load-local")?.addEventListener("click", () => {
@@ -91,10 +96,9 @@ export function initLandingUi(engine, airportsCatalog, onLoadBrowserSave, onLoad
 function renderLandingAirports(airportsCatalog) {
   const grid = document.getElementById("landing-airport-grid");
   if (!grid) return;
-  const filtered =
-    selectedRegion === "ALL"
-      ? airportsCatalog
-      : airportsCatalog.filter((a) => a.region === selectedRegion);
+  const filtered = DEMO_ICAOS
+    .map((icao) => airportsCatalog.find((a) => a.icao === icao))
+    .filter(Boolean);
 
   grid.innerHTML = filtered
     .map(
@@ -132,6 +136,7 @@ export function renderHud(snap) {
 
   const isLanding = snap.mode === "Landing";
   document.getElementById("landing-overlay")?.classList.toggle("hidden", !isLanding);
+  document.getElementById("captions-container")?.classList.toggle("hidden", isLanding);
   document.getElementById("tower-hud")?.classList.toggle("hidden", isLanding || snap.computer_open || snap.cutscene !== "None");
 
   // Cutscene bars
@@ -156,7 +161,12 @@ export function renderHud(snap) {
   if (snap.mode === "Story" && snap.story_title) {
     storyLine.textContent = `${snap.story_title} — Movements: ${snap.shift_movements}/${snap.shift_target || 0}`;
   } else {
-    storyLine.textContent = `Freeform Ops — Shift Movements: ${snap.shift_movements}`;
+    storyLine.textContent = `Web Demo Shift — Movements: ${snap.shift_movements}/3`;
+  }
+
+  if (snap.shift_movements >= 3 && !window.__demoCompleteShown) {
+    window.__demoCompleteShown = true;
+    document.getElementById("demo-complete-modal")?.classList.remove("hidden");
   }
 
   document.getElementById("hud-xp").textContent = snap.xp;

@@ -20,7 +20,7 @@
       </span>
       <span class="menubar-item" id="menu-airport-btn">Tower: <strong id="mb-airport">KSFO</strong></span>
       <span class="menubar-item" id="menu-computer-btn">ATC Computer</span>
-      <span class="menubar-item" id="menu-landing-btn">Main Menu</span>
+      <span class="menubar-item" id="menu-landing-btn">Showcase</span>
       <span class="menubar-item" id="menu-sfx-btn" title="Toggle Radio &amp; Voice SFX">🔊 SFX</span>
     </div>
     <div class="menubar-right">
@@ -31,95 +31,147 @@
     </div>
   </header>
 
-  <!-- Landing Page (Yosemite Welcome Sheet) -->
+  <!-- Apple-Designed Showcase Landing Page + Short WebGPU Demo -->
   <section id="landing-overlay">
-    <div class="yosemite-window landing-window">
-      <div class="yosemite-titlebar">
-        <div class="traffic-lights">
-          <span class="tl-btn tl-red" title="Close">×</span>
-          <span class="tl-btn tl-yellow" title="Minimize">–</span>
-          <span class="tl-btn tl-green" title="Zoom">+</span>
+    <div id="landing-peek-bar" class="landing-peek-bar hidden">
+      <span>Live WebGPU 3D Engine Preview — KSFO Orbit</span>
+      <button class="aqua-btn primary small" id="btn-unpeek-3d">Return to Showcase</button>
+    </div>
+
+    <div class="apple-showcase" id="apple-showcase-content">
+      <!-- Keynote Hero -->
+      <div class="apple-hero">
+        <div class="apple-eyebrow">Native Rust + wgpu • Inspired by Apple OS X Yosemite</div>
+        <h1 class="apple-display-title">dasFluglotsen.</h1>
+        <p class="apple-lead">
+          First-person air traffic control from inside the glass cab. Live 3D runways, living ground crews, procedural radio comms, and pure desktop GPU power.
+        </p>
+        <div class="apple-cta-row">
+          <button class="aqua-btn primary apple-pill-cta" id="btn-hero-play-demo">▶ Play Short WebGPU Demo</button>
+          <button class="aqua-btn apple-pill-cta" id="btn-hero-desktop">⬇ Desktop Ultra Edition</button>
+          <button class="aqua-btn apple-pill-cta" id="btn-peek-3d">👁 Peek Live 3D View</button>
         </div>
-        <span class="titlebar-title">dasFluglotsen OS X 10.10 Yosemite — Tower Career &amp; Simulator</span>
-        <span class="titlebar-spacer"></span>
+        <div class="apple-hero-specs">
+          <span>28 Real Airports</span>
+          <span>•</span>
+          <span>60+ Airlines &amp; Callsigns</span>
+          <span>•</span>
+          <span>7-Chapter Career + Finale</span>
+          <span>•</span>
+          <span>Barotrauma-Style Radio SFX</span>
+        </div>
       </div>
 
-      <div class="landing-body">
-        <div class="landing-hero">
+      <!-- Feature Bento Grid -->
+      <div class="apple-bento">
+        <div class="apple-bento-card">
+          <div class="bento-kicker">AUTHENTIC WORLD</div>
+          <h3>28 Exact Global Airfields</h3>
+          <p>Command KSFO’s simultaneous parallels, Kai Tak’s Kowloon checkerboards, Heathrow’s mega-ramps, Pajala’s Arctic aurora, and Berlin Tempelhof’s runway park.</p>
+        </div>
+        <div class="apple-bento-card">
+          <div class="bento-kicker">LIVING APRON</div>
+          <h3>Full Ground &amp; Crew AI</h3>
+          <p>Animated pushback tugs, jetbridges, stair trucks, fuel &amp; de-icing rigs, baggage trains that drop and rescue suitcases, highways, and colleagues beside you.</p>
+        </div>
+        <div class="apple-bento-card">
+          <div class="bento-kicker">PROCEDURAL COMMS</div>
+          <h3>Non-LLM Radio &amp; Squawks</h3>
+          <p>Varied aviation phraseology with ATIS letters, altimeters, octal transponders (7700/7600 emergencies), rare stepped-on talk-overs, and synthesized VHF clicks.</p>
+        </div>
+        <div class="apple-bento-card">
+          <div class="bento-kicker">DESKTOP ULTRA GPU</div>
+          <h3>4× MSAA &amp; 4K Shadows</h3>
+          <p>Built primarily for native DX12, Vulkan, and Metal with 4096×4096 soft shadows, 16× anisotropy, 65,536 instances, and automatic local disk saves.</p>
+        </div>
+      </div>
+
+      <!-- Short Playable WebGPU Demo -->
+      <div class="apple-section" id="demo-section">
+        <div class="apple-section-header">
           <div>
-            <h1 class="hero-title">dasFluglotsen <span class="menubar-pill" style="vertical-align:middle; font-size:12px; background:rgba(26,122,255,0.16); color:#0a4db8; border-color:rgba(26,122,255,0.3);">Browser WebGPU Demo</span></h1>
-            <p class="hero-sub">First-Person WebGPU Browser Demo • Full Native Desktop Distribution (4× MSAA, 4K Shadows, 65K Instances, Local Disk Saves) via <code>build_desktop.ps1</code></p>
+            <div class="bento-kicker">SHORT BROWSER PREVIEW (3 MOVEMENTS)</div>
+            <h2 style="margin:2px 0 4px;">Try the Short WebGPU Demo</h2>
+            <p style="margin:0; color:#3b4252; font-size:13px;">
+              Sample 3 signature airports right in your browser with the interactive Yosemite ATC Computer, 3D tower cab, and live traffic.
+            </p>
           </div>
-          <div class="segmented-control" id="landing-mode-tabs">
-            <button class="seg-btn active" data-tab="story">Story Mode</button>
-            <button class="seg-btn" data-tab="freeform">Freeform Sandbox</button>
-            <button class="seg-btn" data-tab="load">Load Save / Code</button>
-          </div>
+          <span class="menubar-pill" style="background:rgba(26,122,255,0.14); color:#0a4db8; border-color:rgba(26,122,255,0.28);">3 Curated Demo Airfields</span>
         </div>
 
-        <!-- Story Tab -->
-        <div id="tab-story" class="landing-tab">
-          <div class="hud-card" style="display:flex; justify-content:space-between; align-items:center; gap:16px;">
-            <div>
-              <h3 style="margin:0 0 6px;">Career Story Campaign (7 Chapters → Grand Finale)</h3>
-              <p style="margin:0; color:#4b5563; line-height:1.45;">
-                Start in Arctic Lapland (<strong>ESUP Pajala</strong>) beneath the Aurora Borealis, advance through San Diego, Geneva, San Francisco's simultaneous landings, Hong Kong Kai Tak's active Kowloon buildings approach, London Heathrow, and finish with the multi-tower <strong>Atlanta Finale</strong> to earn Chief Air Traffic Controller!
-              </p>
-            </div>
-            <button class="aqua-btn primary" id="btn-start-story" style="white-space:nowrap; padding:10px 20px; font-size:14px;">
-              ▶ Start Story Mode
-            </button>
+        <div class="airport-grid" id="landing-airport-grid"></div>
+
+        <div class="demo-launch-bar">
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <select class="aqua-select" id="freeform-time">
+              <option value="7.5">Morning (07:30)</option>
+              <option value="14.0">Afternoon (14:00)</option>
+              <option value="17.25" selected>Golden Sunset (17:15)</option>
+              <option value="22.5">Night / Aurora (22:30)</option>
+            </select>
+            <select class="aqua-select" id="freeform-weather">
+              <option value="Clear">Clear Skies</option>
+              <option value="Cloudy">Scattered Clouds</option>
+              <option value="Rain">Rain &amp; Wet Runway</option>
+              <option value="Fog">Marine Fog</option>
+              <option value="Snow">Winter Snow + De-Ice</option>
+              <option value="Thunderstorm">Thunderstorm</option>
+            </select>
           </div>
+          <button class="aqua-btn primary" id="btn-start-freeform">▶ Launch Short Demo</button>
         </div>
 
-        <!-- Freeform Tab -->
-        <div id="tab-freeform" class="landing-tab hidden">
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-            <div class="segmented-control" id="region-filter">
-              <button class="seg-btn active" data-region="ALL">All (28)</button>
-              <button class="seg-btn" data-region="US">US (11)</button>
-              <button class="seg-btn" data-region="UK">UK (4)</button>
-              <button class="seg-btn" data-region="Sweden">Sweden (2)</button>
-              <button class="seg-btn" data-region="Switzerland">Swiss (2)</button>
-              <button class="seg-btn" data-region="Germany">Germany (3)</button>
-              <button class="seg-btn" data-region="India">India (2)</button>
-              <button class="seg-btn" data-region="ChinaHK">China/HK (4)</button>
+        <details class="demo-save-drawer">
+          <summary>Advanced: Resume Browser Demo Cache or Import Desktop Save Code (<code>DFL1:...</code>)</summary>
+          <div style="display:flex; flex-direction:column; gap:8px; margin-top:10px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <span id="local-save-status" style="font-size:12px; color:#3b4252;">Checking local cache…</span>
+              <button class="aqua-btn small" id="btn-load-local">Resume Browser Autosave</button>
             </div>
-            <div style="display:flex; align-items:center; gap:8px;">
-              <select class="aqua-select" id="freeform-time">
-                <option value="7.5">Morning (07:30)</option>
-                <option value="14.0">Afternoon (14:00)</option>
-                <option value="17.25" selected>Golden Sunset (17:15)</option>
-                <option value="22.5">Night / Aurora (22:30)</option>
-              </select>
-              <select class="aqua-select" id="freeform-weather">
-                <option value="Clear">Clear Skies</option>
-                <option value="Cloudy">Scattered Clouds</option>
-                <option value="Rain">Rain &amp; Wet Runway</option>
-                <option value="Fog">Marine Fog</option>
-                <option value="Snow">Winter Snow + De-Ice</option>
-                <option value="Thunderstorm">Thunderstorm</option>
-              </select>
-              <button class="aqua-btn primary" id="btn-start-freeform">▶ Launch Airport</button>
-            </div>
-          </div>
-          <div class="airport-grid" id="landing-airport-grid"></div>
-        </div>
-
-        <!-- Load Save Tab -->
-        <div id="tab-load" class="landing-tab hidden">
-          <div class="hud-card" style="display:flex; flex-direction:column; gap:10px;">
-            <div style="display:flex; justify-content:space-between; align-items:center;">
-              <strong>Browser Cache Save (localStorage)</strong>
-              <button class="aqua-btn primary" id="btn-load-local">Resume Browser Autosave</button>
-            </div>
-            <div id="local-save-status" style="font-size:12px; color:#4b5563;">Checking local cache…</div>
-            <hr style="border:none; border-top:1px solid rgba(0,0,0,0.1); width:100%;" />
-            <strong>Or Paste Save Code (DFL1:...)</strong>
-            <textarea id="landing-save-code" class="aqua-textarea" rows="3" placeholder="Paste your DFL1:... save code here"></textarea>
+            <textarea id="landing-save-code" class="aqua-textarea" rows="2" placeholder="Paste a portable DFL1:... save code here"></textarea>
             <div style="display:flex; gap:10px; align-items:center;">
-              <button class="aqua-btn success" id="btn-import-landing-code">Import &amp; Launch Save</button>
+              <button class="aqua-btn success small" id="btn-import-landing-code">Import &amp; Launch Save</button>
               <span id="landing-load-msg" style="font-size:12px; color:#b91c1c;"></span>
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <!-- Native Desktop Distribution vs WebGPU Demo -->
+      <div class="apple-section" id="desktop-section">
+        <div class="apple-section-header">
+          <div>
+            <div class="bento-kicker">PRIMARY PLATFORM</div>
+            <h2 style="margin:2px 0 4px;">Designed for Native Desktop GPUs</h2>
+            <p style="margin:0; color:#3b4252; font-size:13px;">
+              New features, visual upgrades, and full career progression target the native desktop release first, with major milestones mirrored to this WebGPU Demo.
+            </p>
+          </div>
+        </div>
+
+        <div class="apple-compare-grid">
+          <div class="compare-card">
+            <div class="compare-badge">Browser Preview</div>
+            <h3>WebGPU Short Demo</h3>
+            <ul>
+              <li>3 curated demo airfields (<code>KSFO</code>, <code>VHHX</code>, <code>ESUP</code>)</li>
+              <li>2048×2048 PCF shadows &amp; 1× MSAA</li>
+              <li>24,576-instance budget for WebGL2/WebGPU safety</li>
+              <li>3-movement demo shift preview</li>
+            </ul>
+          </div>
+          <div class="compare-card featured">
+            <div class="compare-badge primary">Full Edition</div>
+            <h3>Desktop Ultra GPU</h3>
+            <ul>
+              <li>All <strong>28 global airports</strong> + full <strong>7-Chapter Story &amp; Finale</strong></li>
+              <li><strong>4096×4096</strong> shadows, <strong>4× MSAA</strong>, <strong>16× anisotropic</strong> filtering</li>
+              <li><strong>65,536</strong> GPU instances &amp; unlocked DX12 / Vulkan / Metal limits</li>
+              <li>Automatic local disk saves (<code>%APPDATA%\dasFluglotsen\save.dfl</code>)</li>
+            </ul>
+            <div class="desktop-build-cmd">
+              <span>Build locally:</span>
+              <code>powershell -ExecutionPolicy Bypass -File .\build_desktop.ps1</code>
             </div>
           </div>
         </div>
@@ -327,6 +379,28 @@
         <div style="display:flex; gap:10px; justify-content:center;">
           <button class="aqua-btn" id="btn-replay-ending">🎬 Replay Ending Flyover</button>
           <button class="aqua-btn primary" id="btn-continue-freeform">Continue in Freeform →</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Web Demo Shift Complete Modal (after 3 movements) -->
+  <section id="demo-complete-modal" class="hidden" style="position:fixed; inset:0; z-index:95; background:rgba(10,18,32,0.55); backdrop-filter:blur(10px); display:flex; align-items:center; justify-content:center;">
+    <div class="yosemite-window" style="width:min(520px, 92vw); padding:0;">
+      <div class="yosemite-titlebar">
+        <div class="traffic-lights"><span class="tl-btn tl-red">×</span><span class="tl-btn tl-yellow">–</span><span class="tl-btn tl-green">+</span></div>
+        <span class="titlebar-title">Short WebGPU Demo Complete</span>
+        <span class="titlebar-spacer"></span>
+      </div>
+      <div style="padding:22px; text-align:center;">
+        <div style="font-size:40px;">✈️🖥</div>
+        <h2 style="margin:6px 0;">3 Demo Movements Handled!</h2>
+        <p style="color:#3b4252; line-height:1.45;">
+          Want all <strong>28 global airports</strong>, the <strong>7-Chapter Story Campaign</strong>, <strong>4× MSAA</strong>, <strong>4K shadows</strong>, and local disk saves? Run the Native Desktop Distribution via <code>.\build_desktop.ps1</code>!
+        </p>
+        <div style="display:flex; gap:10px; justify-content:center; margin-top:14px;">
+          <button class="aqua-btn" id="btn-demo-keep-playing">Keep Exploring Demo</button>
+          <button class="aqua-btn primary" id="btn-demo-back-showcase">Back to Showcase</button>
         </div>
       </div>
     </div>

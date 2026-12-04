@@ -71,6 +71,7 @@ pub struct Aircraft {
     pub turnaround_timer_s: f32,
     pub turnaround_total_s: f32,
     pub emergency: EmergencyKind,
+    pub squawk: u16,
     pub beacon_flash: f32,
     pub landing_lights: bool,
     pub gear_down: bool,
@@ -226,6 +227,10 @@ pub fn spawn_aircraft<R: Rng>(
 
     let rw: &RunwayDef = &ap.runways[runway_idx % ap.runways.len()];
     let (a_pt, _b_pt) = ap.runway_endpoints(rw);
+    let squawk: u16 = (rng.gen_range(1..=6) * 1000)
+        + (rng.gen_range(0..=7) * 100)
+        + (rng.gen_range(0..=7) * 10)
+        + rng.gen_range(0..=7);
 
     if inbound {
         let hdg = rw.heading_deg;
@@ -278,6 +283,7 @@ pub fn spawn_aircraft<R: Rng>(
             turnaround_timer_s: 0.0,
             turnaround_total_s: 28.0,
             emergency: EmergencyKind::None,
+            squawk,
             beacon_flash: 0.0,
             landing_lights: true,
             gear_down: true,
@@ -322,6 +328,7 @@ pub fn spawn_aircraft<R: Rng>(
             turnaround_timer_s: rng.gen_range(8.0..18.0),
             turnaround_total_s: 24.0,
             emergency: EmergencyKind::None,
+            squawk,
             beacon_flash: 0.0,
             landing_lights: false,
             gear_down: true,

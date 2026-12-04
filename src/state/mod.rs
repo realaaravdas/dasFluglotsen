@@ -1,9 +1,11 @@
 pub mod captions;
+pub mod chat_engine;
 pub mod story;
 pub mod upgrades;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use captions::{CaptionCategory, CaptionQueue};
+use chat_engine::ChatEngine;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use story::{get_chapter, ShiftPeriod, WeatherType};
@@ -104,6 +106,8 @@ pub struct GameState {
     pub wind_dir_deg: f32,
     pub wind_speed_kts: f32,
     pub visibility_m: f32,
+    pub atis_letter: char,
+    pub altimeter_inhg: f32,
     pub shift_period: ShiftPeriod,
     pub shift_elapsed_s: f32,
     pub shift_duration_s: f32,
@@ -112,6 +116,7 @@ pub struct GameState {
     pub story_ending_triggered: bool,
     pub profile: PlayerProfile,
     pub captions: CaptionQueue,
+    pub chat_engine: ChatEngine,
 }
 
 impl Default for GameState {
@@ -128,6 +133,8 @@ impl Default for GameState {
             wind_dir_deg: 280.0,
             wind_speed_kts: 11.0,
             visibility_m: 16000.0,
+            atis_letter: 'A',
+            altimeter_inhg: 29.98,
             shift_period: ShiftPeriod::Afternoon,
             shift_elapsed_s: 0.0,
             shift_duration_s: 240.0,
@@ -136,6 +143,7 @@ impl Default for GameState {
             story_ending_triggered: false,
             profile: PlayerProfile::default(),
             captions: CaptionQueue::default(),
+            chat_engine: ChatEngine::default(),
         }
     }
 }
@@ -155,6 +163,34 @@ impl GameState {
     ) {
         let m = self.sim_clock_min();
         self.captions.push(speaker, badge, category, text, duration_s, m);
+    }
+
+    pub fn push_paced_caption(
+        &mut self,
+        speaker: impl Into<String>,
+        badge: impl Into<String>,
+        category: CaptionCategory,
+        text: impl Into<String>,
+        duration_s: f32,
+        urgent: bool,
+        do_interrupt: bool,
+    ) {
+        let m = self.sim_clock_min();
+        self.captions
+            .push_paced(speaker, badge, category, text, duration_s, m, urgent, do_interrupt);
+    }
+
+    pub fn advance_atis(&mut self) {
+        let next = ((self.atis_letter as u8).saturating_sub(b'A') + 1) % 26;
+        self.atis_letter = (b'A' + next) as char;
+        self.altimeter_inhg = match self.weather {
+            WeatherType::Thunderstorm => 29.64,
+            WeatherType::Rain | WeatherType::WindShear => 29.82,
+            WeatherType::Snow => 29.89,
+            WeatherType::Fog => 30.04,
+            WeatherType::Cloudy => 30.01,
+            WeatherType::Clear => 30.14,
+        };
     }
 
     pub fn start_story_chapter(&mut self, chapter_num: u8) {

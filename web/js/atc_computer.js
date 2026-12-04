@@ -133,7 +133,7 @@ export function renderAtcComputer(engine, snap, airportsCatalog) {
     renderFlightStrips(engine, snap);
   } else if (currentApp === "atis") {
     document.getElementById("atis-summary").textContent =
-      `${snap.airport_icao} ATIS: Weather ${snap.weather}, Wind ${String(snap.wind_dir_deg).padStart(3, "0")}° at ${snap.wind_speed_kts} kt, Visibility ${snap.visibility_m}m.`;
+      `${snap.airport_icao} ATIS Information ${snap.atis_letter || "A"}: Weather ${snap.weather}, Wind ${String(snap.wind_dir_deg).padStart(3, "0")}° at ${snap.wind_speed_kts} kt, Visibility ${snap.visibility_m}m, Altimeter ${(snap.altimeter_inhg ?? 29.92).toFixed(2)}" Hg.`;
     document.getElementById("atis-hour-lbl").textContent = snap.time_str;
   } else if (currentApp === "upgrades") {
     renderUpgradesAndTransfers(engine, snap, airportsCatalog);
@@ -230,8 +230,9 @@ function drawRadar(snap) {
 
     ctx.fillStyle = isEmg ? "#fca5a5" : "#bbf7d0";
     ctx.font = "10.5px monospace";
+    const sqkStr = String(ac.squawk ?? 1200).padStart(4, "0");
     ctx.fillText(`${ac.callsign} ${ac.aircraft_type}`, ax + 8, ay - 3);
-    ctx.fillText(`${ac.y_ft}ft ${ac.speed_kts}kt`, ax + 8, ay + 9);
+    ctx.fillText(`${ac.y_ft}ft ${ac.speed_kts}kt SQK ${sqkStr}`, ax + 8, ay + 9);
   }
 }
 
@@ -291,7 +292,8 @@ function renderSidebar(engine, snap) {
     const metaEl = document.getElementById("sel-meta");
     if (phaseEl) phaseEl.textContent = sel.phase;
     if (metaEl) {
-      metaEl.textContent = `${sel.airline_name} • Gate ${sel.gate_id} • TWY ${sel.current_taxiway} • ${sel.y_ft}ft / ${sel.speed_kts}kt`;
+      const sqkStr = String(sel.squawk ?? 1200).padStart(4, "0");
+      metaEl.textContent = `${sel.airline_name} • SQK ${sqkStr} • Gate ${sel.gate_id} • TWY ${sel.current_taxiway} • ${sel.y_ft}ft / ${sel.speed_kts}kt`;
     }
   }
 
@@ -334,8 +336,9 @@ function renderSidebar(engine, snap) {
       row.className = `flight-strip${ac.is_cargo ? " cargo" : ""}${ac.emergency !== "None" ? " emergency" : ""}${ac.id === selectedAcId ? " selected" : ""}`;
       row.querySelector(".strip-cs").textContent = `${ac.callsign} (${ac.aircraft_type})`;
       row.querySelector(".strip-ph").textContent = ac.phase;
+      const sqkStr = String(ac.squawk ?? 1200).padStart(4, "0");
       row.querySelector(".strip-sub").textContent =
-        `RWY ${ac.runway_name} • Gate ${ac.gate_id} • ${ac.y_ft}ft • ${ac.speed_kts}kt` +
+        `RWY ${ac.runway_name} • SQK ${sqkStr} • Gate ${ac.gate_id} • ${ac.y_ft}ft • ${ac.speed_kts}kt` +
         (ac.cleared_to_land ? " • 🟢 LND CLR" : "") +
         (ac.cleared_for_takeoff ? " • 🟢 TO CLR" : "");
     }
@@ -366,7 +369,7 @@ function renderFlightStrips(engine, snap) {
         ${items.map((ac) => `
           <div class="flight-strip ${ac.is_cargo ? "cargo" : ""}" data-jump-ac="${ac.id}">
             <strong>${escapeHtml(ac.radio_callsign)}</strong> — ${escapeHtml(ac.phase)}<br/>
-            <span style="font-size:11px; color:#555;">RWY ${escapeHtml(ac.runway_name)} | ${ac.y_ft}ft | ${ac.speed_kts}kt</span>
+            <span style="font-size:11px; color:#555;">RWY ${escapeHtml(ac.runway_name)} | SQK ${String(ac.squawk ?? 1200).padStart(4, "0")} | ${ac.y_ft}ft | ${ac.speed_kts}kt</span>
           </div>`).join("") || '<span style="color:#64748b;">None</span>'}
       </div>
     </div>`;

@@ -123,6 +123,10 @@ export function renderHud(snap) {
   // Menu bar
   document.getElementById("mb-airport").textContent = snap.airport_icao;
   document.getElementById("mb-backend").textContent = snap.backend_name || "WebGPU";
+  const mbAtis = document.getElementById("mb-atis");
+  if (mbAtis) {
+    mbAtis.textContent = `ATIS ${snap.atis_letter || "A"} • ${(snap.altimeter_inhg ?? 29.92).toFixed(2)}"`;
+  }
   document.getElementById("mb-weather").textContent = `${snap.weather} • ${snap.wind_speed_kts}kt`;
   document.getElementById("mb-clock").textContent = snap.time_str;
 

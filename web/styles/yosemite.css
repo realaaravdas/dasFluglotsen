@@ -533,6 +533,11 @@ html, body {
 .caption-line.cat-GroundCrew { border-left-color: #fbbf24; }
 .caption-line.cat-Emergency { border-left-color: #f87171; background: rgba(58, 12, 16, 0.88); }
 .caption-line.cat-Environment { border-left-color: #a78bfa; }
+.caption-line.interrupted {
+  border-left-color: #f59e0b;
+  border-style: dashed;
+  background: rgba(48, 28, 12, 0.88);
+}
 
 .caption-badge {
   font-family: var(--yosemite-mono);

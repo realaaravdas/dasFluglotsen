@@ -1,4 +1,5 @@
 import init, { DasFluglotsenEngine } from "../pkg/das_fluglotsen.js";
+import { unlockAudio, toggleMute } from "./audio_sfx.js";
 import { initAtcComputer, renderAtcComputer } from "./atc_computer.js";
 import { renderCaptions } from "./captions.js";
 import { initLandingUi, renderHud } from "./ui.js";
@@ -61,6 +62,15 @@ async function bootstrap() {
 
   initLandingUi(engine, airportsCatalog, loadFromBrowser, loadCode);
   initAtcComputer(engine, airportsCatalog, saveToBrowser, loadCode);
+
+  window.addEventListener("pointerdown", unlockAudio, { passive: true });
+  window.addEventListener("keydown", unlockAudio, { passive: true });
+  const sfxBtn = document.getElementById("menu-sfx-btn");
+  sfxBtn?.addEventListener("click", () => {
+    unlockAudio();
+    const muted = toggleMute();
+    sfxBtn.textContent = muted ? "🔇 Muted" : "🔊 SFX";
+  });
 
   // Input state
   const keys = new Set();

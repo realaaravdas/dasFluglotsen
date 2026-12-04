@@ -14,7 +14,7 @@
 
 ## Architecture Overview
 - `src/data/` — 28 real-world airports (layouts, exact runway numbers & headings, named taxiways, terminals, towers, surroundings, iconic features) & 60+ real passenger/cargo airlines with callsigns and liveries.
-- `src/state/` — Serializable `GameState`, Base64 Save Code (`DFL1:...`), 7-chapter Story Mode with finale & ending, Freeform Mode, upgrades, and captions/subtitles system.
+- `src/state/` — Serializable `GameState`, Base64 Save Code (`DFL1:...`), 7-chapter Story Mode with finale & ending, Freeform Mode, upgrades, paced/interruptible captions (`Captions`), and pure-Rust procedural non-LLM `ChatEngine` with aviation realism (ATIS phonetic letters, altimeter, squawks).
 - `src/sim/` — Aircraft lifecycle & A* taxiway pathfinding, animated ground ops & people, 24h daylight/weather/environment cycles, disasters, first-person tower cab interactions, animated colleagues, and cutscenes.
 - `src/render/` — `wgpu` WebGPU renderer with WGSL procedural atmospheric sky (daylight, stars, clouds, aurora), PBR-lite lit instanced 3D world/interior meshes, night lighting, and weather/fire/spray particles.
 - `web/` — macOS X Yosemite Aqua UI (Landing Page, Save/Load, Mode & Airport Selector, HUD, Captions bar, Interactive ATC Computer desktop with STARS Radar, Flight Strips, ATIS/Runway Control, Upgrades/Transfer, and Comms Log).
@@ -91,7 +91,8 @@
 - [x] `src/state/mod.rs` — `GameState` & `DFL1:` Base64 Save Code export/import
 - [x] `src/state/story.rs` — 7-chapter Story Mode + Grand Finale Ending
 - [x] `src/state/upgrades.rs` — Career upgrades & airport unlocking/transfers
-- [x] `src/state/captions.rs` — Multi-category captions/subtitles system
+- [x] `src/state/captions.rs` — Multi-category captions/subtitles system with per-channel pacing cooldowns (`RADIO` / `LOCAL`), queue draining, and rare stepped-on interruptions
+- [x] `src/state/chat_engine.rs` — Procedural non-LLM aviation comms generator with anti-repetition ring buffer, airport-specific phraseology, ATIS phonetic letters, altimeter, and emergency handling
 
 ### Step 4: Simulation Engine
 - [x] `src/sim/aircraft.rs` — Full flight/ground lifecycle & A* named taxiway routing + iconic approaches
@@ -114,9 +115,14 @@
 - [x] `web/js/captions.js` — Subtitles/captions bar with `RADIO` vs `LOCAL` channel indicators & Comms log
 
 ### Step 7: Build & Verification
-- [x] `cargo test` passing (7/7 unit tests)
+- [x] `cargo test` passing (9/9 unit tests)
 - [x] `.\build.ps1` producing complete Cloudflare Pages `dist/`
-- [x] Live browser verification (`WebGPU` active, 0 console errors, Story cutscene at `ESUP`, in-place ATC Computer radar/clearances, Freeform `KSFO` & `VHHX`, Save Codes)
+- [x] Live browser verification (`WebGPU` active, 0 console errors, Story cutscene at `ESUP`, in-place ATC Computer radar/clearances/`SQK`/`ATIS`, Freeform `KSFO` & `VHHX`, Save Codes, `🔊 SFX` toggle, varied paced `RADIO`/`LOCAL` captions)
+
+### Step 8: Procedural Chat Engine, Pacing, Interruptions & Barotrauma-Style SFX
+- [x] `web/js/audio_sfx.js` — Web Audio procedural synthesizer inspired by *Barotrauma* (`radio` PTT click + bandpass static squelch + transceive chirp, `stepped_on` dual-carrier heterodyne + snap, `emergency` degraded VHF dual-tone squelch, warm non-radio `local` proximity cab cue) + menubar `🔊 SFX` / `🔇 Muted` toggle
+- [x] `src/sim/aircraft.rs` & `src/sim/mod.rs` — 4-digit octal transponder squawk (`7700`/`7600` emergencies), ATIS Info letter & altimeter progression, and paced comms wiring with ~8% stepped-on talk-over chance
+- [x] `web/js/captions.js`, `web/js/atc_computer.js`, `web/js/ui.js` — Audio triggers per newly visible / interrupted caption, `.interrupted` visual styling, and `SQK xxxx` + `ATIS` / altimeter displays in menubar, radar, strips, and ATIS panel
 
 ---
 

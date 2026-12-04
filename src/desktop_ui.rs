@@ -79,6 +79,16 @@ pub fn apply_yosemite_theme(ctx: &egui::Context) {
     visuals.widgets.active.corner_radius = CornerRadius::same(6);
     style.visuals = visuals;
     style.spacing.item_spacing = Vec2::new(8.0, 6.0);
+    style.spacing.scroll = egui::style::ScrollStyle {
+        floating: true,
+        bar_width: 9.0,
+        floating_width: 5.0,
+        floating_allocated_width: 4.0,
+        handle_min_length: 28.0,
+        bar_inner_margin: 4.0,
+        bar_outer_margin: 3.0,
+        ..egui::style::ScrollStyle::floating()
+    };
     ctx.set_style_of(egui::Theme::Light, style);
 }
 

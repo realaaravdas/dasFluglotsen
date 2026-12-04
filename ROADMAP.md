@@ -5,7 +5,7 @@
 ---
 
 ## Current Status
-- **Active Phase**: Step 5 — Semi-Realistic 3D WebGPU Renderer (`src/render/`)
+- **Active Phase**: Step 6 — Apple macOS X Yosemite (10.10) Aqua UI & Interactive ATC Computer (`web/`)
 - **Engine**: Rust (`wasm32-unknown-unknown`) + `wgpu` (WebGPU primary, WebGL2 fallback)
 - **Target Output**: `dist/` (ready for Cloudflare Pages)
 
@@ -100,10 +100,10 @@
 - [x] `src/sim/tower.rs` — First-person cab interactions (all objects), animated colleagues, cutscenes (tower entry, multi-tower shuttle, story ending)
 
 ### Step 5: WebGPU 3D Renderer
-- [ ] `src/render/shader.wgsl` — Sky scattering/stars/clouds/aurora, PBR-lite instanced world/cab lighting, weather particles
-- [ ] `src/render/mesh.rs` — Procedural aircraft, terminals, landmarks, cab interior, colleagues, ground vehicles & people
-- [ ] `src/render/mod.rs` & `src/render/scene.rs` — `wgpu` WebGPU + WebGL2 fallback, camera & cutscenes
-- [ ] `src/lib.rs` — Full WASM bridge (`DasFluglotsenEngine`)
+- [x] `src/render/shader.wgsl` — Sky scattering/stars/clouds/aurora, PBR-lite instanced world/cab lighting, weather particles
+- [x] `src/render/mesh.rs` — Procedural aircraft, terminals, landmarks, cab interior, colleagues, ground vehicles & people
+- [x] `src/render/mod.rs` & `src/render/scene.rs` — `wgpu` WebGPU + WebGL2 fallback, camera & cutscenes
+- [x] `src/lib.rs` — Full WASM bridge (`DasFluglotsenEngine`)
 
 ### Step 6: macOS X Yosemite UI & Interactive ATC Computer
 - [ ] `web/styles/yosemite.css` — Authentic Aqua skeuomorphic UI, animated Dock, traffic lights, frosted glass

@@ -3066,27 +3066,63 @@ fn push_tower_structure(batches: &mut SceneBatches, tw: &crate::data::airports::
 
 fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32, ty: f32, tz: f32, r: f32, time_s: f32) {
     let origin = Vec3::new(tx, ty, tz);
-    // Warm cozy textured cab floor
+    // 1. Two-Tone Architectural Floor Zoning: Dark Anti-Static Perimeter Walkway + Raised Walnut Command Deck + Brass Inlay Ring
     batches.push(
         MeshKind::Cylinder,
         inst_tex(
-            make_transform(origin + Vec3::new(0.0, -0.05, 0.0), 0.0, 0.0, 0.0, Vec3::new(r * 1.9, 0.12, r * 1.9)),
-            [0.34, 0.28, 0.24],
+            make_transform(origin + Vec3::new(0.0, -0.06, 0.0), 0.0, 0.0, 0.0, Vec3::new(r * 1.92, 0.12, r * 1.92)),
+            [0.16, 0.18, 0.21],
             1.0,
-            [0.06, 0.04, 0.03],
-            0.15,
-            0.85,
+            [0.0, 0.0, 0.0],
             0.0,
+            0.62,
+            0.20,
+            0.0,
+            false,
+            TEX_CONCRETE,
+            [7.0, 7.0],
+            0.88,
+        ),
+        false,
+    );
+    batches.push(
+        MeshKind::Cylinder,
+        inst_tex(
+            make_transform(origin + Vec3::new(0.0, -0.025, 0.0), 0.0, 0.0, 0.0, Vec3::new(r * 1.35, 0.08, r * 1.35)),
+            [0.72, 0.62, 0.44],
+            1.0,
+            [0.0, 0.0, 0.0],
+            0.0,
+            0.22,
+            0.88,
+            0.0,
+            false,
+            TEX_ENAMEL,
+            [4.0, 4.0],
+            0.5,
+        ),
+        false,
+    );
+    batches.push(
+        MeshKind::Cylinder,
+        inst_tex(
+            make_transform(origin + Vec3::new(0.0, -0.01, 0.0), 0.0, 0.0, 0.0, Vec3::new(r * 1.32, 0.08, r * 1.32)),
+            [0.38, 0.30, 0.25],
+            1.0,
+            [0.05, 0.03, 0.02],
+            0.12,
+            0.34,
+            0.05,
             0.0,
             false,
             TEX_WOOD,
             [5.0, 5.0],
-            0.85,
+            0.90,
         ),
         false,
     );
 
-    // Panoramic Outward-Canted Window Mullions + Glass Panels (offset half-bay so center sightline is unobstructed!)
+    // 2. Panoramic Outward-Canted Window Mullions, Ultra-Clear Glass, 360 Curved Lower Bulkheads & Window Sill Ledges
     let segs = 10;
     for i in 0..segs {
         let m_ang = ((i as f32 + 0.5) / segs as f32) * std::f32::consts::TAU;
@@ -3129,9 +3165,78 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
             ),
             true,
         );
+        // Angled lower acoustic bulkhead knee-wall, aluminum sill ledge, defroster louver & under-sill amber wash strip
+        let b_r = r * 0.925;
+        let bx = g_ang.sin() * b_r;
+        let bz = -g_ang.cos() * b_r;
+        let wall_w = b_r * 2.0 * (std::f32::consts::PI / segs as f32).sin() * 1.04;
+        batches.push(
+            MeshKind::ChamferBox,
+            inst_tex(
+                make_transform(origin + Vec3::new(bx, 0.28, bz), g_ang.to_degrees(), 0.0, 0.0, Vec3::new(wall_w, 0.56, 0.24)),
+                [0.18, 0.20, 0.24],
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.38,
+                0.65,
+                0.0,
+                false,
+                TEX_ENAMEL,
+                [2.0, 1.0],
+                0.85,
+            ),
+            false,
+        );
+        batches.push(
+            MeshKind::ChamferBox,
+            inst(
+                make_transform(origin + Vec3::new(bx, 0.58, bz), g_ang.to_degrees(), 0.0, 0.0, Vec3::new(wall_w, 0.06, 0.34)),
+                [0.64, 0.68, 0.74],
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.24,
+                0.85,
+                0.0,
+                false,
+            ),
+            false,
+        );
+        batches.push(
+            MeshKind::Box,
+            inst(
+                make_transform(origin + Vec3::new(g_ang.sin() * (r * 0.90), 0.06, -g_ang.cos() * (r * 0.90)), g_ang.to_degrees(), 0.0, 0.0, Vec3::new(wall_w * 0.9, 0.04, 0.04)),
+                [1.0, 0.80, 0.48],
+                1.0,
+                [1.0, 0.76, 0.42],
+                1.15,
+                0.15,
+                0.0,
+                0.0,
+                true,
+            ),
+            false,
+        );
+        // Overhead roller-blind cassette housing
+        batches.push(
+            MeshKind::ChamferBox,
+            inst(
+                make_transform(origin + Vec3::new(g_ang.sin() * (r * 0.99), 3.44, -g_ang.cos() * (r * 0.99)), g_ang.to_degrees(), 0.0, 0.0, Vec3::new(wall_w * 1.02, 0.14, 0.18)),
+                [0.20, 0.22, 0.26],
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.35,
+                0.75,
+                0.0,
+                false,
+            ),
+            false,
+        );
     }
 
-    // Star-Citizen-Grade Coffered Cab Ceiling Canopy, Radial Ribs & Recessed Warm LED Strips
+    // 3. Coffered Cab Ceiling Canopy, Radial Ribs, Recessed LED Light Halo Ring & 4 Circular HVAC Diffusers
     batches.push(
         MeshKind::Cylinder,
         inst_tex(
@@ -3165,6 +3270,23 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         ),
         false,
     );
+    for &(dx, dz) in &[(-1.0_f32, -1.0_f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        batches.push(
+            MeshKind::Cylinder,
+            inst(
+                make_transform(origin + Vec3::new(dx * r * 0.34, 3.54, dz * r * 0.34), 0.0, 0.0, 0.0, Vec3::new(0.95, 0.06, 0.95)),
+                [0.68, 0.71, 0.76],
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.32,
+                0.85,
+                0.0,
+                false,
+            ),
+            false,
+        );
+    }
     for i in 0..segs {
         let r_ang = ((i as f32 + 0.5) / segs as f32) * std::f32::consts::TAU;
         let mid_r = r * 0.66;
@@ -3191,70 +3313,81 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
             ),
             false,
         );
-        // Warm recessed architectural LED ceiling cove bars proud beneath coffered grid
+        // Outer & inner recessed warm LED architectural cove halo rings
         let l_ang = (i as f32 / segs as f32) * std::f32::consts::TAU;
-        let lx = l_ang.sin() * (r * 0.68);
-        let lz = -l_ang.cos() * (r * 0.68);
-        batches.push(
-            MeshKind::Box,
-            inst(
-                make_transform(
-                    origin + Vec3::new(lx, 3.47, lz),
-                    l_ang.to_degrees(),
+        for &(ring_r, ry, str_val) in &[(r * 0.68, 3.47_f32, 2.0_f32), (r * 0.45, 3.50_f32, 1.9_f32)] {
+            let lx = l_ang.sin() * ring_r;
+            let lz = -l_ang.cos() * ring_r;
+            batches.push(
+                MeshKind::Box,
+                inst(
+                    make_transform(
+                        origin + Vec3::new(lx, ry, lz),
+                        l_ang.to_degrees(),
+                        0.0,
+                        0.0,
+                        Vec3::new(ring_r * 0.48, 0.06, 0.09),
+                    ),
+                    [1.0, 0.88, 0.68],
+                    1.0,
+                    [1.0, 0.84, 0.60],
+                    str_val,
+                    0.2,
                     0.0,
                     0.0,
-                    Vec3::new(r * 0.34, 0.07, 0.10),
+                    true,
                 ),
-                [1.0, 0.88, 0.68],
-                1.0,
-                [1.0, 0.84, 0.60],
-                2.0,
-                0.2,
-                0.0,
-                0.0,
-                true,
-            ),
-            false,
-        );
+                false,
+            );
+        }
     }
 
-    // Overhead Suspended ATC Wind / Altimeter / RVR Instrument Bar (above front window bay)
+    // 4. Triple Angled Overhead Suspended ATC Wind / Altimeter / RVR / ATIS / Zulu Instrument Pods
     let edge_r = (r * 0.84).max(4.4);
-    let ovh_pos = origin + Vec3::new(0.0, 3.12, -edge_r);
-    batches.push(
-        MeshKind::ChamferBox,
-        inst(
-            make_transform(ovh_pos, 0.0, 16.0, 0.0, Vec3::new(2.25, 0.30, 0.24)),
-            [0.14, 0.16, 0.20],
-            1.0,
-            [0.0, 0.0, 0.0],
-            0.0,
-            0.35,
-            0.78,
-            0.0,
-            false,
-        ),
-        false,
-    );
-    for ox in [-0.72_f32, 0.0, 0.72] {
+    for &pod_deg in &[-30.0_f32, 0.0, 30.0] {
+        let prad = pod_deg.to_radians();
+        let px = prad.sin() * edge_r;
+        let pz = -prad.cos() * edge_r;
+        let in_x = -prad.sin();
+        let in_z = prad.cos();
+        let ovh_pos = origin + Vec3::new(px, 3.12, pz);
         batches.push(
-            MeshKind::Box,
-            inst_tex(
-                make_transform(ovh_pos + Vec3::new(ox, -0.02, 0.125), 0.0, 16.0, 0.0, Vec3::new(0.60, 0.19, 0.015)),
-                [0.10, 0.14, 0.18],
+            MeshKind::ChamferBox,
+            inst(
+                make_transform(ovh_pos, -pod_deg, 16.0, 0.0, Vec3::new(2.25, 0.30, 0.24)),
+                [0.14, 0.16, 0.20],
                 1.0,
-                if ox.abs() < 0.1 { [0.22, 0.82, 1.0] } else { [1.0, 0.68, 0.24] },
-                1.55,
-                0.1,
+                [0.0, 0.0, 0.0],
                 0.0,
+                0.35,
+                0.78,
                 0.0,
-                true,
-                TEX_ATC_SCREEN,
-                [1.0, 1.0],
-                0.9,
+                false,
             ),
             false,
         );
+        for &ox in &[-0.72_f32, 0.0, 0.72] {
+            let tan_x = in_z * ox;
+            let tan_z = -in_x * ox;
+            batches.push(
+                MeshKind::Box,
+                inst_tex(
+                    make_transform(ovh_pos + Vec3::new(tan_x + in_x * 0.125, -0.02, tan_z + in_z * 0.125), -pod_deg, 16.0, 0.0, Vec3::new(0.60, 0.19, 0.015)),
+                    [0.10, 0.14, 0.18],
+                    1.0,
+                    if ox.abs() < 0.1 { [0.22, 0.82, 1.0] } else { [1.0, 0.68, 0.24] },
+                    1.55,
+                    0.1,
+                    0.0,
+                    0.0,
+                    true,
+                    TEX_ATC_SCREEN,
+                    [1.0, 1.0],
+                    0.9,
+                ),
+                false,
+            );
+        }
     }
 
     // Exterior Perimeter Catwalk Steel Deck & Stanchion Guardrail around the Tower Cab
@@ -3317,20 +3450,24 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         );
     }
 
-    // Wrap-Around Perimeter ATC Control Consoles hugging the outer curved cab glass edge (5 bays)
-    let bay_angles: &[f32] = &[-58.0, -29.0, 0.0, 29.0, 58.0];
-    for &bay_deg in bay_angles {
+    // 5. Continuous Curved Perimeter ATC Consoles (-87..+87 deg) + Dual-Display Suites, VCCS Touch Panels, Strip Bays, Gooseneck Lamps & 3 Task Chairs
+    let wing_angles: &[f32] = &[-87.0, -58.0, -29.0, 0.0, 29.0, 58.0, 87.0];
+    for (bi, &bay_deg) in wing_angles.iter().enumerate() {
+        let is_active_bay = bay_deg.abs() < 65.0;
         let brad = bay_deg.to_radians();
         let dir_x = brad.sin();
         let dir_z = -brad.cos();
         let in_x = -dir_x;
         let in_z = -dir_z;
+        // Tangent right vector along clockwise arc: (cos(theta), 0, sin(theta))
+        let tan_x = brad.cos();
+        let tan_z = brad.sin();
         let cyaw = -bay_deg;
         let cpos = origin + Vec3::new(dir_x * edge_r, 0.39, dir_z * edge_r);
         batches.push(
             MeshKind::DeskConsole,
             inst_tex(
-                make_transform(cpos, cyaw, 0.0, 0.0, Vec3::new(2.12, 0.72, 1.05)),
+                make_transform(cpos, cyaw, 0.0, 0.0, Vec3::new(2.26, 0.72, 1.05)),
                 [0.20, 0.23, 0.28],
                 1.0,
                 [0.04, 0.07, 0.11],
@@ -3345,11 +3482,30 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
             ),
             false,
         );
-        // Backlit cyan console edge strip along the inward wrist lip
+        // Curved floor cable-trench grating underneath each bay
+        batches.push(
+            MeshKind::Box,
+            inst_tex(
+                make_transform(origin + Vec3::new(dir_x * (edge_r - 0.85), 0.015, dir_z * (edge_r - 0.85)), cyaw, 0.0, 0.0, Vec3::new(2.20, 0.02, 0.40)),
+                [0.14, 0.16, 0.19],
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.48,
+                0.82,
+                0.0,
+                false,
+                TEX_ENAMEL,
+                [4.0, 1.0],
+                0.90,
+            ),
+            false,
+        );
+        // Backlit cyan console edge strip & warm walnut wrist-rest worktop
         batches.push(
             MeshKind::Box,
             inst(
-                make_transform(cpos + Vec3::new(in_x * 0.48, 0.10, in_z * 0.48), cyaw, 0.0, 0.0, Vec3::new(1.92, 0.022, 0.02)),
+                make_transform(cpos + Vec3::new(in_x * 0.48, 0.10, in_z * 0.48), cyaw, 0.0, 0.0, Vec3::new(2.04, 0.022, 0.02)),
                 [0.22, 0.80, 1.0],
                 1.0,
                 [0.22, 0.85, 1.0],
@@ -3361,11 +3517,10 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
             ),
             false,
         );
-        // Warm walnut wrist-rest worktop strip
         batches.push(
             MeshKind::ChamferBox,
             inst_tex(
-                make_transform(cpos + Vec3::new(in_x * 0.16, 0.14, in_z * 0.16), cyaw, 0.0, 0.0, Vec3::new(2.06, 0.045, 0.56)),
+                make_transform(cpos + Vec3::new(in_x * 0.16, 0.14, in_z * 0.16), cyaw, 0.0, 0.0, Vec3::new(2.18, 0.045, 0.56)),
                 [0.54, 0.38, 0.26],
                 1.0,
                 [0.06, 0.04, 0.02],
@@ -3381,7 +3536,11 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
             false,
         );
 
-        // Low-profile 27" brushed-aluminum iMac Yosemite monitor seated along outer rim so sightlines down to airfield are wide open
+        if !is_active_bay {
+            continue;
+        }
+
+        // Primary 27" brushed-aluminum iMac Yosemite STARS monitor + aluminum keyboard
         let mon_r = edge_r + 0.16;
         let mp = origin + Vec3::new(dir_x * mon_r, 0.0, dir_z * mon_r);
         batches.push(
@@ -3477,41 +3636,160 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
             ),
             false,
         );
+
+        // Secondary VCCS Touch-Screen Radio Comms Matrix on left side of each bay
+        let vccs_pos = mp + Vec3::new(-tan_x * 0.62 + in_x * 0.06, 0.87, -tan_z * 0.62 + in_z * 0.06);
+        batches.push(
+            MeshKind::ChamferBox,
+            inst(
+                make_transform(vccs_pos, cyaw - 14.0, -24.0, 0.0, Vec3::new(0.34, 0.24, 0.03)),
+                [0.10, 0.11, 0.14],
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.22,
+                0.7,
+                0.0,
+                false,
+            ),
+            false,
+        );
+        batches.push(
+            MeshKind::Box,
+            inst_tex(
+                make_transform(vccs_pos + Vec3::new(in_x * 0.018, 0.0, in_z * 0.018), cyaw - 14.0, -24.0, 0.0, Vec3::new(0.30, 0.20, 0.01)),
+                [0.20, 0.35, 0.24],
+                1.0,
+                [1.0, 0.72, 0.25],
+                1.25,
+                0.08,
+                0.2,
+                0.0,
+                true,
+                TEX_ATC_SCREEN,
+                [1.0, 1.0],
+                0.9,
+            ),
+            false,
+        );
+
+        // Tilted Flight-Strip Bay Holder + Color-Coded Arrival/Departure Strips on right side of each bay
+        let strip_pos = mp + Vec3::new(tan_x * 0.66 + in_x * 0.20, 0.61, tan_z * 0.66 + in_z * 0.20);
+        batches.push(
+            MeshKind::ChamferBox,
+            inst(
+                make_transform(strip_pos, cyaw + 10.0, 22.0, 0.0, Vec3::new(0.34, 0.04, 0.42)),
+                [0.18, 0.20, 0.24],
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.35,
+                0.55,
+                0.0,
+                false,
+            ),
+            false,
+        );
+        for st in 0..4 {
+            let st_col = if st % 2 == 0 { [0.80, 0.90, 1.0] } else { [1.0, 0.93, 0.78] };
+            let off_f = (st as f32 - 1.5) * 0.09;
+            batches.push(
+                MeshKind::Box,
+                inst(
+                    make_transform(
+                        strip_pos + Vec3::new(in_x * off_f, 0.028 - off_f * 0.3, in_z * off_f),
+                        cyaw + 10.0,
+                        22.0,
+                        0.0,
+                        Vec3::new(0.30, 0.014, 0.07),
+                    ),
+                    st_col,
+                    1.0,
+                    st_col,
+                    0.3,
+                    0.75,
+                    0.0,
+                    0.0,
+                    false,
+                ),
+                false,
+            );
+        }
+
+        // Gooseneck LED Chart Task Lamp on alternating active bays
+        if bi % 2 == 1 {
+            let lamp_p = mp + Vec3::new(tan_x * 0.88 + in_x * 0.08, 0.78, tan_z * 0.88 + in_z * 0.08);
+            batches.push(
+                MeshKind::Cylinder,
+                inst(
+                    make_transform(lamp_p, cyaw, -15.0, 0.0, Vec3::new(0.025, 0.36, 0.025)),
+                    [0.18, 0.20, 0.22],
+                    1.0,
+                    [0.0, 0.0, 0.0],
+                    0.0,
+                    0.25,
+                    0.85,
+                    0.0,
+                    false,
+                ),
+                false,
+            );
+            batches.push(
+                MeshKind::ChamferBox,
+                inst(
+                    make_transform(lamp_p + Vec3::new(in_x * 0.09, 0.17, in_z * 0.09), cyaw, 20.0, 0.0, Vec3::new(0.16, 0.03, 0.07)),
+                    [1.0, 0.90, 0.72],
+                    1.0,
+                    [1.0, 0.85, 0.58],
+                    2.2,
+                    0.2,
+                    0.2,
+                    0.0,
+                    true,
+                ),
+                false,
+            );
+        }
     }
 
-    // Sculpted Ergonomic Task Chair behind center bay
-    let chair_yaw = if sim.tower.seated_in_chair { sim.tower.yaw_deg + sim.tower.chair_spin_deg } else { 0.0 };
-    batches.push(
-        MeshKind::OfficeChair,
-        inst_tex(
-            make_transform(origin + Vec3::new(0.0, 0.50, -(edge_r - 1.15)), chair_yaw, 0.0, 0.0, Vec3::new(0.68, 1.0, 0.68)),
-            [0.20, 0.23, 0.28],
-            1.0,
-            [0.04, 0.04, 0.05],
-            0.12,
-            0.52,
-            0.22,
-            0.0,
+    // 3 Ergonomic Controller Task Chairs at main perimeter stations (-29, 0, +29 deg)
+    let center_chair_yaw = if sim.tower.seated_in_chair { sim.tower.yaw_deg + sim.tower.chair_spin_deg } else { 0.0 };
+    for &ch_deg in &[-29.0_f32, 0.0, 29.0] {
+        let ch_rad = ch_deg.to_radians();
+        let ch_r = edge_r - 1.15;
+        let cyaw = if ch_deg.abs() < 0.5 { center_chair_yaw } else { -ch_deg + 8.0 };
+        batches.push(
+            MeshKind::OfficeChair,
+            inst_tex(
+                make_transform(origin + Vec3::new(ch_rad.sin() * ch_r, 0.50, -ch_rad.cos() * ch_r), cyaw, 0.0, 0.0, Vec3::new(0.68, 1.0, 0.68)),
+                [0.20, 0.23, 0.28],
+                1.0,
+                [0.04, 0.04, 0.05],
+                0.12,
+                0.52,
+                0.22,
+                0.0,
+                false,
+                TEX_ENAMEL,
+                [1.0, 1.0],
+                0.65,
+            ),
             false,
-            TEX_ENAMEL,
-            [1.0, 1.0],
-            0.65,
-        ),
-        false,
-    );
+        );
+    }
 
-    // Cozy Walnut Coffee Counter, Espresso Machine + Rising Steam Puffs & Pink Donut Box!
+    // 6. Upgraded Espresso & Break Alcove: Granite Slab, Twin-Group Espresso Bar, Stacked Cups, Water Cooler, Mini-Fridge & 6 Individual Donuts
     let coffee_x = -r * 0.38;
     let coffee_z = r * 0.34;
     batches.push(
         MeshKind::ChamferBox,
         inst_tex(
-            make_transform(origin + Vec3::new(coffee_x, 0.52, coffee_z), 0.0, 0.0, 0.0, Vec3::new(2.2, 0.95, 0.9)),
-            [0.56, 0.40, 0.26],
+            make_transform(origin + Vec3::new(coffee_x, 0.48, coffee_z), 0.0, 0.0, 0.0, Vec3::new(2.3, 0.88, 0.92)),
+            [0.52, 0.36, 0.24],
             1.0,
-            [0.10, 0.07, 0.04],
-            0.2,
-            0.62,
+            [0.08, 0.05, 0.03],
+            0.15,
+            0.55,
             0.0,
             0.0,
             false,
@@ -3521,17 +3799,51 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         ),
         false,
     );
-    let brew_glow = if sim.tower.coffee_brewing_s > 0.0 { 1.5 } else { 0.25 };
+    // Dark polished granite countertop slab + under-counter mini-fridge
     batches.push(
-        MeshKind::Box,
+        MeshKind::ChamferBox,
         inst_tex(
-            make_transform(origin + Vec3::new(-r * 0.42, 1.25, coffee_z), 0.0, 0.0, 0.0, Vec3::new(0.55, 0.62, 0.48)),
-            [0.74, 0.76, 0.80],
+            make_transform(origin + Vec3::new(coffee_x, 0.94, coffee_z), 0.0, 0.0, 0.0, Vec3::new(2.38, 0.06, 0.98)),
+            [0.14, 0.15, 0.17],
+            1.0,
+            [0.0, 0.0, 0.0],
+            0.0,
+            0.14,
+            0.35,
+            0.0,
+            false,
+            TEX_CONCRETE,
+            [2.0, 1.0],
+            0.65,
+        ),
+        false,
+    );
+    batches.push(
+        MeshKind::ChamferBox,
+        inst(
+            make_transform(origin + Vec3::new(coffee_x + 0.68, 0.44, coffee_z - 0.05), 0.0, 0.0, 0.0, Vec3::new(0.68, 0.78, 0.78)),
+            [0.74, 0.77, 0.82],
+            1.0,
+            [0.0, 0.0, 0.0],
+            0.0,
+            0.22,
+            0.88,
+            0.0,
+            false,
+        ),
+        false,
+    );
+    let brew_glow = if sim.tower.coffee_brewing_s > 0.0 { 1.8 } else { 0.3 };
+    batches.push(
+        MeshKind::ChamferBox,
+        inst_tex(
+            make_transform(origin + Vec3::new(-r * 0.42, 1.28, coffee_z), 0.0, 0.0, 0.0, Vec3::new(0.62, 0.62, 0.48)),
+            [0.76, 0.79, 0.84],
             1.0,
             [1.0, 0.45, 0.08],
             brew_glow,
-            0.22,
-            0.88,
+            0.18,
+            0.92,
             0.0,
             false,
             TEX_ENAMEL,
@@ -3540,13 +3852,62 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         ),
         false,
     );
+    // Stacked ceramic espresso cups beside machine + freestanding office water cooler with translucent blue jug
+    for &cy in &[1.02_f32, 1.11] {
+        batches.push(
+            MeshKind::Cylinder,
+            inst(
+                make_transform(origin + Vec3::new(-r * 0.42 + 0.44, cy, coffee_z), 0.0, 0.0, 0.0, Vec3::new(0.09, 0.09, 0.09)),
+                [0.95, 0.94, 0.91],
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.20,
+                0.05,
+                0.0,
+                false,
+            ),
+            false,
+        );
+    }
+    let cooler_x = coffee_x - 1.48;
+    batches.push(
+        MeshKind::ChamferBox,
+        inst(
+            make_transform(origin + Vec3::new(cooler_x, 0.52, coffee_z), 0.0, 0.0, 0.0, Vec3::new(0.42, 1.04, 0.42)),
+            [0.88, 0.90, 0.93],
+            1.0,
+            [0.0, 0.0, 0.0],
+            0.0,
+            0.25,
+            0.35,
+            0.0,
+            false,
+        ),
+        false,
+    );
+    batches.push(
+        MeshKind::Cylinder,
+        inst(
+            make_transform(origin + Vec3::new(cooler_x, 1.28, coffee_z), 0.0, 0.0, 0.0, Vec3::new(0.32, 0.48, 0.32)),
+            [0.24, 0.66, 0.96],
+            0.55,
+            [0.10, 0.35, 0.55],
+            0.15,
+            0.06,
+            0.15,
+            0.0,
+            true,
+        ),
+        true,
+    );
     if sim.tower.coffee_brewing_s > 0.0 {
         for p in 0..4 {
             let rise = ((time_s * 1.4 + p as f32 * 0.25) % 1.0) * 0.7;
             batches.push(
                 MeshKind::Dome,
                 inst(
-                    make_transform(origin + Vec3::new(-r * 0.42, 1.6 + rise, coffee_z), 0.0, 0.0, 0.0, Vec3::new(0.16, 0.16, 0.16)),
+                    make_transform(origin + Vec3::new(-r * 0.42, 1.64 + rise, coffee_z), 0.0, 0.0, 0.0, Vec3::new(0.16, 0.16, 0.16)),
                     [0.95, 0.96, 0.98],
                     0.45 * (1.0 - rise),
                     [0.9, 0.9, 0.95],
@@ -3560,10 +3921,13 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
             );
         }
     }
+    // Open pink donut box with 6 individual frosted donuts inside!
+    let db_x = -r * 0.30;
+    let db_z = coffee_z + 0.12;
     batches.push(
         MeshKind::Box,
         inst(
-            make_transform(origin + Vec3::new(-r * 0.30, 1.06, coffee_z + 0.12), 12.0, 0.0, 0.0, Vec3::new(0.52, 0.16, 0.42)),
+            make_transform(origin + Vec3::new(db_x, 0.99, db_z), 12.0, 0.0, 0.0, Vec3::new(0.52, 0.04, 0.42)),
             [0.96, 0.62, 0.74],
             1.0,
             [0.0, 0.0, 0.0],
@@ -3575,14 +3939,34 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         ),
         false,
     );
+    for d in 0..(sim.tower.donuts_remaining as usize).min(6) {
+        let col = (d % 3) as f32 - 1.0;
+        let row = (d / 3) as f32 - 0.5;
+        let d_col = if d % 2 == 0 { [0.96, 0.48, 0.68] } else { [0.38, 0.22, 0.14] };
+        batches.push(
+            MeshKind::Cylinder,
+            inst(
+                make_transform(origin + Vec3::new(db_x + col * 0.14, 1.03, db_z + row * 0.14), 0.0, 0.0, 0.0, Vec3::new(0.11, 0.035, 0.11)),
+                d_col,
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.45,
+                0.0,
+                0.0,
+                false,
+            ),
+            false,
+        );
+    }
 
-    // Paneled Central Rear Elevator & Stairwell Core Enclosure + Airport Diagram Display + Floor Cable Trench
+    // 7. Architectural Central Elevator & Stairwell Core (Walnut Acoustic Slats, Status Board, Fire Extinguisher, Briefing Podium)
     let slide = sim.tower.elevator_door_open * 0.72;
     let elev_z = r * 0.46;
     batches.push(
         MeshKind::ChamferBox,
         inst_tex(
-            make_transform(origin + Vec3::new(0.0, 1.75, elev_z + 0.95), 0.0, 0.0, 0.0, Vec3::new(3.6, 3.5, 1.65)),
+            make_transform(origin + Vec3::new(0.0, 1.75, elev_z + 0.95), 0.0, 0.0, 0.0, Vec3::new(3.8, 3.5, 1.75)),
             [0.24, 0.27, 0.32],
             1.0,
             [0.0, 0.0, 0.0],
@@ -3597,7 +3981,28 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         ),
         false,
     );
-    // Glowing cyan elevator floor indicator bar above doors
+    // Vertical warm walnut acoustic slat panels flanking elevator doors + brushed titanium door frame
+    for &slat_side in &[-1.55_f32, 1.55] {
+        batches.push(
+            MeshKind::ChamferBox,
+            inst_tex(
+                make_transform(origin + Vec3::new(slat_side, 1.65, elev_z + 0.05), 0.0, 0.0, 0.0, Vec3::new(0.58, 3.3, 0.08)),
+                [0.48, 0.33, 0.22],
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.42,
+                0.05,
+                0.0,
+                false,
+                TEX_WOOD,
+                [3.0, 4.0],
+                0.92,
+            ),
+            false,
+        );
+    }
+    // Glowing cyan elevator floor indicator + call buttons
     batches.push(
         MeshKind::Box,
         inst(
@@ -3613,53 +4018,109 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         ),
         false,
     );
-    // Recessed dark floor cable-trench grating along the front perimeter consoles
-    batches.push(
-        MeshKind::Box,
-        inst_tex(
-            make_transform(origin + Vec3::new(0.0, 0.015, -(edge_r - 0.85)), 0.0, 0.0, 0.0, Vec3::new(edge_r * 1.15, 0.02, 0.42)),
-            [0.14, 0.16, 0.19],
-            1.0,
-            [0.0, 0.0, 0.0],
-            0.0,
-            0.48,
-            0.82,
-            0.0,
-            false,
-            TEX_ENAMEL,
-            [12.0, 1.0],
-            0.90,
-        ),
-        false,
-    );
-    // Illuminated flight-strip rack & ceramic mug on center perimeter console
+    // Wall-mounted Backlit Zulu Clock & Airfield Status Telemetry Board on left front face of core
     batches.push(
         MeshKind::ChamferBox,
         inst(
-            make_transform(origin + Vec3::new(0.85, 0.80, -edge_r + 0.06), -6.0, 22.0, 0.0, Vec3::new(0.32, 0.06, 0.44)),
-            [0.22, 0.24, 0.28],
-            1.0,
-            [0.95, 0.90, 0.76],
-            0.35,
-            0.35,
-            0.4,
-            0.0,
-            false,
-        ),
-        false,
-    );
-    batches.push(
-        MeshKind::Cylinder,
-        inst(
-            make_transform(origin + Vec3::new(-0.78, 0.80, -edge_r + 0.24), 0.0, 0.0, 0.0, Vec3::new(0.08, 0.10, 0.08)),
-            [0.92, 0.90, 0.86],
+            make_transform(origin + Vec3::new(-1.45, 1.92, elev_z - 0.01), 0.0, 0.0, 0.0, Vec3::new(0.95, 0.62, 0.05)),
+            [0.08, 0.10, 0.13],
             1.0,
             [0.0, 0.0, 0.0],
             0.0,
             0.22,
+            0.75,
+            0.0,
+            false,
+        ),
+        false,
+    );
+    batches.push(
+        MeshKind::Box,
+        inst_tex(
+            make_transform(origin + Vec3::new(-1.45, 1.92, elev_z - 0.04), 180.0, 0.0, 0.0, Vec3::new(0.86, 0.52, 0.015)),
+            [0.90, 0.96, 1.0],
+            1.0,
+            [0.20, 0.65, 1.0],
+            0.85,
+            0.08,
+            0.2,
+            0.0,
+            true,
+            TEX_ATC_SCREEN,
+            [1.0, 1.0],
+            1.0,
+        ),
+        false,
+    );
+    // Red Fire Extinguisher inside recessed cabinet on right pillar of core
+    batches.push(
+        MeshKind::Cylinder,
+        inst(
+            make_transform(origin + Vec3::new(1.52, 1.12, elev_z - 0.04), 0.0, 0.0, 0.0, Vec3::new(0.15, 0.52, 0.15)),
+            [0.86, 0.12, 0.10],
+            1.0,
+            [0.0, 0.0, 0.0],
+            0.0,
+            0.24,
+            0.55,
+            0.0,
+            false,
+        ),
+        false,
+    );
+    // Watch Supervisor Standing Briefing Podium (in front of core, right side) with slanted touchscreen
+    let pod_p = origin + Vec3::new(2.05, 0.0, elev_z - 1.35);
+    batches.push(
+        MeshKind::ChamferBox,
+        inst_tex(
+            make_transform(pod_p + Vec3::new(0.0, 0.56, 0.0), 162.0, 0.0, 0.0, Vec3::new(0.86, 1.12, 0.58)),
+            [0.24, 0.27, 0.32],
+            1.0,
+            [0.0, 0.0, 0.0],
+            0.0,
+            0.34,
+            0.62,
+            0.0,
+            false,
+            TEX_ENAMEL,
+            [1.5, 1.5],
+            0.82,
+        ),
+        false,
+    );
+    batches.push(
+        MeshKind::ChamferBox,
+        inst_tex(
+            make_transform(pod_p + Vec3::new(0.0, 1.14, 0.0), 162.0, 0.0, 0.0, Vec3::new(0.92, 0.05, 0.64)),
+            [0.52, 0.36, 0.24],
+            1.0,
+            [0.0, 0.0, 0.0],
+            0.0,
+            0.42,
             0.05,
             0.0,
             false,
+            TEX_WOOD,
+            [1.5, 1.0],
+            0.9,
+        ),
+        false,
+    );
+    batches.push(
+        MeshKind::Box,
+        inst_tex(
+            make_transform(pod_p + Vec3::new(0.0, 1.20, 0.0), 162.0, 32.0, 0.0, Vec3::new(0.44, 0.30, 0.02)),
+            [0.92, 0.96, 1.0],
+            1.0,
+            [0.22, 0.72, 1.0],
+            0.95,
+            0.08,
+            0.2,
+            0.0,
+            true,
+            TEX_ATC_SCREEN,
+            [1.0, 1.0],
+            1.0,
         ),
         false,
     );

@@ -1,0 +1,125 @@
+# dasFluglotsen — Project Roadmap & Living Spec
+
+> **"dasFluglotsen"** (*"the ATC"* in German) — A serverless, first-person 3D **WebGPU** Air Traffic Controller simulation & career game built in **Rust + WebAssembly**, styled with an authentic **Apple macOS X Yosemite (10.10) Aqua / Skeuomorphic** UI, targeting **Cloudflare Pages** static hosting (and designed for a future native desktop port).
+
+---
+
+## Current Status
+- **Active Phase**: Step 1 — Project Scaffold & Toolchain Setup
+- **Engine**: Rust (`wasm32-unknown-unknown`) + `wgpu` (WebGPU primary, WebGL2 fallback)
+- **Target Output**: `dist/` (ready for Cloudflare Pages)
+
+---
+
+## Architecture Overview
+- `src/data/` — 28 real-world airports (layouts, exact runway numbers & headings, named taxiways, terminals, towers, surroundings, iconic features) & 60+ real passenger/cargo airlines with callsigns and liveries.
+- `src/state/` — Serializable `GameState`, Base64 Save Code (`DFL1:...`), 7-chapter Story Mode with finale & ending, Freeform Mode, upgrades, and captions/subtitles system.
+- `src/sim/` — Aircraft lifecycle & A* taxiway pathfinding, animated ground ops & people, 24h daylight/weather/environment cycles, disasters, first-person tower cab interactions, animated colleagues, and cutscenes.
+- `src/render/` — `wgpu` WebGPU renderer with WGSL procedural atmospheric sky (daylight, stars, clouds, aurora), PBR-lite lit instanced 3D world/interior meshes, night lighting, and weather/fire/spray particles.
+- `web/` — macOS X Yosemite Aqua UI (Landing Page, Save/Load, Mode & Airport Selector, HUD, Captions bar, Interactive ATC Computer desktop with STARS Radar, Flight Strips, ATIS/Runway Control, Upgrades/Transfer, and Comms Log).
+
+---
+
+## Reorganized Original Prompt (Reference for Future Agents)
+
+### 1. Core Platform & Tech Stack
+- **Language**: Rust (chosen for `wgpu` WebGPU + WASM performance, memory safety, and clean future desktop target).
+- **Architecture**: Fully serverless static web app using **WebGPU** (with WebGL2 fallback for browser compatibility). Desktop target may be added later.
+- **Deployment**: Static build output for **Cloudflare Pages** (not GitHub Pages). Include a **favicon**.
+- **Audio & Captions**: No audio synthesis required yet (custom audio engine will be built later); implement full **subtitles/captions** for all radio, colleague, ground crew, environment, and emergency callouts.
+
+### 2. Game Modes, Progression & Save System
+- **Landing Page**: Opens first — choose Load Save, Freeform Mode, or Story Mode; choose airport by difficulty/region.
+- **Story Mode**: Structured career progression across escalating airports, weather, and disasters, culminating in a complete **Story Ending** (promotion ceremony, career summary, finale cutscene).
+- **Freeform Mode**: Open sandbox with airport unlocking/upgrades, custom weather/time/disaster triggers, and global transfers.
+- **Save System**: Persist game data in browser cache (`localStorage`) AND export/import via an arbitrary-length **Save Code** (desktop file save later).
+- **Upgrades & Transfers**: Upgrade airport systems/crew and transfer between airports across US, UK, Sweden, Switzerland, Germany, India, and China/HK.
+
+### 3. Visual Style & UI (macOS X Yosemite Aqua)
+- **UI Aesthetic**: Closely mirror **Apple macOS X Yosemite (10.10)** Aqua / Skeuomorphic design — frosted translucent panels, brushed titlebars, traffic-light window controls, glossy Aqua buttons, animated Dock, smooth animations between buttons/windows.
+- **3D Graphics**: First-person perspective inside the control tower with semi-realistic graphics (FSX-grade or better), all procedural/custom-built, smooth 60fps performance.
+
+### 4. First-Person Control Tower & Full Interactivity
+- **Everything Interactible**: Elevator, Coffee Machine (brews & boosts alertness), Office Chair (sit/spin), full interactive **ATC Computer** (radar, flight strips, clearances, ATIS, transfers, saves), Binoculars, Light Gun (for radio-out aircraft), Window Blinds/Dimmer, Emergency Alarm, Desk Plant, Paper Airplane, Wall Clock, Donut Box, Sticky Notes, and **Shuttle Call** for multi-tower airports.
+- **Colleagues**: Animated ATC colleagues working at consoles in the cab, moving and calling out traffic/alerts via captions.
+- **Cutscenes**:
+  - First-time entering the control tower (elevator ride + cab entrance + colleague intro).
+  - Multi-tower shuttle transfer (animated cutscene riding across the airfield between towers).
+  - Story mode ending cutscene.
+
+### 5. Living World, Cycles & Disasters
+- **Time & Shifts**: Shift timers (Morning/Afternoon/Night) and continuous 24h daylight cycle (sunrise, noon, sunset, starry night, automatic airport/city lighting).
+- **Weather & Disasters**: Dynamic weather cycles (clear, clouds, rain, fog, snow, thunderstorm, wind shear) + emergencies/disasters (engine fire, gear issue, medical, radio blackout, tower power outage, runway FOD/dropped bag, microburst).
+- **Living Ground Ops & People**:
+  - Pushback tugs pushing aircraft out of gates/stalls.
+  - Jetbridges extending/retracting at terminal gates.
+  - Stair trucks + passenger buses + walking passenger figures at remote stands.
+  - Baggage cart trains that occasionally **drop a suitcase**, stop, have a worker walk back to pick it up, and resume.
+  - Fuel trucks, Sky Cargo hi-loaders, Lavatory (toilet) trucks, De-icing trucks (in snow/ice), ARFF fire trucks & ambulances.
+- **Living Surroundings**: Highways with moving traffic, harbor boats, city skylines, Maglev train (Shanghai), active apartment buildings (Kai Tak), park joggers/kites (Berlin Tempelhof).
+
+### 6. Accurate Airports & Real Airlines
+- **Airports** (accurate terminal buildings, runway counts/orientations/numbering, named taxiways, tower locations, surroundings, and famous quirks):
+  - **US**: `KSFO` (simultaneous parallel landings), `KLAX` (Theme Building & dual pairs), `KDEN` (peaked tent terminal), `KATL` (5 parallel runways & multi-tower shuttle), `KJFK` (TWA wing & complex bays), `KIAD` (Saarinen terminal & mobile-lounge gates), `KDTW` (McNamara tunnel concourse), `KORD` (complex intersecting runways & multi-tower), plus `KSEA`, `KLAS`, `KSAN`.
+  - **UK (4 London airports)**: `EGLL` (Heathrow), `EGKK` (Gatwick), `EGSS` (Stansted), `EGLC` (London City steep approach & Canary Wharf).
+  - **Sweden**: `ESSA` (Stockholm Arlanda), `ESUP` (Pajala — Arctic aurora).
+  - **Switzerland**: `LSZH` (Zurich), `LSGG` (Geneva — Alps & winter ops).
+  - **Germany**: `EDDF` (Frankfurt), `EDDM` (Munich), `EDDI` (Berlin Tempelhof — abandoned joke airport with park joggers & kites on the runway!).
+  - **India**: `VIDP` (Delhi), `VABB` (Mumbai — crossing runways & Lotus T2).
+  - **China / HK**: `VHHH` (HKIA Chek Lap Kok), `VHHX` (Kai Tak — active Kowloon buildings & Checkerboard Hill curved approach), `ZSPD` (Shanghai Pudong + Maglev), `ZBAA` (Beijing Capital Dragon T3).
+- **Airlines**: Comprehensive roster of real passenger & cargo airlines (United, Delta, American, Southwest, JetBlue, Alaska, British Airways, Lufthansa, Swiss, SAS, Air India, IndiGo, Cathay Pacific, Air China, China Eastern, FedEx, UPS, DHL, Cargolux, Atlas Air, etc.) with real radio callsigns and liveries.
+
+---
+
+## Feature Checklist
+
+### Step 1: Toolchain & Scaffold
+- [x] `wasm32-unknown-unknown` target & `wasm-bindgen-cli` installed
+- [x] `Cargo.toml`, `.gitignore`, `build.ps1`, `build.sh`
+- [x] `web/_headers` (Cloudflare Pages) & `web/favicon.svg`
+- [x] `ROADMAP.md` created
+
+### Step 2: World Data (28 Airports & 60+ Airlines)
+- [ ] `src/data/airlines.rs` — 60+ passenger & cargo airlines with real callsigns & liveries
+- [ ] `src/data/airports/us.rs` — 11 US airports (`KSFO`, `KLAX`, `KDEN`, `KATL`, `KJFK`, `KIAD`, `KDTW`, `KORD`, `KSEA`, `KLAS`, `KSAN`)
+- [ ] `src/data/airports/europe.rs` — 11 European airports (`EGLL`, `EGKK`, `EGSS`, `EGLC`, `ESSA`, `ESUP`, `LSZH`, `LSGG`, `EDDF`, `EDDM`, `EDDI`)
+- [ ] `src/data/airports/asia.rs` — 6 Asian airports (`VIDP`, `VABB`, `VHHH`, `VHHX`, `ZSPD`, `ZBAA`)
+- [ ] Unit tests validating all 28 airports & airlines
+
+### Step 3: State, Story, Upgrades, Save System & Captions
+- [ ] `src/state/mod.rs` — `GameState` & `DFL1:` Base64 Save Code export/import
+- [ ] `src/state/story.rs` — 7-chapter Story Mode + Grand Finale Ending
+- [ ] `src/state/upgrades.rs` — Career upgrades & airport unlocking/transfers
+- [ ] `src/state/captions.rs` — Multi-category captions/subtitles system
+
+### Step 4: Simulation Engine
+- [ ] `src/sim/aircraft.rs` — Full flight/ground lifecycle & A* named taxiway routing + iconic approaches
+- [ ] `src/sim/ground.rs` — Pushback tug, jetbridge, stair truck, bus + walking pax, baggage cart + dropped bag event, fuel, cargo hi-loader, lavatory, de-icing, ARFF
+- [ ] `src/sim/environment.rs` — 24h daylight cycle, shift timer, weather cycle, active surroundings (highways, boats, Maglev, Kowloon windows, Tempelhof park)
+- [ ] `src/sim/disasters.rs` — Engine fire, gear fault, medical, radio blackout, runway FOD, power outage, microburst
+- [ ] `src/sim/tower.rs` — First-person cab interactions (all objects), animated colleagues, cutscenes (tower entry, multi-tower shuttle, story ending)
+
+### Step 5: WebGPU 3D Renderer
+- [ ] `src/render/shader.wgsl` — Sky scattering/stars/clouds/aurora, PBR-lite instanced world/cab lighting, weather particles
+- [ ] `src/render/mesh.rs` — Procedural aircraft, terminals, landmarks, cab interior, colleagues, ground vehicles & people
+- [ ] `src/render/mod.rs` & `src/render/scene.rs` — `wgpu` WebGPU + WebGL2 fallback, camera & cutscenes
+- [ ] `src/lib.rs` — Full WASM bridge (`DasFluglotsenEngine`)
+
+### Step 6: macOS X Yosemite UI & Interactive ATC Computer
+- [ ] `web/styles/yosemite.css` — Authentic Aqua skeuomorphic UI, animated Dock, traffic lights, frosted glass
+- [ ] `web/index.html`, `web/js/main.js`, `web/js/ui.js` — Landing Page, Mode/Airport Selector, Save/Load, First-Person HUD, Story Ending screen
+- [ ] `web/js/atc_computer.js` — Interactive STARS Radar, Flight Strips, ATIS/Runway Control, Upgrades/Transfers, Save & Share
+- [ ] `web/js/captions.js` — Subtitles/captions bar & Comms log
+
+### Step 7: Build & Verification
+- [ ] `cargo test` passing
+- [ ] `.\build.ps1` producing complete Cloudflare Pages `dist/`
+- [ ] Live browser verification (WebGPU/WebGL rendering, Story cutscene, ATC Computer, Freeform SFO/Kai Tak/Tempelhof, Save Codes)
+
+---
+
+## Building & Deploying to Cloudflare Pages
+- **Local Build (Windows)**: `.\build.ps1`
+- **Local Build (Linux/macOS / Cloudflare Pages Build Command)**: `./build.sh`
+- **Build Output Directory**: `dist`
+- **Framework Preset**: None (Static HTML + WASM)

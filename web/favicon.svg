@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1e6ef5"/>
+      <stop offset="100%" stop-color="#0b2d6b"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#8de6ff" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#2299dd" stop-opacity="0.85"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#sky)" stroke="#a8d8ff" stroke-width="2"/>
+  <path d="M12 14 C24 6, 40 6, 52 14 L52 26 C38 20, 26 20, 12 26 Z" fill="url(#gloss)"/>
+  <!-- Control Tower Silhouette -->
+  <path d="M27 54 L29 28 L35 28 L37 54 Z" fill="#dbe6f2"/>
+  <polygon points="16,22 48,22 44,30 20,30" fill="url(#glass)" stroke="#ffffff" stroke-width="1.5"/>
+  <rect x="20" y="18" width="24" height="4" rx="1.5" fill="#e6eef8"/>
+  <line x1="32" y1="10" x2="32" y2="18" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="32" cy="9" r="2.2" fill="#ff3b30"/>
+  <!-- Radar Sweep Ring -->
+  <circle cx="46" cy="45" r="10" fill="#072214" stroke="#53ff96" stroke-width="1.6"/>
+  <path d="M46 45 L53 39" stroke="#53ff96" stroke-width="1.8" stroke-linecap="round"/>
+  <circle cx="49" cy="48" r="1.4" fill="#aaffcc"/>
+</svg>

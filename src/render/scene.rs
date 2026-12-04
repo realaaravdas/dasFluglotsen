@@ -145,8 +145,32 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
         );
     }
 
-    // 2. Textured Runways, Markings, Edge Lights & Sequential Rabbit-Strobe Approach Lights
+    // 2. Textured Runways, Reclaimed Peninsula Embankment Pads, Markings, Edge Lights & Rabbit-Strobe Lights
     for rw in ap.runways {
+        batches.push(
+            MeshKind::Box,
+            inst_tex(
+                make_transform(
+                    Vec3::new(rw.center[0], -0.16, rw.center[1]),
+                    rw.heading_deg,
+                    0.0,
+                    0.0,
+                    Vec3::new(rw.width_m + 140.0, 0.24, rw.length_m + 220.0),
+                ),
+                if snow { [0.82, 0.86, 0.92] } else { [0.28, 0.34, 0.24] },
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.92,
+                0.0,
+                1.5,
+                false,
+                TEX_TERRAIN,
+                [6.0, (rw.length_m / 90.0).max(6.0)],
+                0.85,
+            ),
+            false,
+        );
         batches.push(
             MeshKind::Box,
             inst_tex(
@@ -220,19 +244,20 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
                 ),
                 false,
             );
-            if night > 0.08 || sim.state.weather != WeatherType::Clear {
+            let always_lit = night > 0.02 || sim.env.sun_dir[1] < 0.45 || sim.state.weather != WeatherType::Clear;
+            if always_lit {
                 for side in [-1.0f32, 1.0] {
                     let ex = cx + rx * (rw.width_m * 0.52 * side);
                     let ez = cz + rz * (rw.width_m * 0.52 * side);
                     batches.push(
                         MeshKind::Box,
                         inst(
-                            make_transform(Vec3::new(ex, 0.35, ez), 0.0, 0.0, 0.0, Vec3::new(0.8, 0.6, 0.8)),
-                            [1.0, 0.96, 0.80],
+                            make_transform(Vec3::new(ex, 0.35, ez), 0.0, 0.0, 0.0, Vec3::new(0.85, 0.65, 0.85)),
+                            [1.0, 0.96, 0.82],
                             1.0,
                             [1.0, 0.92, 0.68],
-                            1.6,
-                            0.3,
+                            2.4,
+                            0.25,
                             0.0,
                             0.0,
                             true,
@@ -275,12 +300,12 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
                 batches.push(
                     MeshKind::Box,
                     inst(
-                        make_transform(Vec3::new(px, 0.6, pz), 0.0, 0.0, 0.0, Vec3::new(1.5, 0.9, 1.5)),
+                        make_transform(Vec3::new(px, 0.6, pz), 0.0, 0.0, 0.0, Vec3::new(1.65, 0.95, 1.65)),
                         col,
                         1.0,
                         col,
-                        1.5,
-                        0.2,
+                        2.8,
+                        0.15,
                         0.0,
                         0.0,
                         true,
@@ -296,7 +321,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
                     let ax = rw.center[0] - fx * dist_back;
                     let az = rw.center[1] - fz * dist_back;
                     let is_flash = r_idx == active_rabbit;
-                    let str_val = if is_flash { 2.6 } else { 0.4 + night * 0.5 };
+                    let str_val = if is_flash { 4.2 } else { 0.8 + night * 0.8 };
                     batches.push(
                         MeshKind::Box,
                         inst(
@@ -366,15 +391,15 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
             ),
             false,
         );
-        if night > 0.15 {
+        if night > 0.02 || sim.env.sun_dir[1] < 0.45 {
             batches.push(
                 MeshKind::Box,
                 inst(
                     make_transform(Vec3::new(mid_x + 11.5, 0.25, mid_z), 0.0, 0.0, 0.0, Vec3::new(0.6, 0.45, 0.6)),
-                    [0.12, 0.45, 1.0],
+                    [0.14, 0.52, 1.0],
                     1.0,
-                    [0.12, 0.55, 1.0],
-                    1.4,
+                    [0.14, 0.62, 1.0],
+                    1.9,
                     0.2,
                     0.0,
                     0.0,
@@ -389,6 +414,9 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
     for term in ap.terminals {
         push_terminal(batches, term, night);
     }
+
+    // 4b. Dense Real-World Airport Infrastructure (Hangars, Fuel Tank Farm, ASR-9 Radar, Parking Garage, ULD Yards, Floodlight Masts)
+    push_airport_infrastructure(batches, ap, night, snow, time_s);
 
     // 5. Landmarks, Painterly Pine Forests & Active Surroundings
     push_landmarks(batches, ap, time_s, night, snow);
@@ -639,43 +667,112 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
 
 fn push_terminal(batches: &mut SceneBatches, term: &crate::data::airports::TerminalDef, night: f32) {
     let pos = Vec3::new(term.center[0], term.size[1] * 0.5, term.center[1]);
-    let tile_u = (term.size[0] / 38.0).max(2.0);
-    let tile_v = (term.size[1] / 12.0).max(1.0);
+    let tile_u = (term.size[0] / 34.0).max(2.0);
+    let tile_v = (term.size[1] / 11.0).max(1.0);
+    let rad = term.yaw_deg.to_radians();
+    let ux = rad.cos();
+    let uz = rad.sin();
+    let nx = -rad.sin();
+    let nz = rad.cos();
+
+    // Main dark mirrored curtain-wall concourse core
+    let glass_tint = [
+        term.color[0] * 0.48 + 0.14,
+        term.color[1] * 0.52 + 0.18,
+        term.color[2] * 0.58 + 0.24,
+    ];
     batches.push(
         MeshKind::ChamferBox,
         inst_tex(
             make_transform(pos, term.yaw_deg, 0.0, 0.0, Vec3::from(term.size)),
-            term.color,
+            glass_tint,
             1.0,
-            [0.9, 0.92, 0.98],
-            night * 0.14,
-            0.32,
-            0.38,
+            [1.0, 0.88, 0.72],
+            night * 0.42 + 0.12,
+            0.09,
+            0.78,
             0.0,
             false,
             TEX_WINDOWS,
             [tile_u, tile_v],
-            0.85,
+            0.94,
         ),
         false,
     );
-    // Cantilevered architectural roof canopy fascia
+
+    // Architectural ground-level concrete plinth base
     batches.push(
         MeshKind::ChamferBox,
         inst_tex(
             make_transform(
-                Vec3::new(term.center[0], term.size[1] + 0.7, term.center[1]),
+                Vec3::new(term.center[0], 1.1, term.center[1]),
                 term.yaw_deg,
                 0.0,
                 0.0,
-                Vec3::new(term.size[0] * 1.04, 1.6, term.size[2] * 1.06),
+                Vec3::new(term.size[0] * 1.02, 2.2, term.size[2] * 1.03),
             ),
-            [0.84, 0.86, 0.90],
+            [0.24, 0.25, 0.27],
             1.0,
             [0.0, 0.0, 0.0],
             0.0,
-            0.35,
-            0.45,
+            0.78,
+            0.12,
+            0.0,
+            false,
+            TEX_CONCRETE,
+            [tile_u * 2.0, 1.0],
+            0.85,
+        ),
+        false,
+    );
+
+    // Exterior anodized aluminum structural facade columns along concourse bays
+    let col_count = ((term.size[0] / 36.0) as i32).clamp(3, 12);
+    for c in 0..=col_count {
+        let frac = (c as f32 / col_count as f32) - 0.5;
+        let along = frac * term.size[0] * 0.92;
+        for side in [-1.0_f32, 1.0] {
+            let off_n = side * (term.size[2] * 0.51);
+            let cx = term.center[0] + ux * along + nx * off_n;
+            let cz = term.center[1] + uz * along + nz * off_n;
+            batches.push(
+                MeshKind::ChamferBox,
+                inst_tex(
+                    make_transform(Vec3::new(cx, term.size[1] * 0.52, cz), term.yaw_deg, 0.0, 0.0, Vec3::new(1.5, term.size[1] * 1.04, 1.9)),
+                    [0.72, 0.75, 0.80],
+                    1.0,
+                    [0.0, 0.0, 0.0],
+                    0.0,
+                    0.28,
+                    0.75,
+                    0.0,
+                    false,
+                    TEX_ENAMEL,
+                    [1.0, 3.0],
+                    0.8,
+                ),
+                false,
+            );
+        }
+    }
+
+    // Cantilevered architectural roof canopy fascia + warm concourse apron cove strip
+    batches.push(
+        MeshKind::ChamferBox,
+        inst_tex(
+            make_transform(
+                Vec3::new(term.center[0], term.size[1] + 0.75, term.center[1]),
+                term.yaw_deg,
+                0.0,
+                0.0,
+                Vec3::new(term.size[0] * 1.05, 1.65, term.size[2] * 1.08),
+            ),
+            [0.82, 0.85, 0.89],
+            1.0,
+            [0.0, 0.0, 0.0],
+            0.0,
+            0.32,
+            0.55,
             0.0,
             false,
             TEX_CONCRETE,
@@ -684,6 +781,56 @@ fn push_terminal(batches: &mut SceneBatches, term: &crate::data::airports::Termi
         ),
         false,
     );
+    for side in [-1.0_f32, 1.0] {
+        let strip_n = side * (term.size[2] * 0.52);
+        batches.push(
+            MeshKind::Box,
+            inst(
+                make_transform(
+                    Vec3::new(term.center[0] + nx * strip_n, term.size[1] - 0.15, term.center[1] + nz * strip_n),
+                    term.yaw_deg,
+                    0.0,
+                    0.0,
+                    Vec3::new(term.size[0] * 0.96, 0.35, 0.45),
+                ),
+                [1.0, 0.90, 0.68],
+                1.0,
+                [1.0, 0.86, 0.60],
+                1.35 + night * 0.8,
+                0.2,
+                0.0,
+                0.0,
+                true,
+            ),
+            false,
+        );
+    }
+
+    // Rooftop HVAC chiller penthouses & mechanical louvers
+    let hvac_n = ((term.size[0] / 75.0) as i32).clamp(1, 5);
+    for h in 0..hvac_n {
+        let frac = if hvac_n == 1 { 0.0 } else { (h as f32 / (hvac_n - 1) as f32) - 0.5 };
+        let hx = term.center[0] + ux * (frac * term.size[0] * 0.65);
+        let hz = term.center[1] + uz * (frac * term.size[0] * 0.65);
+        batches.push(
+            MeshKind::ChamferBox,
+            inst_tex(
+                make_transform(Vec3::new(hx, term.size[1] + 2.4, hz), term.yaw_deg, 0.0, 0.0, Vec3::new(14.0, 2.2, 8.5)),
+                [0.44, 0.47, 0.51],
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.55,
+                0.45,
+                0.0,
+                false,
+                TEX_CONCRETE,
+                [2.0, 1.0],
+                0.75,
+            ),
+            false,
+        );
+    }
 
     match term.style {
         TerminalStyle::TentPeaks => {
@@ -773,6 +920,536 @@ fn push_terminal(batches: &mut SceneBatches, term: &crate::data::airports::Termi
     }
 }
 
+fn is_clear_of_pavements(ap: &AirportDef, x: f32, z: f32, margin: f32) -> bool {
+    for rw in ap.runways {
+        let rad = rw.heading_deg.to_radians();
+        let fx = rad.sin();
+        let fz = -rad.cos();
+        let rx = rad.cos();
+        let rz = rad.sin();
+        let dx = x - rw.center[0];
+        let dz = z - rw.center[1];
+        let along = (dx * fx + dz * fz).abs();
+        let cross = (dx * rx + dz * rz).abs();
+        if along < rw.length_m * 0.5 + margin + 70.0 && cross < rw.width_m * 0.5 + margin + 52.0 {
+            return false;
+        }
+    }
+    for n in ap.taxi_nodes {
+        let dx = x - n.pos[0];
+        let dz = z - n.pos[1];
+        if (dx * dx + dz * dz).sqrt() < margin + 30.0 {
+            return false;
+        }
+    }
+    for tw in ap.towers {
+        let dx = x - tw.pos[0];
+        let dz = z - tw.pos[1];
+        if (dx * dx + dz * dz).sqrt() < margin + 28.0 {
+            return false;
+        }
+    }
+    for term in ap.terminals {
+        let rad = term.yaw_deg.to_radians();
+        let ux = rad.cos();
+        let uz = rad.sin();
+        let nx = -rad.sin();
+        let nz = rad.cos();
+        let dx = x - term.center[0];
+        let dz = z - term.center[1];
+        if (dx * ux + dz * uz).abs() < term.size[0] * 0.5 + margin + 12.0
+            && (dx * nx + dz * nz).abs() < term.size[2] * 0.5 + margin + 12.0
+        {
+            return false;
+        }
+    }
+    for lm in ap.landmarks {
+        if lm.kind == LandmarkKind::WaterBay {
+            let rad = lm.yaw_deg.to_radians();
+            let ux = rad.cos();
+            let uz = rad.sin();
+            let nx = -rad.sin();
+            let nz = rad.cos();
+            let dx = x - lm.center[0];
+            let dz = z - lm.center[1];
+            if (dx * ux + dz * uz).abs() < lm.size[0] * 0.5 + margin
+                && (dx * nx + dz * nz).abs() < lm.size[2] * 0.5 + margin
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn find_safe_site(ap: &AirportDef, candidates: &[(f32, f32)], margin: f32) -> Option<(f32, f32)> {
+    for &(cx, cz) in candidates {
+        if is_clear_of_pavements(ap, cx, cz, margin) {
+            return Some((cx, cz));
+        }
+    }
+    None
+}
+
+fn push_airport_infrastructure(
+    batches: &mut SceneBatches,
+    ap: &AirportDef,
+    night: f32,
+    _snow: bool,
+    time_s: f32,
+) {
+    let base_term = ap.terminals.first();
+    let (tx, tz, tyaw, tspan, tdepth) = if let Some(t) = base_term {
+        (t.center[0], t.center[1], t.yaw_deg, t.size[0], t.size[2])
+    } else {
+        (ap.towers[0].pos[0], ap.towers[0].pos[1], 0.0, 140.0, 50.0)
+    };
+    let rad = tyaw.to_radians();
+    let ux = rad.cos();
+    let uz = rad.sin();
+    let nx = -rad.sin();
+    let nz = rad.cos();
+
+    // 1. Multi-Level Airport Parking Garage behind the Main Terminal
+    let garage_candidates = [
+        (tx - nx * (tdepth * 0.5 + 95.0), tz - nz * (tdepth * 0.5 + 95.0)),
+        (tx + nx * (tdepth * 0.5 + 95.0), tz + nz * (tdepth * 0.5 + 95.0)),
+        (tx - ux * (tspan * 0.65), tz - uz * (tspan * 0.65)),
+    ];
+    if let Some((gx, gz)) = find_safe_site(ap, &garage_candidates, 42.0) {
+        let gw = 128.0_f32;
+        let gd = 56.0_f32;
+        // 4 concrete parking deck tiers
+        for tier in 0..4 {
+            let py = 2.6 + tier as f32 * 4.2;
+            batches.push(
+                MeshKind::ChamferBox,
+                inst_tex(
+                    make_transform(Vec3::new(gx, py, gz), tyaw, 0.0, 0.0, Vec3::new(gw, 1.35, gd)),
+                    [0.54, 0.56, 0.59],
+                    1.0,
+                    [0.0, 0.0, 0.0],
+                    0.0,
+                    0.78,
+                    0.12,
+                    0.0,
+                    false,
+                    TEX_CONCRETE,
+                    [6.0, 3.0],
+                    0.85,
+                ),
+                false,
+            );
+            if tier < 3 {
+                // Warm soffit light strips between decks
+                batches.push(
+                    MeshKind::Box,
+                    inst(
+                        make_transform(Vec3::new(gx, py + 1.85, gz), tyaw, 0.0, 0.0, Vec3::new(gw * 0.94, 0.55, gd * 0.94)),
+                        [1.0, 0.86, 0.62],
+                        1.0,
+                        [1.0, 0.82, 0.55],
+                        0.75 + night * 0.85,
+                        0.3,
+                        0.0,
+                        0.0,
+                        true,
+                    ),
+                    false,
+                );
+            }
+        }
+        // Glazed elevator/stairwell cores at ends
+        for side in [-1.0_f32, 1.0] {
+            let ex = gx + ux * (side * (gw * 0.45));
+            let ez = gz + uz * (side * (gw * 0.45));
+            batches.push(
+                MeshKind::ChamferBox,
+                inst_tex(
+                    make_transform(Vec3::new(ex, 9.2, ez), tyaw, 0.0, 0.0, Vec3::new(11.0, 18.4, 14.0)),
+                    [0.24, 0.34, 0.44],
+                    1.0,
+                    [1.0, 0.90, 0.72],
+                    0.35 + night * 0.7,
+                    0.12,
+                    0.75,
+                    0.0,
+                    false,
+                    TEX_WINDOWS,
+                    [1.5, 3.0],
+                    0.9,
+                ),
+                false,
+            );
+        }
+        // Parked cars on the top open-air deck (y = 16.4)
+        for ix in -4i32..=4 {
+            for iz in -1i32..=1 {
+                if (ix + iz).abs() % 3 == 0 {
+                    continue;
+                }
+                let cx = gx + ux * (ix as f32 * 11.0) + nx * (iz as f32 * 15.0);
+                let cz = gz + uz * (ix as f32 * 11.0) + nz * (iz as f32 * 15.0);
+                let car_col = match (ix.abs() + iz.abs()) % 4 {
+                    0 => [0.80, 0.82, 0.85],
+                    1 => [0.22, 0.25, 0.30],
+                    2 => [0.58, 0.16, 0.16],
+                    _ => [0.22, 0.36, 0.52],
+                };
+                batches.push(
+                    MeshKind::VehicleBody,
+                    inst(
+                        make_transform(Vec3::new(cx, 16.5, cz), tyaw + 90.0, 0.0, 0.0, Vec3::new(2.1, 1.5, 4.4)),
+                        car_col,
+                        1.0,
+                        [0.0, 0.0, 0.0],
+                        0.0,
+                        0.28,
+                        0.65,
+                        0.0,
+                        false,
+                    ),
+                    false,
+                );
+            }
+        }
+    }
+
+    // 2. Maintenance & Widebody Cargo Hangar Row (steel bays + vaulted arched roofs + glowing bay interiors)
+    let hangar_base_candidates = [
+        (tx - ux * (tspan * 0.72 + 120.0), tz - uz * (tspan * 0.72 + 120.0)),
+        (tx + ux * (tspan * 0.72 + 120.0), tz + uz * (tspan * 0.72 + 120.0)),
+        (ap.towers[0].pos[0] - 260.0, ap.towers[0].pos[1] - 220.0),
+    ];
+    if let Some((hx0, hz0)) = find_safe_site(ap, &hangar_base_candidates, 60.0) {
+        for h in 0..3 {
+            let hx = hx0 + ux * (h as f32 * 76.0);
+            let hz = hz0 + uz * (h as f32 * 76.0);
+            if !is_clear_of_pavements(ap, hx, hz, 34.0) {
+                continue;
+            }
+            // Main structural steel hangar box
+            batches.push(
+                MeshKind::ChamferBox,
+                inst_tex(
+                    make_transform(Vec3::new(hx, 11.0, hz), tyaw, 0.0, 0.0, Vec3::new(62.0, 22.0, 54.0)),
+                    [0.58, 0.62, 0.68],
+                    1.0,
+                    [0.0, 0.0, 0.0],
+                    0.0,
+                    0.46,
+                    0.55,
+                    0.0,
+                    false,
+                    TEX_ENAMEL,
+                    [4.0, 2.0],
+                    0.82,
+                ),
+                false,
+            );
+            // Vaulted cylindrical/dome roof truss shell
+            batches.push(
+                MeshKind::Dome,
+                inst_tex(
+                    make_transform(Vec3::new(hx, 21.5, hz), tyaw, 0.0, 0.0, Vec3::new(64.0, 12.0, 55.0)),
+                    [0.72, 0.75, 0.80],
+                    1.0,
+                    [0.0, 0.0, 0.0],
+                    0.0,
+                    0.40,
+                    0.62,
+                    0.0,
+                    false,
+                    TEX_CONCRETE,
+                    [4.0, 3.0],
+                    0.75,
+                ),
+                false,
+            );
+            // Airline / Maintenance branding stripe & warm open bay light strip
+            batches.push(
+                MeshKind::Box,
+                inst(
+                    make_transform(
+                        Vec3::new(hx + nx * 27.3, 18.2, hz + nz * 27.3),
+                        tyaw,
+                        0.0,
+                        0.0,
+                        Vec3::new(56.0, 2.2, 0.8),
+                    ),
+                    [0.14, 0.40, 0.78],
+                    1.0,
+                    [0.18, 0.45, 0.85],
+                    0.25 + night * 0.45,
+                    0.3,
+                    0.4,
+                    0.0,
+                    false,
+                ),
+                false,
+            );
+            batches.push(
+                MeshKind::Box,
+                inst(
+                    make_transform(
+                        Vec3::new(hx + nx * 26.8, 7.5, hz + nz * 26.8),
+                        tyaw,
+                        0.0,
+                        0.0,
+                        Vec3::new(42.0, 13.5, 1.2),
+                    ),
+                    [0.14, 0.14, 0.16],
+                    1.0,
+                    [1.0, 0.78, 0.42],
+                    1.15 + night * 1.1,
+                    0.4,
+                    0.2,
+                    0.0,
+                    false,
+                ),
+                false,
+            );
+        }
+    }
+
+    // 3. Jet-A Aviation Fuel Tank Farm (white pressurized tanks + hazardous red bands + containment berm)
+    let fuel_candidates = [
+        (tx - nx * 240.0 + ux * 240.0, tz - nz * 240.0 + uz * 240.0),
+        (ap.towers[0].pos[0] + 320.0, ap.towers[0].pos[1] - 280.0),
+        (tx + ux * (tspan * 0.85 + 220.0), tz + uz * (tspan * 0.85 + 220.0)),
+    ];
+    if let Some((fx, fz)) = find_safe_site(ap, &fuel_candidates, 45.0) {
+        // Concrete containment pad
+        batches.push(
+            MeshKind::Box,
+            inst_tex(
+                make_transform(Vec3::new(fx, 0.6, fz), tyaw, 0.0, 0.0, Vec3::new(76.0, 1.2, 56.0)),
+                [0.42, 0.43, 0.44],
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.88,
+                0.0,
+                0.0,
+                false,
+                TEX_CONCRETE,
+                [4.0, 3.0],
+                0.85,
+            ),
+            false,
+        );
+        for row in 0..2 {
+            for col in 0..3 {
+                let tank_x = fx + ux * ((col as f32 - 1.0) * 22.0) + nx * ((row as f32 - 0.5) * 22.0);
+                let tank_z = fz + uz * ((col as f32 - 1.0) * 22.0) + nz * ((row as f32 - 0.5) * 22.0);
+                batches.push(
+                    MeshKind::Cylinder,
+                    inst_tex(
+                        make_transform(Vec3::new(tank_x, 8.2, tank_z), 0.0, 0.0, 0.0, Vec3::new(16.0, 15.0, 16.0)),
+                        [0.92, 0.93, 0.94],
+                        1.0,
+                        [0.0, 0.0, 0.0],
+                        0.0,
+                        0.32,
+                        0.65,
+                        0.0,
+                        false,
+                        TEX_ENAMEL,
+                        [3.0, 2.0],
+                        0.85,
+                    ),
+                    false,
+                );
+                // Red/amber hazard band
+                batches.push(
+                    MeshKind::Cylinder,
+                    inst(
+                        make_transform(Vec3::new(tank_x, 12.8, tank_z), 0.0, 0.0, 0.0, Vec3::new(16.25, 1.6, 16.25)),
+                        [0.86, 0.22, 0.16],
+                        1.0,
+                        [0.0, 0.0, 0.0],
+                        0.0,
+                        0.42,
+                        0.3,
+                        0.0,
+                        false,
+                    ),
+                    false,
+                );
+            }
+        }
+    }
+
+    // 4. ASR-9 Airport Surveillance Radar Tower + Rotating Geodesic Sail
+    let radar_candidates = [
+        (ap.towers[0].pos[0] + 190.0, ap.towers[0].pos[1] - 180.0),
+        (ap.towers[0].pos[0] - 210.0, ap.towers[0].pos[1] + 220.0),
+        (tx - nx * 165.0 - ux * 160.0, tz - nz * 165.0 - uz * 160.0),
+    ];
+    if let Some((rx, rz)) = find_safe_site(ap, &radar_candidates, 18.0) {
+        // Tapered steel truss pedestal
+        batches.push(
+            MeshKind::Cylinder,
+            inst_tex(
+                make_transform(Vec3::new(rx, 14.0, rz), 0.0, 0.0, 0.0, Vec3::new(7.5, 28.0, 7.5)),
+                [0.64, 0.67, 0.72],
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.45,
+                0.65,
+                0.0,
+                false,
+                TEX_ENAMEL,
+                [2.0, 6.0],
+                0.8,
+            ),
+            false,
+        );
+        // Platform collar + geodesic white radome base
+        batches.push(
+            MeshKind::Cylinder,
+            inst(
+                make_transform(Vec3::new(rx, 28.5, rz), 0.0, 0.0, 0.0, Vec3::new(11.5, 1.8, 11.5)),
+                [0.78, 0.80, 0.83],
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.4,
+                0.7,
+                0.0,
+                false,
+            ),
+            false,
+        );
+        // Rotating ASR-9 curved primary reflector sail
+        batches.push(
+            MeshKind::ChamferBox,
+            inst(
+                make_transform(Vec3::new(rx, 31.8, rz), time_s * 54.0, 0.0, 0.0, Vec3::new(11.0, 4.4, 2.0)),
+                [0.95, 0.96, 0.98],
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.28,
+                0.6,
+                0.0,
+                false,
+            ),
+            false,
+        );
+        // Secondary ATC beacon bar atop primary reflector
+        batches.push(
+            MeshKind::Box,
+            inst(
+                make_transform(Vec3::new(rx, 34.8, rz), time_s * 54.0, 0.0, 0.0, Vec3::new(8.2, 1.1, 0.8)),
+                [0.92, 0.30, 0.16],
+                1.0,
+                [1.0, 0.35, 0.12],
+                0.6,
+                0.35,
+                0.4,
+                0.0,
+                false,
+            ),
+            false,
+        );
+        // HDR Red obstruction strobe on top of ASR-9
+        let rad_blink = ((time_s * 2.4).sin() > 0.25) as u8 as f32;
+        batches.push(
+            MeshKind::Dome,
+            inst(
+                make_transform(Vec3::new(rx, 36.2, rz), 0.0, 0.0, 0.0, Vec3::new(1.2, 1.2, 1.2)),
+                [1.0, 0.14, 0.12],
+                1.0,
+                [1.0, 0.14, 0.12],
+                3.4 * rad_blink,
+                0.2,
+                0.0,
+                0.0,
+                true,
+            ),
+            false,
+        );
+    }
+
+    // 5. Tall Apron Floodlight Masts & ULD Cargo Container Stacks near stands/gates
+    let mut mast_count = 0usize;
+    let mut cargo_count = 0usize;
+    for (ni, n) in ap.taxi_nodes.iter().enumerate() {
+        if !matches!(
+            n.kind,
+            crate::data::airports::TaxiNodeKind::Gate | crate::data::airports::TaxiNodeKind::RemoteStand
+        ) {
+            continue;
+        }
+        // Check a safe perpendicular offset behind the stand for an apron light pole + cargo LD3 dolly
+        let lx = n.pos[0] + nx * 36.0;
+        let lz = n.pos[1] + nz * 36.0;
+        if ni % 2 == 0 && mast_count < 8 && is_clear_of_pavements(ap, lx, lz, 14.0) {
+            mast_count += 1;
+            batches.push(
+                MeshKind::Cylinder,
+                inst(
+                    make_transform(Vec3::new(lx, 12.5, lz), 0.0, 0.0, 0.0, Vec3::new(0.9, 25.0, 0.9)),
+                    [0.52, 0.56, 0.62],
+                    1.0,
+                    [0.0, 0.0, 0.0],
+                    0.0,
+                    0.35,
+                    0.8,
+                    0.0,
+                    false,
+                ),
+                false,
+            );
+            // High-intensity HDR apron halogen light bank (cleanly blooms in Rgba16Float)
+            batches.push(
+                MeshKind::Box,
+                inst(
+                    make_transform(Vec3::new(lx, 25.2, lz), tyaw, 20.0, 0.0, Vec3::new(4.2, 1.1, 1.6)),
+                    [1.0, 0.97, 0.90],
+                    1.0,
+                    [1.0, 0.94, 0.80],
+                    3.2,
+                    0.15,
+                    0.0,
+                    0.0,
+                    true,
+                ),
+                false,
+            );
+        }
+        let cx = n.pos[0] + ux * 18.0 + nx * 24.0;
+        let cz = n.pos[1] + uz * 18.0 + nz * 24.0;
+        if cargo_count < 10 && is_clear_of_pavements(ap, cx, cz, 8.0) {
+            cargo_count += 1;
+            let uld_col = if cargo_count % 3 == 0 {
+                [0.86, 0.42, 0.14]
+            } else if cargo_count % 2 == 0 {
+                [0.24, 0.46, 0.72]
+            } else {
+                [0.78, 0.81, 0.85]
+            };
+            batches.push(
+                MeshKind::ChamferBox,
+                inst(
+                    make_transform(Vec3::new(cx, 1.1, cz), tyaw, 0.0, 0.0, Vec3::new(3.4, 2.0, 2.4)),
+                    uld_col,
+                    1.0,
+                    [0.0, 0.0, 0.0],
+                    0.0,
+                    0.32,
+                    0.78,
+                    0.0,
+                    false,
+                ),
+                false,
+            );
+        }
+    }
+}
+
 fn push_landmarks(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, night: f32, snow: bool) {
     for lm in ap.landmarks {
         match lm.kind {
@@ -843,50 +1520,68 @@ fn push_landmarks(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, nigh
                 );
             }
             LandmarkKind::CitySkyline | LandmarkKind::CanaryWharf => {
-                for ix in -4i32..=4 {
-                    for iz in -2i32..=2 {
+                for ix in -5i32..=5 {
+                    for iz in -3i32..=3 {
                         let h_seed = ((ix * 17 + iz * 31).abs() % 9) as f32;
-                        let bx = lm.center[0] + ix as f32 * 115.0 + (iz as f32 * 22.0);
-                        let bz = lm.center[1] + iz as f32 * 120.0;
-                        let total_h = lm.size[1] * (0.46 + h_seed * 0.105);
-                        let bw = 54.0 + (h_seed % 3.0) * 12.0;
+                        let bx = lm.center[0] + ix as f32 * 96.0 + (iz as f32 * 24.0);
+                        let bz = lm.center[1] + iz as f32 * 102.0;
+                        let total_h = lm.size[1] * (0.42 + h_seed * 0.115);
+                        let bw = 48.0 + (h_seed % 3.0) * 14.0;
                         let glass_tint = if h_seed > 5.0 {
-                            [0.32, 0.44, 0.58]
+                            [0.14, 0.22, 0.34]
                         } else if h_seed > 2.0 {
-                            [0.44, 0.48, 0.54]
+                            [0.18, 0.22, 0.28]
                         } else {
-                            [0.52, 0.50, 0.48]
+                            [0.24, 0.23, 0.24]
                         };
-                        // Multi-tier architectural Skyscraper (podium + tower + setback crown + penthouse + spire)
+                        // Mirrored dark glass & steel architectural skyscraper
                         batches.push(
                             MeshKind::Skyscraper,
                             inst_tex(
                                 make_transform(Vec3::new(bx, total_h * 0.5, bz), ((ix * 13 + iz * 7) as f32 * 3.0).rem_euclid(90.0), 0.0, 0.0, Vec3::new(bw, total_h, bw)),
                                 glass_tint,
                                 1.0,
-                                [0.88, 0.90, 1.0],
-                                night * 0.18,
-                                0.16,
-                                0.65,
+                                [1.0, 0.88, 0.72],
+                                night * 0.55,
+                                0.06,
+                                0.88,
                                 0.0,
                                 false,
                                 TEX_WINDOWS,
-                                [2.5, (total_h / 24.0).max(2.0)],
-                                0.90,
+                                [2.5, (total_h / 22.0).max(2.0)],
+                                0.94,
                             ),
                             false,
                         );
+                        // Architectural rooftop crown illumination ring
+                        if h_seed >= 4.0 {
+                            batches.push(
+                                MeshKind::Box,
+                                inst(
+                                    make_transform(Vec3::new(bx, total_h - 3.5, bz), 0.0, 0.0, 0.0, Vec3::new(bw * 0.84, 2.4, bw * 0.84)),
+                                    [0.85, 0.92, 1.0],
+                                    1.0,
+                                    if h_seed > 6.0 { [0.35, 0.78, 1.0] } else { [1.0, 0.86, 0.62] },
+                                    0.15 + night * 1.6,
+                                    0.15,
+                                    0.4,
+                                    0.0,
+                                    true,
+                                ),
+                                false,
+                            );
+                        }
                         // Aviation obstruction beacon on tall towers
                         if h_seed >= 6.0 {
                             let blink = ((time_s * 1.8 + h_seed).sin() > 0.1) as u8 as f32;
                             batches.push(
                                 MeshKind::Dome,
                                 inst(
-                                    make_transform(Vec3::new(bx, total_h + 1.0, bz), 0.0, 0.0, 0.0, Vec3::new(3.6, 3.6, 3.6)),
+                                    make_transform(Vec3::new(bx, total_h + 1.5, bz), 0.0, 0.0, 0.0, Vec3::new(4.2, 4.2, 4.2)),
                                     [1.0, 0.14, 0.12],
                                     1.0,
                                     [1.0, 0.15, 0.12],
-                                    2.0 * blink,
+                                    3.2 * blink,
                                     0.2,
                                     0.0,
                                     0.0,
@@ -897,20 +1592,20 @@ fn push_landmarks(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, nigh
                         }
                     }
                 }
-                // Iconic City Landmark Towers in real-world direction!
+                // Iconic City Landmark Towers & Bridges in real-world direction!
                 match ap.icao {
                     "KSFO" => {
-                        // Transamerica Pyramid silhouette in SF Downtown
+                        // Transamerica Pyramid silhouette forward-right of SF Financial District
                         batches.push(
                             MeshKind::Cone,
                             inst_tex(
-                                make_transform(Vec3::new(lm.center[0] + 120.0, 145.0, lm.center[1] - 40.0), 45.0, 0.0, 0.0, Vec3::new(72.0, 290.0, 72.0)),
-                                [0.88, 0.89, 0.91],
+                                make_transform(Vec3::new(lm.center[0] + 240.0, 145.0, lm.center[1] + 180.0), 45.0, 0.0, 0.0, Vec3::new(72.0, 290.0, 72.0)),
+                                [0.84, 0.86, 0.90],
                                 1.0,
                                 [1.0, 0.92, 0.75],
-                                night * 0.45,
-                                0.3,
-                                0.2,
+                                night * 0.65,
+                                0.22,
+                                0.35,
                                 0.0,
                                 false,
                                 TEX_CONCRETE,
@@ -919,6 +1614,226 @@ fn push_landmarks(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, nigh
                             ),
                             false,
                         );
+                        // Transamerica glowing glass lantern crown
+                        batches.push(
+                            MeshKind::Cone,
+                            inst(
+                                make_transform(Vec3::new(lm.center[0] + 240.0, 296.0, lm.center[1] + 180.0), 45.0, 0.0, 0.0, Vec3::new(14.0, 28.0, 14.0)),
+                                [1.0, 0.96, 0.88],
+                                1.0,
+                                [1.0, 0.95, 0.82],
+                                2.4,
+                                0.1,
+                                0.0,
+                                0.0,
+                                true,
+                            ),
+                            false,
+                        );
+                        // Salesforce Tower (tallest SF obelisk + glowing HDR crown LED ring)
+                        batches.push(
+                            MeshKind::Skyscraper,
+                            inst_tex(
+                                make_transform(Vec3::new(lm.center[0] - 180.0, 175.0, lm.center[1] + 220.0), 15.0, 0.0, 0.0, Vec3::new(62.0, 350.0, 62.0)),
+                                [0.14, 0.22, 0.34],
+                                1.0,
+                                [0.45, 0.80, 1.0],
+                                night * 0.65,
+                                0.06,
+                                0.90,
+                                0.0,
+                                false,
+                                TEX_WINDOWS,
+                                [3.0, 12.0],
+                                0.95,
+                            ),
+                            false,
+                        );
+                        batches.push(
+                            MeshKind::Cylinder,
+                            inst(
+                                make_transform(Vec3::new(lm.center[0] - 180.0, 342.0, lm.center[1] + 220.0), 0.0, 0.0, 0.0, Vec3::new(42.0, 22.0, 42.0)),
+                                [0.55, 0.82, 1.0],
+                                1.0,
+                                [0.55, 0.85, 1.0],
+                                2.2,
+                                0.1,
+                                0.0,
+                                0.0,
+                                true,
+                            ),
+                            false,
+                        );
+                        // San Mateo–Hayward / SF Bay Bridge spans across eastern bay (z ~ +2200 & -2600)
+                        for &(bx_start, bz_bridge) in &[(2100.0_f32, 2250.0_f32), (2400.0_f32, -2500.0_f32)] {
+                            // Main bridge causeway & high steel span deck
+                            batches.push(
+                                MeshKind::Box,
+                                inst_tex(
+                                    make_transform(Vec3::new(bx_start + 1200.0, 28.0, bz_bridge), 0.0, 0.0, 0.0, Vec3::new(2600.0, 6.0, 24.0)),
+                                    [0.44, 0.46, 0.50],
+                                    1.0,
+                                    [0.0, 0.0, 0.0],
+                                    0.0,
+                                    0.6,
+                                    0.5,
+                                    0.0,
+                                    false,
+                                    TEX_CONCRETE,
+                                    [35.0, 1.0],
+                                    0.8,
+                                ),
+                                false,
+                            );
+                            // Suspension towers + amber roadway lamps
+                            for p in 0..8 {
+                                let px = bx_start + 150.0 + p as f32 * 330.0;
+                                let is_susp = p == 3 || p == 5;
+                                let ph = if is_susp { 145.0 } else { 32.0 };
+                                batches.push(
+                                    MeshKind::ChamferBox,
+                                    inst(
+                                        make_transform(Vec3::new(px, ph * 0.5, bz_bridge), 0.0, 0.0, 0.0, Vec3::new(14.0, ph, 26.0)),
+                                        [0.58, 0.60, 0.64],
+                                        1.0,
+                                        [0.0, 0.0, 0.0],
+                                        0.0,
+                                        0.4,
+                                        0.75,
+                                        0.0,
+                                        false,
+                                    ),
+                                    false,
+                                );
+                                // Warm amber highway deck lamp glow
+                                batches.push(
+                                    MeshKind::Box,
+                                    inst(
+                                        make_transform(Vec3::new(px, 34.0, bz_bridge), 0.0, 0.0, 0.0, Vec3::new(3.5, 2.0, 18.0)),
+                                        [1.0, 0.80, 0.45],
+                                        1.0,
+                                        [1.0, 0.78, 0.40],
+                                        2.2,
+                                        0.2,
+                                        0.0,
+                                        0.0,
+                                        true,
+                                    ),
+                                    false,
+                                );
+                                if is_susp {
+                                    batches.push(
+                                        MeshKind::Dome,
+                                        inst(
+                                            make_transform(Vec3::new(px, ph + 2.5, bz_bridge), 0.0, 0.0, 0.0, Vec3::new(4.0, 4.0, 4.0)),
+                                            [1.0, 0.15, 0.12],
+                                            1.0,
+                                            [1.0, 0.15, 0.12],
+                                            3.0,
+                                            0.2,
+                                            0.0,
+                                            0.0,
+                                            true,
+                                        ),
+                                        false,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    "VHHX" => {
+                        // Famous Kowloon Checkerboard Hill approach marker (RWY 13 curved turn visual reference!)
+                        for r in 0..3 {
+                            for c in 0..4 {
+                                let col = if (r + c) % 2 == 0 { [0.92, 0.16, 0.14] } else { [0.96, 0.96, 0.96] };
+                                batches.push(
+                                    MeshKind::Box,
+                                    inst(
+                                        make_transform(
+                                            Vec3::new(-980.0 + c as f32 * 22.0, 118.0 + r as f32 * 18.0, -760.0),
+                                            35.0,
+                                            -22.0,
+                                            0.0,
+                                            Vec3::new(22.0, 18.0, 4.0),
+                                        ),
+                                        col,
+                                        1.0,
+                                        col,
+                                        0.2 + night * 0.4,
+                                        0.7,
+                                        0.0,
+                                        0.0,
+                                        false,
+                                    ),
+                                    false,
+                                );
+                            }
+                        }
+                        // Vivid Hong Kong Kowloon HDR Neon Signs
+                        for s in 0..8 {
+                            let sx = lm.center[0] + ((s as f32 - 3.5) * 110.0);
+                            let sz = lm.center[1] + ((s % 3) as f32 - 1.0) * 110.0;
+                            let neon_col = match s % 3 {
+                                0 => [1.0, 0.18, 0.55],
+                                1 => [0.18, 0.88, 1.0],
+                                _ => [1.0, 0.72, 0.18],
+                            };
+                            batches.push(
+                                MeshKind::Box,
+                                inst(
+                                    make_transform(Vec3::new(sx, 75.0 + (s % 4) as f32 * 24.0, sz), 20.0, 0.0, 0.0, Vec3::new(34.0, 8.0, 4.0)),
+                                    neon_col,
+                                    1.0,
+                                    neon_col,
+                                    2.8,
+                                    0.15,
+                                    0.0,
+                                    0.0,
+                                    true,
+                                ),
+                                false,
+                            );
+                        }
+                    }
+                    "ESUP" => {
+                        // Authentic Pajala Nordic Falu-red timber cottages with white trim & pitched roofs
+                        for c in 0..8 {
+                            let cx = lm.center[0] + (c as f32 - 3.5) * 85.0;
+                            let cz = lm.center[1] + ((c % 3) as f32 - 1.0) * 95.0;
+                            batches.push(
+                                MeshKind::ChamferBox,
+                                inst_tex(
+                                    make_transform(Vec3::new(cx, 4.2, cz), (c as f32) * 17.0, 0.0, 0.0, Vec3::new(14.0, 7.6, 10.0)),
+                                    [0.54, 0.14, 0.12],
+                                    1.0,
+                                    [1.0, 0.82, 0.45],
+                                    0.55 + night * 0.9,
+                                    0.68,
+                                    0.0,
+                                    0.0,
+                                    false,
+                                    TEX_WINDOWS,
+                                    [1.2, 1.0],
+                                    0.55,
+                                ),
+                                false,
+                            );
+                            batches.push(
+                                MeshKind::PitchedRoof,
+                                inst(
+                                    make_transform(Vec3::new(cx, 10.5, cz), (c as f32) * 17.0, 0.0, 0.0, Vec3::new(15.2, 5.2, 11.2)),
+                                    if snow { [0.94, 0.96, 0.99] } else { [0.20, 0.22, 0.24] },
+                                    1.0,
+                                    [0.0, 0.0, 0.0],
+                                    0.0,
+                                    0.85,
+                                    0.0,
+                                    0.0,
+                                    false,
+                                ),
+                                false,
+                            );
+                        }
                     }
                     "KSEA" | "EDDI" => {
                         // Space Needle (SEA) / Fernsehturm TV Tower (BER)
@@ -1428,7 +2343,192 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         );
     }
 
-    // Wrap-Around Ergonomic ATC Control Consoles (Star-Citizen-inspired anodized frame + warm walnut worktop)
+    // Star-Citizen-Grade Coffered Cab Ceiling Canopy, Radial Ribs & Recessed Warm LED Strips
+    batches.push(
+        MeshKind::Cylinder,
+        inst_tex(
+            make_transform(origin + Vec3::new(0.0, 3.68, 0.0), 0.0, 0.0, 0.0, Vec3::new(r * 1.98, 0.22, r * 1.98)),
+            [0.14, 0.16, 0.20],
+            1.0,
+            [0.0, 0.0, 0.0],
+            0.0,
+            0.62,
+            0.48,
+            0.0,
+            false,
+            TEX_ENAMEL,
+            [4.0, 4.0],
+            0.78,
+        ),
+        false,
+    );
+    batches.push(
+        MeshKind::Cylinder,
+        inst(
+            make_transform(origin + Vec3::new(0.0, 3.55, 0.0), 0.0, 0.0, 0.0, Vec3::new(r * 0.78, 0.08, r * 0.78)),
+            [0.20, 0.22, 0.26],
+            1.0,
+            [0.0, 0.0, 0.0],
+            0.0,
+            0.45,
+            0.68,
+            0.0,
+            false,
+        ),
+        false,
+    );
+    for i in 0..segs {
+        let r_ang = ((i as f32 + 0.5) / segs as f32) * std::f32::consts::TAU;
+        let mid_r = r * 0.66;
+        let rx_pos = r_ang.sin() * mid_r;
+        let rz_pos = -r_ang.cos() * mid_r;
+        batches.push(
+            MeshKind::ChamferBox,
+            inst(
+                make_transform(
+                    origin + Vec3::new(rx_pos, 3.56, rz_pos),
+                    r_ang.to_degrees(),
+                    0.0,
+                    0.0,
+                    Vec3::new(0.14, 0.14, r * 0.66),
+                ),
+                [0.24, 0.27, 0.32],
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.35,
+                0.78,
+                0.0,
+                false,
+            ),
+            false,
+        );
+        // Warm recessed architectural LED ceiling cove bars proud beneath coffered grid
+        let l_ang = (i as f32 / segs as f32) * std::f32::consts::TAU;
+        let lx = l_ang.sin() * (r * 0.68);
+        let lz = -l_ang.cos() * (r * 0.68);
+        batches.push(
+            MeshKind::Box,
+            inst(
+                make_transform(
+                    origin + Vec3::new(lx, 3.47, lz),
+                    l_ang.to_degrees(),
+                    0.0,
+                    0.0,
+                    Vec3::new(r * 0.34, 0.07, 0.10),
+                ),
+                [1.0, 0.88, 0.68],
+                1.0,
+                [1.0, 0.84, 0.60],
+                2.0,
+                0.2,
+                0.0,
+                0.0,
+                true,
+            ),
+            false,
+        );
+    }
+
+    // Overhead Suspended ATC Wind / Altimeter / RVR Instrument Bar (above front window bay)
+    let ovh_pos = origin + Vec3::new(0.0, 3.12, -(r * 0.72));
+    batches.push(
+        MeshKind::ChamferBox,
+        inst(
+            make_transform(ovh_pos, 0.0, 16.0, 0.0, Vec3::new(2.25, 0.30, 0.24)),
+            [0.14, 0.16, 0.20],
+            1.0,
+            [0.0, 0.0, 0.0],
+            0.0,
+            0.35,
+            0.78,
+            0.0,
+            false,
+        ),
+        false,
+    );
+    for ox in [-0.72_f32, 0.0, 0.72] {
+        batches.push(
+            MeshKind::Box,
+            inst_tex(
+                make_transform(ovh_pos + Vec3::new(ox, -0.02, 0.125), 0.0, 16.0, 0.0, Vec3::new(0.60, 0.19, 0.015)),
+                [0.10, 0.14, 0.18],
+                1.0,
+                if ox.abs() < 0.1 { [0.22, 0.82, 1.0] } else { [1.0, 0.68, 0.24] },
+                1.55,
+                0.1,
+                0.0,
+                0.0,
+                true,
+                TEX_ATC_SCREEN,
+                [1.0, 1.0],
+                0.9,
+            ),
+            false,
+        );
+    }
+
+    // Exterior Perimeter Catwalk Steel Deck & Stanchion Guardrail around the Tower Cab
+    let cat_r = r * 1.18;
+    batches.push(
+        MeshKind::Cylinder,
+        inst_tex(
+            make_transform(origin + Vec3::new(0.0, -0.08, 0.0), 0.0, 0.0, 0.0, Vec3::new(cat_r * 2.0, 0.10, cat_r * 2.0)),
+            [0.32, 0.35, 0.40],
+            1.0,
+            [0.0, 0.0, 0.0],
+            0.0,
+            0.55,
+            0.72,
+            0.0,
+            false,
+            TEX_CONCRETE,
+            [5.0, 5.0],
+            0.75,
+        ),
+        false,
+    );
+    for i in 0..segs {
+        let p_ang = ((i as f32 + 0.5) / segs as f32) * std::f32::consts::TAU;
+        let px = p_ang.sin() * (cat_r * 0.98);
+        let pz = -p_ang.cos() * (cat_r * 0.98);
+        batches.push(
+            MeshKind::Cylinder,
+            inst(
+                make_transform(origin + Vec3::new(px, 0.34, pz), 0.0, 0.0, 0.0, Vec3::new(0.055, 0.72, 0.055)),
+                [0.64, 0.68, 0.74],
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.30,
+                0.85,
+                0.0,
+                false,
+            ),
+            false,
+        );
+        let r_ang = (i as f32 / segs as f32) * std::f32::consts::TAU;
+        let rx_p = r_ang.sin() * (cat_r * 0.98);
+        let rz_p = -r_ang.cos() * (cat_r * 0.98);
+        let seg_w = (cat_r * 0.98) * 2.0 * (std::f32::consts::PI / segs as f32).sin();
+        batches.push(
+            MeshKind::Box,
+            inst(
+                make_transform(origin + Vec3::new(rx_p, 0.68, rz_p), r_ang.to_degrees(), 0.0, 0.0, Vec3::new(seg_w, 0.04, 0.05)),
+                [0.72, 0.76, 0.82],
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.28,
+                0.85,
+                0.0,
+                false,
+            ),
+            false,
+        );
+    }
+
+    // Wrap-Around Ergonomic ATC Control Consoles (Star-Citizen-inspired anodized frame + backlit accents + walnut worktop)
     for mx in [-2.40_f32, 0.0, 2.40] {
         let cyaw = mx * -5.2;
         let cpos = origin + Vec3::new(mx, 0.44, -4.35 + mx.abs() * 0.11);
@@ -1436,17 +2536,33 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
             MeshKind::DeskConsole,
             inst_tex(
                 make_transform(cpos, cyaw, 0.0, 0.0, Vec3::new(2.18, 0.82, 1.15)),
-                [0.26, 0.29, 0.34],
+                [0.22, 0.25, 0.30],
                 1.0,
-                [0.04, 0.06, 0.09],
-                0.15,
-                0.36,
-                0.52,
+                [0.04, 0.08, 0.12],
+                0.18,
+                0.34,
+                0.58,
                 0.0,
                 false,
                 TEX_ENAMEL,
                 [2.0, 1.5],
                 0.82,
+            ),
+            false,
+        );
+        // Backlit cyan/amber console edge light strip under the walnut desktop
+        batches.push(
+            MeshKind::Box,
+            inst(
+                make_transform(cpos + Vec3::new(0.0, 0.115, 0.49), cyaw, 0.0, 0.0, Vec3::new(1.96, 0.022, 0.02)),
+                [0.24, 0.82, 1.0],
+                1.0,
+                [0.24, 0.85, 1.0],
+                1.45,
+                0.15,
+                0.0,
+                0.0,
+                true,
             ),
             false,
         );

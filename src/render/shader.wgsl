@@ -145,41 +145,43 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
 
     if sun_dir.y > -0.15 {
         let sun_disc = smoothstep(0.99945, 0.99988, sun_dot);
-        let sun_halo = pow(sun_dot, 40.0) * 0.65 * day;
-        let sun_bloom = pow(sun_dot, 5.0) * 0.20 * day;
-        sky += u.sun_color.xyz * (sun_disc * 4.2 + sun_halo + sun_bloom);
+        let sun_halo = pow(sun_dot, 32.0) * 0.85 * day;
+        let sun_bloom = pow(sun_dot, 4.5) * 0.28 * day;
+        sky += u.sun_color.xyz * (sun_disc * 9.0 + sun_halo + sun_bloom);
     }
 
     if night > 0.20 && up > 0.02 {
         let moon_dir = normalize(vec3<f32>(-sun_dir.x, max(-sun_dir.y, 0.28), -sun_dir.z));
         let moon_dot = max(dot(dir, moon_dir), 0.0);
         let moon_disc = smoothstep(0.9995, 0.9998, moon_dot);
-        let moon_halo = pow(moon_dot, 72.0) * 0.28;
-        sky += vec3<f32>(0.85, 0.91, 1.0) * (moon_disc * 1.65 + moon_halo) * night;
+        let moon_halo = pow(moon_dot, 72.0) * 0.34;
+        sky += vec3<f32>(0.85, 0.91, 1.0) * (moon_disc * 2.4 + moon_halo) * night;
 
         let star_uv = dir.xz / (up + 0.35) * 195.0;
         let star_val = hash21(floor(star_uv));
         if star_val > 0.9942 {
             let twinkle = 0.55 + 0.45 * sin(u.env_params.x * 2.6 + star_val * 95.0);
-            sky += vec3<f32>(0.90, 0.95, 1.0) * night * twinkle * smoothstep(0.02, 0.22, up);
+            sky += vec3<f32>(0.90, 0.95, 1.0) * night * twinkle * smoothstep(0.02, 0.22, up) * 1.4;
         }
     }
 
-    // Dual-layer Volumetric-lit Cumulus + Cirrus Clouds
+    // Dual-layer Volumetric-lit Cumulus + Cirrus Clouds with Beer-Lambert Silver Lining
     if up > 0.015 {
         let cloud_uv = dir.xz / (up + 0.17) * 1.45 + vec2<f32>(u.env_params.x * 0.009, u.env_params.x * 0.004);
         let base_c = fbm4(cloud_uv * 1.9);
         let shade_c = fbm4(cloud_uv * 1.9 + sun_dir.xz * 0.11);
-        let cloud_mask = smoothstep(0.49, 0.82, base_c) * smoothstep(0.015, 0.22, up);
+        let cloud_mask = smoothstep(0.47, 0.82, base_c) * smoothstep(0.015, 0.22, up);
         let sun_edge = clamp((base_c - shade_c) * 3.8 + 0.52, 0.0, 1.0);
+        let silver_lining = pow(sun_dot, 8.0) * (1.0 - smoothstep(0.47, 0.85, base_c)) * 1.4 * day;
         let cloud_lit = mix(
-            mix(vec3<f32>(0.99, 0.97, 0.94), vec3<f32>(1.0, 0.72, 0.44), twilight),
+            mix(vec3<f32>(1.15, 1.08, 1.02), vec3<f32>(1.65, 0.82, 0.42), twilight),
             vec3<f32>(0.22, 0.28, 0.40),
             night
         );
-        let cloud_shadow = mix(vec3<f32>(0.42, 0.52, 0.66), vec3<f32>(0.08, 0.11, 0.19), night);
-        let cloud_col = mix(cloud_shadow, cloud_lit, sun_edge * 0.82 + pow(sun_dot, 3.0) * 0.35);
-        sky = mix(sky, cloud_col, cloud_mask * 0.78);
+        let cloud_shadow = mix(vec3<f32>(0.36, 0.46, 0.62), vec3<f32>(0.07, 0.10, 0.18), night);
+        let cloud_col = mix(cloud_shadow, cloud_lit, sun_edge * 0.82 + pow(sun_dot, 3.0) * 0.35)
+            + u.sun_color.xyz * silver_lining;
+        sky = mix(sky, cloud_col, cloud_mask * 0.82);
     }
 
     // Multi-band Aurora Borealis
@@ -194,10 +196,11 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
         let aur_emerald = vec3<f32>(0.10, 0.96, 0.56);
         let aur_violet = vec3<f32>(0.55, 0.22, 0.98);
         let aur_col = mix(aur_emerald, aur_violet, clamp(swirl * 1.3 - 0.2, 0.0, 1.0));
-        sky += aur_col * curtain * u.env_params.z * 0.98;
+        sky += aur_col * curtain * u.env_params.z * 1.35;
     }
 
-    return vec4<f32>(aces_filmic(sky), 1.0);
+    // Linear HDR radiance (tone-mapped + bloomed in post.wgsl)
+    return vec4<f32>(max(sky, vec3<f32>(0.0)), 1.0);
 }
 
 // ============================= WORLD PASS =============================
@@ -323,12 +326,12 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     let pmode = i32(in.material_params.z + 0.5);
     let unlit = in.material_params.w;
 
-    // Layer 3 active windows (skyscrapers & houses)
+    // Layer 3 active windows (dark mirrored curtain-wall glass + sparse warm/cool lit offices)
     if layer_idx == 3 && tex_blend > 0.2 {
         let win_mask = tex_sample.a;
-        let night_boost = 0.24 + u.env_params.y * 1.55;
-        let flicker = 0.90 + 0.10 * sin(u.env_params.x * 1.4 + in.world_pos.x * 0.07);
-        emissive += tex_sample.rgb * win_mask * night_boost * flicker * 0.92;
+        let night_boost = 0.32 + u.env_params.y * 2.15;
+        let flicker = 0.92 + 0.08 * sin(u.env_params.x * 1.4 + in.world_pos.x * 0.07);
+        emissive += tex_sample.rgb * win_mask * night_boost * flicker;
     }
 
     // Layer 5 aircraft cabin windows
@@ -421,5 +424,6 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     let total_fog = clamp(fog_factor + aerial * (1.0 - fog_factor), 0.0, 0.92);
 
     let out_rgb = mix(lit_color, fog_tint, total_fog);
-    return vec4<f32>(aces_filmic(out_rgb), in.base_color_alpha.a);
+    // Linear HDR radiance (bloomed + ACES tone-mapped in post.wgsl)
+    return vec4<f32>(max(out_rgb, vec3<f32>(0.0)), in.base_color_alpha.a);
 }

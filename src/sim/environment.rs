@@ -103,22 +103,23 @@ impl EnvironmentSim {
         power_outage: bool,
         dt: f32,
     ) {
-        // Sun elevation curve: peaks at 12:30, rises ~6:00, sets ~19:00
-        let day_angle = ((hour - 6.0) / 24.0) * std::f32::consts::TAU;
+        // Summer aviation daylight curve: sunrise ~05:45, solar noon ~12:45, golden sunset ~17:15-19:30
+        let day_angle = ((hour - 5.75) / 24.0) * std::f32::consts::TAU;
         let sun_elev = day_angle.sin();
         let sun_horiz = day_angle.cos();
 
-        let sx = sun_horiz * 0.82;
-        let sy = sun_elev.max(-0.35);
-        let sz = 0.42;
+        // Keep late-day sun in front-west sky (-Z) so looking out the cab frames golden sunset & reflections
+        let sx = sun_horiz * 0.86;
+        let sy = sun_elev.max(-0.32);
+        let sz = -0.52;
         let len = (sx * sx + sy * sy + sz * sz).sqrt().max(0.001);
         self.sun_dir = [sx / len, sy / len, sz / len];
 
-        let day_t = ((sun_elev + 0.12) / 0.42).clamp(0.0, 1.0);
+        let day_t = ((sun_elev + 0.10) / 0.36).clamp(0.0, 1.0);
         self.night_factor = 1.0 - day_t;
 
-        // Golden sunset / sunrise tint
-        let sunset_band = (1.0 - (sun_elev.abs() / 0.25).min(1.0)).max(0.0);
+        // Golden sunset / sunrise HDR warmth
+        let sunset_band = (1.0 - (sun_elev.abs() / 0.28).min(1.0)).max(0.0);
         let weather_dim = match weather {
             WeatherType::Clear => 1.0,
             WeatherType::Cloudy => 0.78,
@@ -128,10 +129,10 @@ impl EnvironmentSim {
             WeatherType::Thunderstorm => 0.42,
         };
 
-        let r = (0.98 * day_t + 0.18 * (1.0 - day_t) + 0.25 * sunset_band) * weather_dim;
-        let g = (0.95 * day_t + 0.22 * (1.0 - day_t) - 0.10 * sunset_band) * weather_dim;
-        let b = (0.90 * day_t + 0.38 * (1.0 - day_t) - 0.22 * sunset_band) * weather_dim;
-        self.sun_color = [r.clamp(0.05, 1.1), g.clamp(0.05, 1.0), b.clamp(0.08, 1.0)];
+        let r = (1.28 * day_t + 0.20 * (1.0 - day_t) + 0.48 * sunset_band) * weather_dim;
+        let g = (1.16 * day_t + 0.24 * (1.0 - day_t) - 0.04 * sunset_band) * weather_dim;
+        let b = (1.04 * day_t + 0.40 * (1.0 - day_t) - 0.28 * sunset_band) * weather_dim;
+        self.sun_color = [r.clamp(0.06, 1.85), g.clamp(0.06, 1.35), b.clamp(0.08, 1.15)];
 
         let amb_base = if power_outage { 0.12 } else { 0.26 + 0.34 * day_t };
         self.ambient_color = [

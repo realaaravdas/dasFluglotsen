@@ -118,38 +118,51 @@ fn sample_layer_pbr(layer: u32, u: f32, v: f32) -> TexelPbr {
                 normal_strength: 2.5,
             }
         }
-        // 3: Architectural Curtain-Wall Glass & Mullions — mirror glass panes with recessed blinds & anodized frames
+        // 3: Dark Mirrored Curtain-Wall Skyscraper Glass & Anodized Mullions (sparse warm/cool lit offices)
         3 => {
             let gx = (u * 8.0).floor() as i32;
             let gy = (v * 8.0).floor() as i32;
             let fx = (u * 8.0).fract();
             let fy = (v * 8.0).fract();
-            let in_pane = fx > 0.11 && fx < 0.89 && fy > 0.12 && fy < 0.88;
+            let in_pane = fx > 0.10 && fx < 0.90 && fy > 0.14 && fy < 0.86;
             if !in_pane {
-                let metal = 0.48 + value_noise_tile(u, v, 24, 307) * 0.08;
+                // Dark anodized steel/aluminum structural spandrels & vertical mullions
+                let metal = 0.20 + value_noise_tile(u, v, 24, 307) * 0.06;
                 TexelPbr {
-                    albedo: [metal, metal * 1.01, metal * 1.04, 0.0],
-                    height: 0.88,
-                    roughness: 0.36,
+                    albedo: [metal, metal * 1.02, metal * 1.06, 0.0],
+                    height: 0.92,
+                    roughness: 0.34,
                     ao: 0.92,
-                    normal_strength: 3.0,
+                    normal_strength: 3.2,
                 }
             } else {
                 let h = hash2(gx, gy, 331);
-                let curtain = if fy < 0.34 { 0.68 } else { 1.0 };
-                let lit_mask = if h > 0.36 { 1.0 } else { 0.08 };
-                let rgb = if h > 0.72 {
-                    [0.58 * curtain, 0.85 * curtain, 1.0]
+                let floor_h = hash2(0, gy, 353);
+                let is_lit = h > 0.62 && floor_h > 0.35;
+                let near_frame = fx < 0.15 || fx > 0.85 || fy < 0.19 || fy > 0.81;
+                if is_lit {
+                    let curtain = if fy < 0.34 { 0.65 } else { 1.0 };
+                    let rgb = if h > 0.86 {
+                        [0.55 * curtain, 0.86 * curtain, 1.0]
+                    } else {
+                        [1.0 * curtain, 0.78 * curtain, 0.42]
+                    };
+                    TexelPbr {
+                        albedo: [rgb[0], rgb[1], rgb[2], 0.90],
+                        height: 0.32,
+                        roughness: 0.04,
+                        ao: if near_frame { 0.62 } else { 0.98 },
+                        normal_strength: 3.2,
+                    }
                 } else {
-                    [1.0 * curtain, 0.78 * curtain, 0.44]
-                };
-                let near_frame = fx < 0.15 || fx > 0.85 || fy < 0.16 || fy > 0.84;
-                TexelPbr {
-                    albedo: [rgb[0], rgb[1], rgb[2], lit_mask],
-                    height: 0.32,
-                    roughness: 0.06,
-                    ao: if near_frame { 0.58 } else { 0.96 },
-                    normal_strength: 3.0,
+                    // Deep reflective dark architectural glass
+                    TexelPbr {
+                        albedo: [0.06, 0.10, 0.15, 0.0],
+                        height: 0.30,
+                        roughness: 0.04,
+                        ao: if near_frame { 0.56 } else { 0.96 },
+                        normal_strength: 3.2,
+                    }
                 }
             }
         }

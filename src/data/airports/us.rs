@@ -62,7 +62,8 @@ pub static US_AIRPORTS: &[AirportDef] = &[
         ],
         towers: &[tower!("SFO_MAIN", "SFO Twisted Glass Tower", -305.0, 290.0, 68.0, 12.0, true)],
         landmarks: &[
-            lmark!(WaterBay, 2100.0, -900.0, 5600.0, 1.0, 6400.0, 0.0),
+            lmark!(WaterBay, 3950.0, -900.0, 5200.0, 1.0, 7400.0, 0.0),
+            lmark!(WaterBay, 1100.0, -2850.0, 4600.0, 1.0, 2600.0, 0.0),
             lmark!(Highway, -900.0, 900.0, 3800.0, 1.0, 28.0, 284.0),
             lmark!(ResidentialHouses, -1550.0, 120.0, 950.0, 12.0, 1800.0, 14.0),
             lmark!(CitySkyline, -600.0, -3400.0, 1200.0, 270.0, 1000.0, 0.0),

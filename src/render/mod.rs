@@ -65,6 +65,19 @@ mod gpu {
         index_count: u32,
     }
 
+    const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
+    struct PostTargets {
+        hdr_view: wgpu::TextureView,
+        msaa_hdr_view: Option<wgpu::TextureView>,
+        bloom_a_view: wgpu::TextureView,
+        bloom_b_view: wgpu::TextureView,
+        extract_bg: wgpu::BindGroup,
+        blur_h_bg: wgpu::BindGroup,
+        blur_v_bg: wgpu::BindGroup,
+        composite_bg: wgpu::BindGroup,
+    }
+
     pub struct Renderer {
         pub backend_name: String,
         quality: QualityProfile,
@@ -72,8 +85,15 @@ mod gpu {
         device: wgpu::Device,
         queue: wgpu::Queue,
         config: wgpu::SurfaceConfiguration,
-        msaa_color_view: Option<wgpu::TextureView>,
         depth_view: wgpu::TextureView,
+
+        post_bgl: wgpu::BindGroupLayout,
+        post_sampler: wgpu::Sampler,
+        post_targets: PostTargets,
+        bloom_extract_pipeline: wgpu::RenderPipeline,
+        bloom_blur_h_pipeline: wgpu::RenderPipeline,
+        bloom_blur_v_pipeline: wgpu::RenderPipeline,
+        composite_pipeline: wgpu::RenderPipeline,
 
         shadow_view: wgpu::TextureView,
         shadow_bg: wgpu::BindGroup,
@@ -238,7 +258,7 @@ mod gpu {
                 .unwrap_or(wgpu::TextureFormat::Bgra8Unorm);
 
             if quality.msaa_samples > 1 {
-                let feat = adapter.get_texture_format_features(format);
+                let feat = adapter.get_texture_format_features(HDR_FORMAT);
                 let ok = feat
                     .flags
                     .contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4)
@@ -261,17 +281,96 @@ mod gpu {
             surface.configure(&device, &config);
 
             let depth_view = create_depth_view(&device, width, height, quality.msaa_samples);
-            let msaa_color_view = if quality.msaa_samples > 1 {
-                Some(create_msaa_color_view(
-                    &device,
-                    width,
-                    height,
-                    format,
-                    quality.msaa_samples,
-                ))
-            } else {
-                None
+
+            let post_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("post_bgl"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
+            });
+            let post_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("post_linear_sampler"),
+                address_mode_u: wgpu::AddressMode::ClampToEdge,
+                address_mode_v: wgpu::AddressMode::ClampToEdge,
+                address_mode_w: wgpu::AddressMode::ClampToEdge,
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+                ..Default::default()
+            });
+            let post_targets = create_post_targets(
+                &device,
+                &post_bgl,
+                &post_sampler,
+                width,
+                height,
+                quality.msaa_samples,
+            );
+            let post_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("post_shader"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("post.wgsl").into()),
+            });
+            let post_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("post_pl"),
+                bind_group_layouts: &[Some(&post_bgl)],
+                immediate_size: 0,
+            });
+            let make_post_pipeline = |label: &str, fs_entry: &str, target_fmt: wgpu::TextureFormat| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(&post_pl),
+                    vertex: wgpu::VertexState {
+                        module: &post_shader,
+                        entry_point: Some("vs_post"),
+                        buffers: &[],
+                        compilation_options: Default::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &post_shader,
+                        entry_point: Some(fs_entry),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: target_fmt,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                        compilation_options: Default::default(),
+                    }),
+                    primitive: wgpu::PrimitiveState::default(),
+                    depth_stencil: None,
+                    multisample: Default::default(),
+                    multiview_mask: None,
+                    cache: None,
+                })
             };
+            let bloom_extract_pipeline = make_post_pipeline("bloom_extract", "fs_bloom_extract", HDR_FORMAT);
+            let bloom_blur_h_pipeline = make_post_pipeline("bloom_blur_h", "fs_bloom_blur_h", HDR_FORMAT);
+            let bloom_blur_v_pipeline = make_post_pipeline("bloom_blur_v", "fs_bloom_blur_v", HDR_FORMAT);
+            let composite_pipeline = make_post_pipeline("hdr_composite", "fs_composite", format);
 
             // Directional Sun Shadow Map (2048px Web Demo / 4096px Desktop Ultra)
             let shadow_tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -554,7 +653,7 @@ mod gpu {
                     module: &shader,
                     entry_point: Some("fs_sky"),
                     targets: &[Some(wgpu::ColorTargetState {
-                        format,
+                        format: HDR_FORMAT,
                         blend: None,
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
@@ -595,7 +694,7 @@ mod gpu {
                         module: &shader,
                         entry_point: Some("fs_world"),
                         targets: &[Some(wgpu::ColorTargetState {
-                            format,
+                            format: HDR_FORMAT,
                             blend: if transparent {
                                 Some(wgpu::BlendState::ALPHA_BLENDING)
                             } else {
@@ -665,8 +764,14 @@ mod gpu {
                 device,
                 queue,
                 config,
-                msaa_color_view,
                 depth_view,
+                post_bgl,
+                post_sampler,
+                post_targets,
+                bloom_extract_pipeline,
+                bloom_blur_h_pipeline,
+                bloom_blur_v_pipeline,
+                composite_pipeline,
                 shadow_view,
                 shadow_bg,
                 shadow_pipeline,
@@ -712,17 +817,14 @@ mod gpu {
             self.config.height = h;
             self.surface.configure(&self.device, &self.config);
             self.depth_view = create_depth_view(&self.device, w, h, self.quality.msaa_samples);
-            self.msaa_color_view = if self.quality.msaa_samples > 1 {
-                Some(create_msaa_color_view(
-                    &self.device,
-                    w,
-                    h,
-                    self.config.format,
-                    self.quality.msaa_samples,
-                ))
-            } else {
-                None
-            };
+            self.post_targets = create_post_targets(
+                &self.device,
+                &self.post_bgl,
+                &self.post_sampler,
+                w,
+                h,
+                self.quality.msaa_samples,
+            );
         }
 
         pub fn render(&mut self, sim: &Simulation, time_s: f32) {
@@ -883,11 +985,11 @@ mod gpu {
                 }
             }
 
-            // Pass 2: Main Atmospheric Sky + Shadowed PBR World + Transparent Glass/Particles
+            // Pass 2: Main Atmospheric Sky + Shadowed PBR World + Transparent Glass/Particles -> HDR Rgba16Float
             {
-                let (color_view, resolve_target) = match self.msaa_color_view {
-                    Some(ref msaa) => (msaa, Some(&view)),
-                    None => (&view, None),
+                let (color_view, resolve_target) = match self.post_targets.msaa_hdr_view {
+                    Some(ref msaa) => (msaa, Some(&self.post_targets.hdr_view)),
+                    None => (&self.post_targets.hdr_view, None),
                 };
                 let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("main_pass"),
@@ -953,6 +1055,56 @@ mod gpu {
                 }
             }
 
+            // Passes 3-6: HDR Bloom Extract -> Separable Blur H/V -> ACES Filmic Composite to swapchain
+            let mut run_post_pass = |label: &str,
+                                     pipeline: &wgpu::RenderPipeline,
+                                     bg: &wgpu::BindGroup,
+                                     target: &wgpu::TextureView| {
+                let mut ppass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some(label),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: target,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                        depth_slice: None,
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                ppass.set_pipeline(pipeline);
+                ppass.set_bind_group(0, bg, &[]);
+                ppass.draw(0..3, 0..1);
+            };
+            run_post_pass(
+                "bloom_extract",
+                &self.bloom_extract_pipeline,
+                &self.post_targets.extract_bg,
+                &self.post_targets.bloom_a_view,
+            );
+            run_post_pass(
+                "bloom_blur_h",
+                &self.bloom_blur_h_pipeline,
+                &self.post_targets.blur_h_bg,
+                &self.post_targets.bloom_b_view,
+            );
+            run_post_pass(
+                "bloom_blur_v",
+                &self.bloom_blur_v_pipeline,
+                &self.post_targets.blur_v_bg,
+                &self.post_targets.bloom_a_view,
+            );
+            run_post_pass(
+                "hdr_composite",
+                &self.composite_pipeline,
+                &self.post_targets.composite_bg,
+                &view,
+            );
+
             overlay_fn(
                 &self.device,
                 &self.queue,
@@ -991,28 +1143,102 @@ mod gpu {
         tex.create_view(&wgpu::TextureViewDescriptor::default())
     }
 
-    fn create_msaa_color_view(
+    fn create_post_targets(
         device: &wgpu::Device,
+        post_bgl: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
         width: u32,
         height: u32,
-        format: wgpu::TextureFormat,
         sample_count: u32,
-    ) -> wgpu::TextureView {
-        let tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("msaa_color_tex"),
-            size: wgpu::Extent3d {
-                width: width.max(1),
-                height: height.max(1),
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: sample_count.max(1),
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
-        tex.create_view(&wgpu::TextureViewDescriptor::default())
+    ) -> PostTargets {
+        let make_rt = |label: &str, w: u32, h: u32, sc: u32, usage: wgpu::TextureUsages| {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: w.max(1),
+                    height: h.max(1),
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: sc.max(1),
+                dimension: wgpu::TextureDimension::D2,
+                format: HDR_FORMAT,
+                usage,
+                view_formats: &[],
+            });
+            tex.create_view(&wgpu::TextureViewDescriptor::default())
+        };
+        let hdr_view = make_rt(
+            "hdr_scene_tex",
+            width,
+            height,
+            1,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let msaa_hdr_view = if sample_count > 1 {
+            Some(make_rt(
+                "msaa_hdr_scene_tex",
+                width,
+                height,
+                sample_count,
+                wgpu::TextureUsages::RENDER_ATTACHMENT,
+            ))
+        } else {
+            None
+        };
+        let bw = (width / 2).max(1);
+        let bh = (height / 2).max(1);
+        let bloom_a_view = make_rt(
+            "bloom_a_tex",
+            bw,
+            bh,
+            1,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let bloom_b_view = make_rt(
+            "bloom_b_tex",
+            bw,
+            bh,
+            1,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+
+        let make_bg = |label: &str, a: &wgpu::TextureView, b: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: post_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(a),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(b),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(sampler),
+                    },
+                ],
+            })
+        };
+
+        let extract_bg = make_bg("extract_bg", &hdr_view, &hdr_view);
+        let blur_h_bg = make_bg("blur_h_bg", &bloom_a_view, &bloom_a_view);
+        let blur_v_bg = make_bg("blur_v_bg", &bloom_b_view, &bloom_b_view);
+        let composite_bg = make_bg("composite_bg", &hdr_view, &bloom_a_view);
+
+        PostTargets {
+            hdr_view,
+            msaa_hdr_view,
+            bloom_a_view,
+            bloom_b_view,
+            extract_bg,
+            blur_h_bg,
+            blur_v_bg,
+            composite_bg,
+        }
     }
 }
 

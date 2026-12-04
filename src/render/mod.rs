@@ -1,3 +1,4 @@
+pub mod iconic;
 pub mod mesh;
 pub mod scene;
 pub mod textures;

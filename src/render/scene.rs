@@ -9,16 +9,16 @@ use crate::state::story::WeatherType;
 use glam::Vec3;
 
 // Texture array layers (match src/render/textures.rs)
-const TEX_ASPHALT: u32 = 0;
-const TEX_TERRAIN: u32 = 1;
-const TEX_CONCRETE: u32 = 2;
-const TEX_WINDOWS: u32 = 3;
-const TEX_WOOD: u32 = 4;
-const TEX_FUSELAGE: u32 = 5;
-const TEX_WATER: u32 = 6;
-const TEX_ENAMEL: u32 = 7;
-const TEX_ATC_SCREEN: u32 = 8;
-const TEX_HOUSE_ROOF: u32 = 9;
+pub(crate) const TEX_ASPHALT: u32 = 0;
+pub(crate) const TEX_TERRAIN: u32 = 1;
+pub(crate) const TEX_CONCRETE: u32 = 2;
+pub(crate) const TEX_WINDOWS: u32 = 3;
+pub(crate) const TEX_WOOD: u32 = 4;
+pub(crate) const TEX_FUSELAGE: u32 = 5;
+pub(crate) const TEX_WATER: u32 = 6;
+pub(crate) const TEX_ENAMEL: u32 = 7;
+pub(crate) const TEX_ATC_SCREEN: u32 = 8;
+pub(crate) const TEX_HOUSE_ROOF: u32 = 9;
 
 pub struct SceneBatches {
     pub opaque: [Vec<InstanceRaw>; MESH_COUNT],
@@ -43,7 +43,7 @@ impl SceneBatches {
     }
 
     #[inline]
-    fn push(&mut self, kind: MeshKind, item: InstanceRaw, trans: bool) {
+    pub(crate) fn push(&mut self, kind: MeshKind, item: InstanceRaw, trans: bool) {
         let idx = kind as usize;
         if trans {
             self.transparent[idx].push(item);
@@ -590,8 +590,9 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
     // 4b. Dense Real-World Airport Infrastructure (Hangars, Fuel Tank Farm, ASR-9 Radar, Parking Garage, ULD Yards, Floodlight Masts)
     push_airport_infrastructure(batches, ap, night, snow, time_s);
 
-    // 5. Landmarks, Painterly Pine Forests & Active Surroundings
+    // 5. Landmarks, Iconic 3D Airport Signatures (all 28 airports), Forests & Surroundings
     push_landmarks(batches, ap, time_s, night, snow);
+    crate::render::iconic::push_airport_iconic_landmarks(batches, ap, night, snow, time_s);
     push_pine_forests(batches, ap, snow);
 
     // 6. Ambient Surrounding Traffic (Highway cars, Harbor ships, Maglev train)
@@ -2734,10 +2735,11 @@ fn push_landmarks(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, nigh
                 }
             }
             LandmarkKind::CheckerboardHill => {
+                // Iconic 105m Checkerboard Hill with colossal 6x8 illuminated Red/White Checkerboard Board & hill-crest beacons
                 batches.push(
                     MeshKind::Cone,
                     inst_tex(
-                        make_transform(Vec3::new(lm.center[0], 45.0, lm.center[1]), lm.yaw_deg, 0.0, 0.0, Vec3::new(260.0, 110.0, 260.0)),
+                        make_transform(Vec3::new(lm.center[0], 54.0, lm.center[1]), lm.yaw_deg, 0.0, 0.0, Vec3::new(340.0, 132.0, 340.0)),
                         [0.24, 0.38, 0.22],
                         1.0,
                         [0.0, 0.0, 0.0],
@@ -2752,25 +2754,51 @@ fn push_landmarks(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, nigh
                     ),
                     false,
                 );
-                for r in 0..3 {
-                    for c in 0..4 {
+                let face_rad = (lm.yaw_deg + 90.0).to_radians();
+                let ux = face_rad.cos();
+                let uz = face_rad.sin();
+                let nx = -face_rad.sin();
+                let nz = face_rad.cos();
+                let board_cx = lm.center[0] + nx * 74.0;
+                let board_cz = lm.center[1] + nz * 74.0;
+                // Dark concrete retaining wall backing behind the 6x8 checkerboard grid
+                batches.push(
+                    MeshKind::ChamferBox,
+                    inst(
+                        make_transform(Vec3::new(board_cx - nx * 3.0, 48.0, board_cz - nz * 3.0), lm.yaw_deg + 90.0, -24.0, 0.0, Vec3::new(76.0, 56.0, 6.0)),
+                        [0.14, 0.16, 0.19],
+                        1.0,
+                        [0.0, 0.0, 0.0],
+                        0.0,
+                        0.72,
+                        0.0,
+                        0.0,
+                        false,
+                    ),
+                    false,
+                );
+                for r in 0..6 {
+                    for c in 0..8 {
                         let is_red = (r + c) % 2 == 0;
-                        let col = if is_red { [0.92, 0.14, 0.12] } else { [0.96, 0.96, 0.96] };
+                        let col = if is_red { [0.94, 0.14, 0.12] } else { [0.97, 0.97, 0.97] };
+                        let cu = (c as f32 - 3.5) * 9.0;
+                        let cv = (r as f32 - 2.5) * 8.2;
+                        let slope_back = -cv * 0.42;
                         batches.push(
                             MeshKind::Box,
                             inst(
                                 make_transform(
-                                    Vec3::new(lm.center[0] + 68.0 + c as f32 * 8.0, 32.0 + r as f32 * 10.0, lm.center[1] + 55.0),
-                                    lm.yaw_deg,
-                                    -25.0,
+                                    Vec3::new(board_cx + ux * cu + nx * slope_back, 48.0 + cv * 0.90, board_cz + uz * cu + nz * slope_back),
+                                    lm.yaw_deg + 90.0,
+                                    -24.0,
                                     0.0,
-                                    Vec3::new(8.0, 10.0, 4.0),
+                                    Vec3::new(8.8, 8.0, 3.2),
                                 ),
                                 col,
                                 1.0,
                                 col,
-                                0.35,
-                                0.5,
+                                0.55 + night * 1.15,
+                                0.42,
                                 0.0,
                                 0.0,
                                 false,
@@ -2779,12 +2807,31 @@ fn push_landmarks(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, nigh
                         );
                     }
                 }
+                // Twin flashing red hill-crest obstruction strobes atop Checkerboard Hill
+                let flash = if (time_s * 2.2).fract() < 0.35 { 5.2 } else { 0.8 };
+                for &side in &[-26.0_f32, 26.0_f32] {
+                    batches.push(
+                        MeshKind::Dome,
+                        inst(
+                            make_transform(Vec3::new(board_cx + ux * side - nx * 16.0, 82.0, board_cz + uz * side - nz * 16.0), 0.0, 0.0, 0.0, Vec3::new(3.2, 3.2, 3.2)),
+                            [1.0, 0.12, 0.10],
+                            1.0,
+                            [1.0, 0.14, 0.10],
+                            flash,
+                            0.15,
+                            0.0,
+                            0.0,
+                            true,
+                        ),
+                        false,
+                    );
+                }
             }
             LandmarkKind::MaglevTrack => {
                 batches.push(
                     MeshKind::Box,
                     inst_tex(
-                        make_transform(Vec3::new(lm.center[0], 6.5, lm.center[1]), lm.yaw_deg + 90.0, 0.0, 0.0, Vec3::new(10.0, 2.2, lm.size[0])),
+                        make_transform(Vec3::new(lm.center[0], 7.5, lm.center[1]), lm.yaw_deg + 90.0, 0.0, 0.0, Vec3::new(11.0, 2.2, lm.size[0])),
                         [0.72, 0.74, 0.78],
                         1.0,
                         [0.0, 0.0, 0.0],
@@ -2799,6 +2846,32 @@ fn push_landmarks(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, nigh
                     ),
                     false,
                 );
+                // Concrete T-piers every 75m supporting the elevated Maglev viaduct
+                let mr = lm.yaw_deg.to_radians();
+                let mx = mr.cos();
+                let mz = mr.sin();
+                let num_piers = ((lm.size[0] / 75.0) as i32).clamp(6, 36);
+                for pi in -num_piers / 2..=num_piers / 2 {
+                    let along = pi as f32 * 75.0;
+                    batches.push(
+                        MeshKind::ChamferBox,
+                        inst_tex(
+                            make_transform(Vec3::new(lm.center[0] + mx * along, 3.5, lm.center[1] + mz * along), lm.yaw_deg + 90.0, 0.0, 0.0, Vec3::new(9.5, 7.0, 3.2)),
+                            [0.64, 0.66, 0.70],
+                            1.0,
+                            [0.0, 0.0, 0.0],
+                            0.0,
+                            0.68,
+                            0.15,
+                            0.0,
+                            false,
+                            TEX_CONCRETE,
+                            [1.0, 2.0],
+                            0.75,
+                        ),
+                        false,
+                    );
+                }
             }
             LandmarkKind::TempelhofPark => {
                 batches.push(

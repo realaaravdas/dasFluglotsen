@@ -844,17 +844,26 @@ mod gpu {
             ),
         {
             let ap = sim.current_airport();
-            let (cam_pos, look_at, fov_deg) = if sim.state.mode == GameMode::Landing {
+            let (cam_pos, look_at, fov_deg, roll_deg) = if sim.state.mode == GameMode::Landing {
                 let ang = time_s * 0.14;
                 let r = 560.0;
-                ([ang.cos() * r, 175.0, ang.sin() * r], [0.0, 12.0, 0.0], 54.0)
+                ([ang.cos() * r, 175.0, ang.sin() * r], [0.0, 12.0, 0.0], 54.0, 0.0)
             } else {
                 sim.tower.camera_world_pose(ap, sim.state.current_tower_idx)
             };
 
             let aspect = (self.config.width as f32 / self.config.height.max(1) as f32).max(0.1);
             let proj = Mat4::perspective_rh(fov_deg.to_radians(), aspect, 0.25, 18000.0);
-            let view = Mat4::look_at_rh(Vec3::from(cam_pos), Vec3::from(look_at), Vec3::Y);
+            let fwd = (Vec3::from(look_at) - Vec3::from(cam_pos)).normalize_or_zero();
+            let right = fwd.cross(Vec3::Y).normalize_or_zero();
+            let base_up = right.cross(fwd).normalize_or_zero();
+            let rr = roll_deg.to_radians();
+            let cam_up = if right.length_squared() > 0.001 && roll_deg.abs() > 0.001 {
+                (base_up * rr.cos() + right * rr.sin()).normalize_or_zero()
+            } else {
+                Vec3::Y
+            };
+            let view = Mat4::look_at_rh(Vec3::from(cam_pos), Vec3::from(look_at), cam_up);
             let view_proj = proj * view;
             let inv_view_proj = view_proj.inverse();
 

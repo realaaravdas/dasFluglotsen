@@ -1,8 +1,8 @@
-import init, { DasFluglotsenEngine } from "../pkg/das_fluglotsen.js?v=20261204";
-import { unlockAudio, toggleMute } from "./audio_sfx.js?v=20261204";
-import { initAtcComputer, renderAtcComputer } from "./atc_computer.js?v=20261204";
-import { renderCaptions } from "./captions.js?v=20261204";
-import { initLandingUi, renderHud } from "./ui.js?v=20261204";
+import init, { DasFluglotsenEngine } from "../pkg/das_fluglotsen.js?v=20261204b";
+import { unlockAudio, toggleMute } from "./audio_sfx.js?v=20261204b";
+import { initAtcComputer, renderAtcComputer } from "./atc_computer.js?v=20261204b";
+import { renderCaptions } from "./captions.js?v=20261204b";
+import { initLandingUi, renderHud } from "./ui.js?v=20261204c";
 
 const SAVE_STORAGE_KEY = "dasFluglotsen_autosave_v1";
 
@@ -91,7 +91,14 @@ async function bootstrap() {
       return;
     }
     keys.add(e.code);
-    if (e.code === "KeyE") {
+    if (e.code === "Space") {
+      const snap = JSON.parse(engine.get_snapshot_json());
+      if (snap.mode !== "Landing" && snap.cutscene !== "None") {
+        e.preventDefault();
+        engine.skip_cutscene();
+        return;
+      }
+    } else if (e.code === "KeyE") {
       engine.interact();
     } else if (e.code === "Tab") {
       e.preventDefault();
@@ -101,7 +108,12 @@ async function bootstrap() {
         else engine.open_computer();
       }
     } else if (e.code === "Escape") {
-      engine.close_computer();
+      const snap = JSON.parse(engine.get_snapshot_json());
+      if (snap.mode !== "Landing" && snap.cutscene !== "None") {
+        engine.skip_cutscene();
+      } else {
+        engine.close_computer();
+      }
     }
   });
 

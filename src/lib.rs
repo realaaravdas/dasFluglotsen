@@ -143,14 +143,20 @@ mod wasm_api {
         pub fn skip_cutscene(&mut self) {
             if self.sim.tower.cutscene == CutsceneKind::TowerShuttle {
                 let ap = self.sim.current_airport();
-                self.sim.state.current_tower_idx =
-                    self.sim.tower.shuttle_target_tower % ap.towers.len();
+                let target = self.sim.tower.shuttle_target_tower % ap.towers.len();
+                self.sim.state.current_tower_idx = target;
+                self.sim.tower.sync_to_cab_radius(ap.towers[target].cab_radius_m);
             }
+            self.sim.tower.elevator_door_open = 0.0;
             self.sim.tower.cutscene = CutsceneKind::None;
         }
 
         pub fn call_shuttle(&mut self) {
             self.sim.call_shuttle();
+        }
+
+        pub fn trigger_tower_entry_cutscene(&mut self) {
+            self.sim.tower.start_tower_entry_cutscene();
         }
 
         pub fn trigger_story_ending_cutscene(&mut self) {

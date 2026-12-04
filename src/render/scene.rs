@@ -821,9 +821,18 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
         push_aircraft(batches, ac, time_s, night);
     }
 
+    // 12b. Cutscene 3D Props (Airside Shuttle Van & Story Ending Heritage Formation)
+    if let Some((van_pos, van_hdg)) = sim.tower.shuttle_van_pose(ap) {
+        push_airside_shuttle_van(batches, van_pos, van_hdg, night, time_s);
+    }
+    let formation = sim.tower.ending_formation_poses(ap, sim.state.current_tower_idx);
+    if !formation.is_empty() {
+        push_ending_formation(batches, &formation, time_s, night);
+    }
+
     // 13. Weather Particles (Rain / Snowflakes)
     if matches!(sim.state.weather, WeatherType::Rain | WeatherType::Thunderstorm | WeatherType::Snow) {
-        let (cam_pos, _, _) = sim.tower.camera_world_pose(ap, sim.state.current_tower_idx);
+        let (cam_pos, _, _, _) = sim.tower.camera_world_pose(ap, sim.state.current_tower_idx);
         let is_snow = sim.state.weather == WeatherType::Snow;
         let count = if is_snow { 120 } else { 160 };
         for i in 0..count {
@@ -4955,6 +4964,196 @@ fn push_aircraft(batches: &mut SceneBatches, ac: &Aircraft, time_s: f32, night: 
                     0.0,
                     true,
                 ),
+                true,
+            );
+        }
+    }
+}
+
+fn push_airside_shuttle_van(batches: &mut SceneBatches, pos: [f32; 3], heading_deg: f32, night: f32, time_s: f32) {
+    let base = Vec3::new(pos[0], 0.0, pos[2]);
+    let size = Vec3::new(2.7, 2.5, 7.6);
+    let rad = heading_deg.to_radians();
+    let fx = rad.sin();
+    let fz = -rad.cos();
+    let rx = rad.cos();
+    let rz = rad.sin();
+
+    // Soft ground shadow
+    batches.push(
+        MeshKind::Box,
+        inst(
+            make_transform(base + Vec3::new(0.0, 0.05, 0.0), heading_deg, 0.0, 0.0, Vec3::new(size.x * 1.18, 0.02, size.z * 1.12)),
+            [0.04, 0.05, 0.07],
+            0.46,
+            [0.0, 0.0, 0.0],
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            true,
+        ),
+        true,
+    );
+    // Crisp white & navy Airport Ops shuttle chassis
+    batches.push(
+        MeshKind::VehicleBody,
+        inst_tex(
+            make_transform(base + Vec3::new(0.0, size.y * 0.5 + 0.35, 0.0), heading_deg, 0.0, 0.0, size),
+            [0.94, 0.96, 0.99],
+            1.0,
+            [0.0, 0.0, 0.0],
+            0.0,
+            0.22,
+            0.45,
+            0.0,
+            false,
+            TEX_ENAMEL,
+            [1.0, 1.5],
+            0.85,
+        ),
+        false,
+    );
+    // Navy FAA stripe along lower hull
+    batches.push(
+        MeshKind::ChamferBox,
+        inst(
+            make_transform(base + Vec3::new(-fx * 0.35, 1.05, -fz * 0.35), heading_deg, 0.0, 0.0, Vec3::new(size.x * 1.02, 0.36, size.z * 0.82)),
+            [0.08, 0.24, 0.56],
+            1.0,
+            [0.0, 0.0, 0.0],
+            0.0,
+            0.28,
+            0.35,
+            0.0,
+            false,
+        ),
+        false,
+    );
+    // Tinted panoramic shuttle side windows + windshield band
+    batches.push(
+        MeshKind::ChamferBox,
+        inst(
+            make_transform(base + Vec3::new(fx * 0.55, 2.02, fz * 0.55), heading_deg, 0.0, 0.0, Vec3::new(size.x * 0.96, 0.72, size.z * 0.68)),
+            [0.10, 0.16, 0.24],
+            1.0,
+            [0.16, 0.32, 0.48],
+            0.28 + night * 0.35,
+            0.08,
+            0.85,
+            0.0,
+            false,
+        ),
+        false,
+    );
+    // 4 Rubber wheels + silver hubs
+    for &sx in &[-1.0_f32, 1.0] {
+        for &sz in &[-1.0_f32, 1.0] {
+            let wp = base + Vec3::new(rx * (size.x * 0.45 * sx) + fx * (size.z * 0.32 * sz), 0.44, rz * (size.x * 0.45 * sx) + fz * (size.z * 0.32 * sz));
+            batches.push(
+                MeshKind::Cylinder,
+                inst(
+                    make_transform(wp, heading_deg, 0.0, 90.0, Vec3::new(0.86, 0.34, 0.86)),
+                    [0.09, 0.10, 0.12],
+                    1.0,
+                    [0.0, 0.0, 0.0],
+                    0.0,
+                    0.82,
+                    0.05,
+                    0.0,
+                    false,
+                ),
+                false,
+            );
+        }
+    }
+    // Dual blazing headlights & red brake tail lights + flashing amber roof strobe beacon
+    for &sx in &[-0.85_f32, 0.85] {
+        let hl = base + Vec3::new(fx * (size.z * 0.49) + rx * sx, 0.92, fz * (size.z * 0.49) + rz * sx);
+        batches.push(
+            MeshKind::Dome,
+            inst(make_transform(hl, 0.0, 0.0, 0.0, Vec3::new(0.28, 0.24, 0.28)), [1.0, 0.96, 0.82], 1.0, [1.0, 0.96, 0.82], 3.8, 0.1, 0.0, 0.0, true),
+            false,
+        );
+        let tl = base + Vec3::new(-fx * (size.z * 0.49) + rx * sx, 0.98, -fz * (size.z * 0.49) + rz * sx);
+        batches.push(
+            MeshKind::Dome,
+            inst(make_transform(tl, 0.0, 0.0, 0.0, Vec3::new(0.26, 0.22, 0.26)), [1.0, 0.12, 0.10], 1.0, [1.0, 0.14, 0.10], 2.6, 0.15, 0.0, 0.0, true),
+            false,
+        );
+    }
+    let beacon_on = if (time_s * 3.4).fract() < 0.35 { 5.2 } else { 0.4 };
+    batches.push(
+        MeshKind::Dome,
+        inst(
+            make_transform(base + Vec3::new(fx * 0.9, size.y + 0.42, fz * 0.9), 0.0, 0.0, 0.0, Vec3::new(0.42, 0.32, 0.42)),
+            [1.0, 0.65, 0.10],
+            1.0,
+            [1.0, 0.65, 0.10],
+            beacon_on,
+            0.12,
+            0.0,
+            0.0,
+            true,
+        ),
+        false,
+    );
+}
+
+fn push_ending_formation(batches: &mut SceneBatches, poses: &[([f32; 3], f32, f32)], time_s: f32, night: f32) {
+    let livery = [
+        ([0.96, 0.97, 0.99], [0.12, 0.34, 0.72], [0.95, 0.72, 0.16]),
+        ([0.95, 0.96, 0.98], [0.16, 0.56, 0.84], [0.22, 0.68, 0.92]),
+        ([0.95, 0.96, 0.98], [0.76, 0.18, 0.22], [0.92, 0.28, 0.24]),
+    ];
+    for (idx, &(pos, hdg_deg, bank_deg)) in poses.iter().enumerate() {
+        let (fus_col, wing_col, tail_col) = livery[idx % livery.len()];
+        let len = if idx == 0 { 44.0 } else { 36.0 };
+        let span = if idx == 0 { 42.0 } else { 35.0 };
+        let diam = len * 0.095;
+        let root = Vec3::from(pos);
+        let rad = hdg_deg.to_radians();
+        let fx = rad.sin();
+        let fz = -rad.cos();
+        let rx = rad.cos();
+        let rz = rad.sin();
+
+        batches.push(
+            MeshKind::Fuselage,
+            inst_tex(make_transform(root, hdg_deg, -2.5, bank_deg, Vec3::new(diam, diam, len)), fus_col, 1.0, [0.0, 0.0, 0.0], 0.0, 0.14, 0.38, 0.0, false, TEX_FUSELAGE, [1.0, 1.0], 0.95),
+            false,
+        );
+        batches.push(
+            MeshKind::SweptWing,
+            inst_tex(make_transform(root + Vec3::new(0.0, -diam * 0.12, 0.0), hdg_deg, -2.5, bank_deg, Vec3::new(span, diam * 0.52, len * 0.42)), wing_col, 1.0, [0.0, 0.0, 0.0], 0.0, 0.28, 0.50, 0.0, false, TEX_ENAMEL, [3.0, 2.0], 0.72),
+            false,
+        );
+        let tail_offset = Vec3::new(-fx * (len * 0.38), diam * 0.22, -fz * (len * 0.38));
+        batches.push(
+            MeshKind::TailFin,
+            inst_tex(make_transform(root + tail_offset, hdg_deg, -2.5, bank_deg, Vec3::new(diam * 0.4, diam * 1.9, len * 0.18)), tail_col, 1.0, tail_col, 0.25 + night * 0.35, 0.28, 0.40, 0.0, false, TEX_ENAMEL, [1.0, 1.0], 0.68),
+            false,
+        );
+        for side in [-1.0_f32, 1.0] {
+            let eng = root + Vec3::new(rx * (span * 0.20 * side), -diam * 0.32, rz * (span * 0.20 * side));
+            batches.push(
+                MeshKind::EngineNacelle,
+                inst(make_transform(eng, hdg_deg, -2.5, bank_deg, Vec3::new(diam * 0.45, diam * 0.45, len * 0.14)), [0.84, 0.86, 0.90], 1.0, [0.0, 0.0, 0.0], 0.0, 0.25, 0.72, 0.0, false),
+                false,
+            );
+            // Celebratory wingtip contrail/smoke ribbons trailing aft!
+            let trail_col = if idx == 0 { [1.0, 0.82, 0.32] } else { tail_col };
+            let strobe = if ((time_s * 3.0 + idx as f32 * 0.4).fract()) < 0.25 { 4.2 } else { 1.1 };
+            let tip = root + Vec3::new(rx * (span * 0.49 * side), diam * 0.18, rz * (span * 0.49 * side));
+            batches.push(
+                MeshKind::Dome,
+                inst(make_transform(tip, 0.0, 0.0, 0.0, Vec3::new(0.7, 0.6, 0.7)), [1.0, 0.96, 0.85], 1.0, trail_col, strobe, 0.15, 0.0, 0.0, true),
+                false,
+            );
+            let trail_pos = tip - Vec3::new(fx * 58.0, -1.2, fz * 58.0);
+            batches.push(
+                MeshKind::Cylinder,
+                inst(make_transform(trail_pos, hdg_deg, 88.0, 0.0, Vec3::new(0.85, 115.0, 0.85)), trail_col, 0.32, trail_col, 0.85, 0.5, 0.0, 0.0, true),
                 true,
             );
         }

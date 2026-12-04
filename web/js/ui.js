@@ -1,7 +1,10 @@
-import { escapeHtml } from "./captions.js";
+import { escapeHtml } from "./captions.js?v=20261204b";
+import { playCutsceneSwell, playCutsceneCut, playElevatorDing } from "./audio_sfx.js?v=20261204b";
 
 const DEMO_ICAOS = ["KSFO", "VHHX", "ESUP"];
 let selectedFreeformIcao = "KSFO";
+let lastCutsceneKind = "None";
+let lastCutsceneShot = 0;
 
 export function initLandingUi(engine, airportsCatalog, onLoadBrowserSave, onLoadCode) {
   renderLandingAirports(airportsCatalog);
@@ -68,6 +71,10 @@ export function initLandingUi(engine, airportsCatalog, onLoadBrowserSave, onLoad
 
   document.getElementById("btn-skip-cutscene")?.addEventListener("click", () => {
     engine.skip_cutscene();
+  });
+
+  document.getElementById("btn-hud-replay-intro")?.addEventListener("click", () => {
+    engine.trigger_tower_entry_cutscene();
   });
 
   document.getElementById("menu-computer-btn")?.addEventListener("click", () => {
@@ -143,16 +150,37 @@ export function renderHud(snap) {
   document.getElementById("captions-container")?.classList.toggle("hidden", isLanding);
   document.getElementById("tower-hud")?.classList.toggle("hidden", isLanding || snap.computer_open || snap.cutscene !== "None");
 
-  // Cutscene bars
+  // Cutscene bars + shot telemetry + fade veil + synchronized sfx
   const inCutscene = !isLanding && snap.cutscene !== "None";
   document.getElementById("cutscene-bars")?.classList.toggle("hidden", !inCutscene);
+  document.getElementById("captions-container")?.classList.toggle("in-cutscene", inCutscene);
   if (inCutscene) {
-    const labels = {
-      TowerEntry: `ENTERING CONTROL TOWER — ${snap.airport_name.toUpperCase()}`,
-      TowerShuttle: `AIRSIDE TOWER SHUTTLE TRANSFER — ${snap.airport_icao}`,
-      StoryEnding: "CHIEF AIR TRAFFIC CONTROLLER — GRAND FINALE FLYOVER",
-    };
-    document.getElementById("cutscene-label").textContent = labels[snap.cutscene] || "CINEMATIC";
+    const shotIdx = snap.cutscene_shot_idx || 1;
+    if (lastCutsceneKind !== snap.cutscene) {
+      playCutsceneSwell();
+    } else if (shotIdx !== lastCutsceneShot) {
+      if (snap.cutscene === "TowerEntry" && shotIdx === 3) {
+        playElevatorDing();
+      } else {
+        playCutsceneCut();
+      }
+    }
+    lastCutsceneKind = snap.cutscene;
+    lastCutsceneShot = shotIdx;
+
+    const veil = document.getElementById("cutscene-fade-veil");
+    if (veil) veil.style.opacity = String((snap.cutscene_fade ?? 0).toFixed(3));
+    const pill = document.getElementById("cutscene-shot-pill");
+    if (pill) pill.textContent = snap.cutscene_shot_tag || `CAM 0${shotIdx}`;
+    const lbl = document.getElementById("cutscene-label");
+    if (lbl) lbl.textContent = snap.cutscene_title || "CINEMATIC SEQUENCE";
+    const sub = document.getElementById("cutscene-subtitle");
+    if (sub) sub.textContent = snap.cutscene_subtitle || "";
+    const fill = document.getElementById("cutscene-progress-fill");
+    if (fill) fill.style.width = `${Math.round((snap.cutscene_progress ?? 0) * 100)}%`;
+  } else {
+    lastCutsceneKind = "None";
+    lastCutsceneShot = 0;
   }
 
   if (isLanding) return;

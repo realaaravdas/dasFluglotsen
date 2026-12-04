@@ -145,3 +145,28 @@ export function playChatSfx(kind) {
     playNoiseBurst(ctx, t + 0.005, 0.035, 680, 1.2, 0.025);
   }
 }
+
+export function playCutsceneSwell() {
+  const ctx = getCtx();
+  if (!ctx) return;
+  const t = ctx.currentTime + 0.01;
+  playTone(ctx, t, 0.65, 110, 165, 'sine', 0.048);
+  playTone(ctx, t + 0.04, 0.55, 220, 330, 'triangle', 0.028);
+  playNoiseBurst(ctx, t, 0.25, 900, 1.2, 0.025);
+}
+
+export function playCutsceneCut() {
+  const ctx = getCtx();
+  if (!ctx) return;
+  const t = ctx.currentTime + 0.005;
+  playTone(ctx, t, 0.09, 140, 62, 'sine', 0.055);
+  playNoiseBurst(ctx, t, 0.045, 1300, 1.8, 0.022);
+}
+
+export function playElevatorDing() {
+  const ctx = getCtx();
+  if (!ctx) return;
+  const t = ctx.currentTime + 0.01;
+  playTone(ctx, t, 0.32, 880, 880, 'sine', 0.045);
+  playTone(ctx, t + 0.14, 0.45, 1174.66, 1174.66, 'sine', 0.042);
+}

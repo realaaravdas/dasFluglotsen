@@ -105,6 +105,12 @@ pub struct UiSnapshot {
     pub binoculars_zoom: bool,
     pub light_gun_label: String,
     pub cutscene: CutsceneKind,
+    pub cutscene_progress: f32,
+    pub cutscene_fade: f32,
+    pub cutscene_shot_idx: u8,
+    pub cutscene_shot_tag: String,
+    pub cutscene_title: String,
+    pub cutscene_subtitle: String,
     pub active_disaster: Option<String>,
     pub active_captions: Vec<crate::state::captions::CaptionEntry>,
     pub caption_history: Vec<crate::state::captions::CaptionEntry>,
@@ -519,7 +525,7 @@ impl Simulation {
             .start_shuttle_cutscene(ap, self.state.current_tower_idx, next_idx);
         let speed_boost = self.state.profile.upgrade_level(UpgradeId::HighSpeedShuttle);
         if speed_boost > 0 {
-            self.tower.cutscene_duration = 4.0;
+            self.tower.cutscene_duration = 4.6;
         }
         self.state.push_caption(
             "Airside Shuttle",
@@ -901,6 +907,39 @@ impl Simulation {
         // Tower & Cutscene tick
         let prev_cutscene = self.tower.cutscene;
         self.tower.tick(ap, &mut self.state.current_tower_idx, dt);
+        if self.tower.cutscene != CutsceneKind::None {
+            let meta = self.tower.cutscene_meta(ap, self.state.current_tower_idx);
+            if meta.shot_idx != self.tower.cutscene_last_shot {
+                self.tower.cutscene_last_shot = meta.shot_idx;
+                match (self.tower.cutscene, meta.shot_idx) {
+                    (CutsceneKind::TowerEntry, 3) => {
+                        self.state.push_caption(
+                            "Chief Weber",
+                            "WATCH SUP",
+                            CaptionCategory::Colleague,
+                            format!(
+                                "Elevator's here! Grab your headset — {} traffic is rolling onto active.",
+                                ap.icao
+                            ),
+                            4.5,
+                        );
+                    }
+                    (CutsceneKind::StoryEnding, 2) => {
+                        self.state.push_caption(
+                            "Heritage Lead 1",
+                            "VHF 118.1",
+                            CaptionCategory::Radio,
+                            format!(
+                                "{} Tower, Heritage Three-Ship passing abeam at 150 knots — cleared low pass, thank you for keeping our skies safe!",
+                                ap.icao
+                            ),
+                            5.0,
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
         if prev_cutscene == CutsceneKind::TowerShuttle && self.tower.cutscene == CutsceneKind::None {
             let tname = ap.towers[self.state.current_tower_idx % ap.towers.len()].name;
             self.state.push_caption(
@@ -1359,6 +1398,8 @@ impl Simulation {
             .map(|(i, r)| (i, r.name.to_string(), r.heading_deg, r.center, r.length_m))
             .collect();
 
+        let cmeta = self.tower.cutscene_meta(ap, self.state.current_tower_idx);
+
         UiSnapshot {
             mode: self.state.mode,
             airport_icao: ap.icao.to_string(),
@@ -1400,6 +1441,12 @@ impl Simulation {
             binoculars_zoom: self.tower.binoculars_zoom,
             light_gun_label: self.tower.light_gun_color.label().to_string(),
             cutscene: self.tower.cutscene,
+            cutscene_progress: cmeta.progress,
+            cutscene_fade: cmeta.fade,
+            cutscene_shot_idx: cmeta.shot_idx,
+            cutscene_shot_tag: cmeta.shot_tag.to_string(),
+            cutscene_title: cmeta.title,
+            cutscene_subtitle: cmeta.subtitle,
             active_disaster: self.active_disaster.as_ref().map(|d| d.kind.title().to_string()),
             active_captions: self.state.captions.active.clone(),
             caption_history: self.state.captions.history.iter().cloned().collect(),
@@ -1449,5 +1496,41 @@ mod tests {
         }
         assert_eq!(sim.tower.cutscene, CutsceneKind::None);
         assert_eq!(sim.state.current_tower_idx, 1);
+    }
+
+    #[test]
+    fn cutscene_multi_shot_progression_and_handoff() {
+        let mut sim = Simulation::new();
+        sim.start_freeform("KSFO", Some(17.5), Some(WeatherType::Clear));
+        assert_eq!(sim.tower.cutscene, CutsceneKind::TowerEntry);
+
+        let mut seen_shots = Vec::new();
+        for _ in 0..220 {
+            let snap = sim.ui_snapshot();
+            if snap.cutscene != CutsceneKind::None && !seen_shots.contains(&snap.cutscene_shot_idx) {
+                seen_shots.push(snap.cutscene_shot_idx);
+            }
+            let ap = sim.current_airport();
+            let (p, l, fov, roll) = sim.tower.camera_world_pose(ap, sim.state.current_tower_idx);
+            assert!(p.iter().all(|v| v.is_finite()) && l.iter().all(|v| v.is_finite()));
+            assert!(fov > 20.0 && fov < 90.0 && roll.is_finite());
+            sim.tick(0.05);
+        }
+        assert_eq!(seen_shots, vec![1, 2, 3, 4], "Expected all 4 TowerEntry director shots");
+        assert_eq!(sim.tower.cutscene, CutsceneKind::None);
+
+        sim.tower.start_story_ending_cutscene();
+        let ap = sim.current_airport();
+        assert_eq!(sim.tower.ending_formation_poses(ap, 0).len(), 3);
+        let mut end_shots = Vec::new();
+        for _ in 0..260 {
+            let snap = sim.ui_snapshot();
+            if snap.cutscene != CutsceneKind::None && !end_shots.contains(&snap.cutscene_shot_idx) {
+                end_shots.push(snap.cutscene_shot_idx);
+            }
+            sim.tick(0.05);
+        }
+        assert_eq!(end_shots, vec![1, 2, 3, 4], "Expected all 4 StoryEnding director shots");
+        assert_eq!(sim.tower.cutscene, CutsceneKind::None);
     }
 }

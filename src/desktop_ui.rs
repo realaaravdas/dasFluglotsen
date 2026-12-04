@@ -193,39 +193,88 @@ pub fn draw_desktop_ui(
         return;
     }
 
-    // 3. Cutscene Letterbox Overlay
+    // 3. Anamorphic 2.39:1 Cinema Cutscene Overlay
     if snap.cutscene != CutsceneKind::None {
+        // Fullscreen dip-to-black veil drawn on Background layer so it fades the 3D world under the letterbox bars
+        if snap.cutscene_fade > 0.01 {
+            let screen = ctx.input(|i| i.content_rect());
+            let painter = ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Background,
+                egui::Id::unique("cutscene_fade_veil"),
+            ));
+            let alpha = (snap.cutscene_fade.clamp(0.0, 1.0) * 255.0) as u8;
+            painter.rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(4, 6, 10, alpha));
+        }
+
+        let skip_requested = ctx.input(|i| i.key_pressed(egui::Key::Space));
+
         egui::Panel::top("cutscene_top")
-            .exact_size(40.0)
+            .exact_size(48.0)
             .frame(
                 egui::Frame::NONE
-                    .fill(Color32::from_rgba_unmultiplied(8, 12, 18, 232))
-                    .inner_margin(egui::Margin::symmetric(20, 8)),
+                    .fill(Color32::from_rgba_unmultiplied(6, 9, 14, 242))
+                    .inner_margin(egui::Margin::symmetric(24, 10))
+                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22))),
             )
             .show(root_ui, |ui| {
                 ui.horizontal_centered(|ui| {
-                    let title = match snap.cutscene {
-                        CutsceneKind::TowerEntry => {
-                            format!("ENTERING CONTROL TOWER — {}", snap.airport_name.to_uppercase())
-                        }
-                        CutsceneKind::TowerShuttle => {
-                            format!("AIRSIDE TOWER SHUTTLE TRANSFER — {}", snap.airport_icao)
-                        }
-                        CutsceneKind::StoryEnding => {
-                            "CHIEF AIR TRAFFIC CONTROLLER — GRAND FINALE FLYOVER".to_string()
-                        }
-                        CutsceneKind::None => String::new(),
-                    };
-                    ui.label(RichText::new(title).color(Color32::WHITE).strong());
+                    ui.label(RichText::new("●").color(Color32::from_rgb(245, 158, 11)).size(12.0));
+                    egui::Frame::NONE
+                        .fill(Color32::from_rgba_unmultiplied(30, 41, 59, 230))
+                        .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(148, 163, 184, 75)))
+                        .corner_radius(CornerRadius::same(4))
+                        .inner_margin(egui::Margin::symmetric(8, 3))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(&snap.cutscene_shot_tag)
+                                    .color(Color32::from_rgb(186, 230, 253))
+                                    .monospace()
+                                    .strong()
+                                    .size(11.0),
+                            );
+                        });
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(&snap.cutscene_title).color(Color32::WHITE).strong().size(13.5));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("Skip Cutscene >>").clicked() {
+                        if ui.button("Skip Cutscene [Space] >>").clicked() || skip_requested {
                             if sim.tower.cutscene == CutsceneKind::TowerShuttle {
                                 let count = sim.current_airport().towers.len();
-                                sim.state.current_tower_idx = sim.tower.shuttle_target_tower % count;
+                                let target = sim.tower.shuttle_target_tower % count;
+                                sim.state.current_tower_idx = target;
+                                let cr = sim.current_airport().towers[target].cab_radius_m;
+                                sim.tower.sync_to_cab_radius(cr);
                             }
+                            sim.tower.elevator_door_open = 0.0;
                             sim.tower.cutscene = CutsceneKind::None;
                         }
                     });
+                });
+            });
+
+        egui::Panel::bottom("cutscene_bottom")
+            .exact_size(68.0)
+            .frame(
+                egui::Frame::NONE
+                    .fill(Color32::from_rgba_unmultiplied(6, 9, 14, 242))
+                    .inner_margin(egui::Margin::symmetric(24, 10))
+                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22))),
+            )
+            .show(root_ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    let bar_w = (ui.available_width() * 0.56).clamp(240.0, 620.0);
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(bar_w, 4.0), egui::Sense::hover());
+                    ui.painter().rect_filled(rect, 2.0, Color32::from_rgba_unmultiplied(255, 255, 255, 34));
+                    let fill_rect = egui::Rect::from_min_size(
+                        rect.min,
+                        Vec2::new(rect.width() * snap.cutscene_progress.clamp(0.0, 1.0), rect.height()),
+                    );
+                    ui.painter().rect_filled(fill_rect, 2.0, Color32::from_rgb(56, 189, 248));
+                    ui.add_space(7.0);
+                    ui.label(
+                        RichText::new(&snap.cutscene_subtitle)
+                            .color(Color32::from_rgb(241, 245, 249))
+                            .size(14.5),
+                    );
                 });
             });
     } else if !snap.computer_open {
@@ -273,8 +322,9 @@ pub fn draw_desktop_ui(
 
     // 7. Bottom Smoked-Glass Captions Overlay
     if !snap.active_captions.is_empty() {
+        let cap_y = if snap.cutscene != CutsceneKind::None { -84.0 } else { -14.0 };
         egui::Area::new(egui::Id::unique("captions_overlay"))
-            .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -14.0))
+            .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, cap_y))
             .interactable(false)
             .show(&ctx, |ui| {
                 ui.set_max_width(780.0);
@@ -578,6 +628,9 @@ fn draw_tower_hud(ctx: &egui::Context, sim: &mut Simulation, snap: &UiSnapshot) 
                         sim.interact_with(InteractableId::DonutBox);
                     }
                     ui.end_row();
+                    if ui.button("Replay Intro").clicked() {
+                        sim.tower.start_tower_entry_cutscene();
+                    }
                     if snap.has_shuttle && ui.button("Tower Shuttle").clicked() {
                         sim.interact_with(InteractableId::ShuttleCall);
                     }

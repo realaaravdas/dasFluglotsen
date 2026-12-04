@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>dasFluglotsen — First-Person WebGPU Air Traffic Control</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-  <link rel="stylesheet" href="./styles/yosemite.css?v=20261204" />
+  <link rel="stylesheet" href="./styles/yosemite.css?v=20261204c" />
 </head>
 <body>
   <canvas id="gpu-canvas"></canvas>
@@ -222,6 +222,7 @@
           <button class="aqua-btn small" data-interact="alarm">🚨 ARFF Alarm</button>
           <button class="aqua-btn small" data-interact="paper_plane">📄 Paper Plane</button>
           <button class="aqua-btn small" data-interact="donuts">🍩 Donuts</button>
+          <button class="aqua-btn small" id="btn-hud-replay-intro">🎬 Replay Intro</button>
           <button class="aqua-btn small hidden" id="btn-hud-shuttle" data-interact="shuttle">🚐 Tower Shuttle</button>
           <button class="aqua-btn danger small hidden" id="btn-hud-shoo">📣 Shoo Park!</button>
         </div>
@@ -229,13 +230,23 @@
     </div>
   </section>
 
-  <!-- Cutscene Letterbox Overlay -->
+  <!-- Anamorphic 2.39:1 Cinema Cutscene Overlay -->
   <div id="cutscene-bars" class="hidden">
+    <div id="cutscene-fade-veil"></div>
     <div class="letterbox-top">
-      <span id="cutscene-label">CINEMATIC SEQUENCE</span>
-      <button class="aqua-btn small" id="btn-skip-cutscene">Skip Cutscene ⏭</button>
+      <div class="cutscene-meta-left">
+        <span class="cutscene-rec-dot"></span>
+        <span id="cutscene-shot-pill">CAM 01 • 35MM</span>
+        <span id="cutscene-label">CINEMATIC SEQUENCE</span>
+      </div>
+      <button class="aqua-btn small" id="btn-skip-cutscene">Skip [Space] ⏭</button>
     </div>
-    <div class="letterbox-bottom"></div>
+    <div class="letterbox-bottom">
+      <div id="cutscene-progress-track">
+        <div id="cutscene-progress-fill"></div>
+      </div>
+      <div id="cutscene-subtitle"></div>
+    </div>
   </div>
 
   <!-- Interactive Yosemite ATC Computer Desktop (In-Game Monitor Bezel) -->
@@ -410,6 +421,6 @@
   <!-- Captions / Subtitles Bar -->
   <div id="captions-container"></div>
 
-  <script type="module" src="./js/main.js?v=20261204"></script>
+  <script type="module" src="./js/main.js?v=20261204c"></script>
 </body>
 </html>

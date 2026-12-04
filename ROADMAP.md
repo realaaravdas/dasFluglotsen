@@ -109,7 +109,7 @@
 - [x] `src/lib.rs` — Full WASM bridge (`DasFluglotsenEngine`)
 
 ### Step 6: macOS X Yosemite UI & Interactive ATC Computer
-- [x] `web/styles/yosemite.css` — Authentic Aqua skeuomorphic UI, animated Dock, traffic lights, frosted glass, in-game iMac monitor bezel
+- [x] `web/styles/yosemite.css` — Deep Mac OS X Aqua gel skeuomorphic controls (top specular caps, luminous breathing primary fill, 3D traffic light gems, animated candy-striped progress tube) & OS X 10.10 Yosemite vibrancy translucency (frosted menubar, frosted HUD cards & Dock over Half-Dome Sierra sunset iMac wallpaper, smoked-glass captions, macOS scrollbars)
 - [x] `web/index.html`, `web/js/main.js`, `web/js/ui.js` — Landing Page, Mode/Airport Selector, Save/Load, First-Person HUD, Story Ending screen, smooth 3D monitor camera zoom
 - [x] `web/js/atc_computer.js` — Interactive STARS Radar, Flight Strips (in-place DOM updates), ATIS/Runway Control, Upgrades/Transfers, Save & Share
 - [x] `web/js/captions.js` — Subtitles/captions bar with `RADIO` vs `LOCAL` channel indicators & Comms log

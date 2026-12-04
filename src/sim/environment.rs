@@ -103,42 +103,49 @@ impl EnvironmentSim {
         power_outage: bool,
         dt: f32,
     ) {
-        // Summer aviation daylight curve: sunrise ~05:45, solar noon ~12:45, golden sunset ~17:15-19:30
-        let day_angle = ((hour - 5.75) / 24.0) * std::f32::consts::TAU;
-        let sun_elev = day_angle.sin();
+        // Summer aviation daylight curve: sunrise ~05:30, solar noon ~13:00, golden hour ~16:30-19:15, dusk ~19:30
+        let day_angle = ((hour - 6.0) / 24.0) * std::f32::consts::TAU;
+        let sun_elev = day_angle.sin() * 0.90 + 0.17;
         let sun_horiz = day_angle.cos();
 
-        // Keep late-day sun in front-west sky (-Z) so looking out the cab frames golden sunset & reflections
+        // Keep late-day sun in front-west sky (-Z) so looking out the cab frames golden hour light & reflections
         let sx = sun_horiz * 0.86;
         let sy = sun_elev.max(-0.32);
         let sz = -0.52;
         let len = (sx * sx + sy * sy + sz * sz).sqrt().max(0.001);
         self.sun_dir = [sx / len, sy / len, sz / len];
 
-        let day_t = ((sun_elev + 0.10) / 0.36).clamp(0.0, 1.0);
+        let day_t = ((sun_elev + 0.06) / 0.22).clamp(0.0, 1.0);
         self.night_factor = 1.0 - day_t;
 
-        // Golden sunset / sunrise HDR warmth
-        let sunset_band = (1.0 - (sun_elev.abs() / 0.28).min(1.0)).max(0.0);
+        // Golden sunset / sunrise HDR warmth (16:30 - 19:15)
+        let sunset_band = (1.0 - ((sun_elev - 0.12).abs() / 0.26).min(1.0)).max(0.0) * day_t;
         let weather_dim = match weather {
             WeatherType::Clear => 1.0,
-            WeatherType::Cloudy => 0.78,
-            WeatherType::Rain | WeatherType::WindShear => 0.58,
-            WeatherType::Fog => 0.65,
-            WeatherType::Snow => 0.72,
-            WeatherType::Thunderstorm => 0.42,
+            WeatherType::Cloudy => 0.72,
+            WeatherType::Rain | WeatherType::WindShear => 0.52,
+            WeatherType::Fog => 0.58,
+            WeatherType::Snow => 0.68,
+            WeatherType::Thunderstorm => 0.36,
         };
 
-        let r = (1.28 * day_t + 0.20 * (1.0 - day_t) + 0.48 * sunset_band) * weather_dim;
-        let g = (1.16 * day_t + 0.24 * (1.0 - day_t) - 0.04 * sunset_band) * weather_dim;
-        let b = (1.04 * day_t + 0.40 * (1.0 - day_t) - 0.28 * sunset_band) * weather_dim;
-        self.sun_color = [r.clamp(0.06, 1.85), g.clamp(0.06, 1.35), b.clamp(0.08, 1.15)];
+        // True Linear HDR Sun Radiance for AgX Filmic Tone Mapping
+        let day_sun = [
+            3.05 + 1.15 * sunset_band,
+            2.88 - 0.32 * sunset_band,
+            2.62 - 1.15 * sunset_band,
+        ];
+        let night_moon = [0.22, 0.30, 0.52];
+        let r = (day_sun[0] * day_t + night_moon[0] * self.night_factor) * weather_dim;
+        let g = (day_sun[1] * day_t + night_moon[1] * self.night_factor) * weather_dim;
+        let b = (day_sun[2] * day_t + night_moon[2] * self.night_factor) * weather_dim;
+        self.sun_color = [r.max(0.08), g.max(0.10), b.max(0.14)];
 
-        let amb_base = if power_outage { 0.12 } else { 0.26 + 0.34 * day_t };
+        let amb_scale = if power_outage { 0.16 } else { 1.0 };
         self.ambient_color = [
-            amb_base * weather_dim,
-            (amb_base + 0.03) * weather_dim,
-            (amb_base + 0.08) * weather_dim,
+            (0.10 + 0.28 * day_t + 0.08 * sunset_band) * weather_dim * amb_scale,
+            (0.13 + 0.34 * day_t + 0.02 * sunset_band) * weather_dim * amb_scale,
+            (0.24 + 0.44 * day_t - 0.05 * sunset_band) * weather_dim * amb_scale,
         ];
 
         self.aurora_strength = if latitude_deg > 60.0 {

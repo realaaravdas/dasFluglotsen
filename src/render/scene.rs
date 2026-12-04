@@ -3116,12 +3116,12 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         MeshKind::Cylinder,
         inst_tex(
             make_transform(origin + Vec3::new(0.0, -0.01, 0.0), 0.0, 0.0, 0.0, Vec3::new(r * 1.32, 0.08, r * 1.32)),
-            [0.38, 0.30, 0.25],
+            [0.44, 0.34, 0.26],
             1.0,
             [0.05, 0.03, 0.02],
-            0.12,
-            0.34,
-            0.05,
+            0.08,
+            0.24,
+            0.06,
             0.0,
             false,
             TEX_WOOD,
@@ -3250,17 +3250,17 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         MeshKind::Cylinder,
         inst_tex(
             make_transform(origin + Vec3::new(0.0, 3.68, 0.0), 0.0, 0.0, 0.0, Vec3::new(r * 1.98, 0.22, r * 1.98)),
-            [0.14, 0.16, 0.20],
+            [0.34, 0.37, 0.42],
             1.0,
             [0.0, 0.0, 0.0],
             0.0,
-            0.62,
+            0.46,
             0.48,
             0.0,
             false,
             TEX_ENAMEL,
             [4.0, 4.0],
-            0.78,
+            0.68,
         ),
         false,
     );
@@ -3268,11 +3268,11 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         MeshKind::Cylinder,
         inst(
             make_transform(origin + Vec3::new(0.0, 3.55, 0.0), 0.0, 0.0, 0.0, Vec3::new(r * 0.78, 0.08, r * 0.78)),
-            [0.20, 0.22, 0.26],
+            [0.38, 0.41, 0.46],
             1.0,
             [0.0, 0.0, 0.0],
             0.0,
-            0.45,
+            0.40,
             0.68,
             0.0,
             false,
@@ -4307,58 +4307,138 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         let c_fz = -crad.cos();
         let c_rx = crad.cos();
         let c_rz = crad.sin();
-        // Tailored dark slacks (2 separate tapered legs) + dress shoes
+        // Tailored dark slacks (2 separate tapered legs) + dress shoes + belt
         for &side in &[-1.0_f32, 1.0] {
-            let lx = cp.x + c_rx * (0.105 * side);
-            let lz = cp.z + c_rz * (0.105 * side);
+            let lx = cp.x + c_rx * (0.10 * side);
+            let lz = cp.z + c_rz * (0.10 * side);
             batches.push(
                 MeshKind::Cylinder,
                 inst(
-                    make_transform(Vec3::new(lx, cp.y + 0.42, lz), col.yaw_deg, 0.0, 0.0, Vec3::new(0.15, 0.80, 0.16)),
+                    make_transform(Vec3::new(lx, cp.y + 0.42, lz), col.yaw_deg, 0.0, 0.0, Vec3::new(0.145, 0.80, 0.155)),
                     [0.14, 0.16, 0.21],
                     1.0,
                     [0.0, 0.0, 0.0],
                     0.0,
-                    0.82,
+                    0.78,
                     0.0,
                     0.0,
                     false,
                 ),
                 false,
             );
+            batches.push(
+                MeshKind::ChamferBox,
+                inst(
+                    make_transform(Vec3::new(lx + c_fx * 0.04, cp.y + 0.05, lz + c_fz * 0.04), col.yaw_deg, 0.0, 0.0, Vec3::new(0.11, 0.09, 0.22)),
+                    [0.08, 0.08, 0.10],
+                    1.0,
+                    [0.0, 0.0, 0.0],
+                    0.0,
+                    0.35,
+                    0.15,
+                    0.0,
+                    false,
+                ),
+                false,
+            );
         }
-        // Contoured shirt torso + collar
+        // Tapered waist + dark belt + broader tailored upper torso + white dress collar & badge lanyard
         batches.push(
-            MeshKind::ChamferBox,
+            MeshKind::Cylinder,
             inst_tex(
-                make_transform(cp + Vec3::new(0.0, 1.07, 0.0), col.yaw_deg, 0.0, 0.0, Vec3::new(0.40, 0.56, 0.24)),
+                make_transform(cp + Vec3::new(0.0, 0.96, 0.0), col.yaw_deg, 0.0, 0.0, Vec3::new(0.35, 0.34, 0.21)),
                 col.shirt_rgb,
                 1.0,
-                col.shirt_rgb,
-                0.08,
-                0.78,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.76,
                 0.0,
                 0.0,
                 false,
                 TEX_ENAMEL,
                 [1.0, 1.0],
-                0.45,
+                0.35,
             ),
             false,
         );
-        // Natural relaxed upper arms at sides
+        batches.push(
+            MeshKind::ChamferBox,
+            inst(
+                make_transform(cp + Vec3::new(0.0, 0.82, 0.0), col.yaw_deg, 0.0, 0.0, Vec3::new(0.36, 0.06, 0.22)),
+                [0.09, 0.09, 0.11],
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.42,
+                0.25,
+                0.0,
+                false,
+            ),
+            false,
+        );
+        batches.push(
+            MeshKind::ChamferBox,
+            inst_tex(
+                make_transform(cp + Vec3::new(0.0, 1.18, 0.0), col.yaw_deg, 0.0, 0.0, Vec3::new(0.42, 0.30, 0.24)),
+                col.shirt_rgb,
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.76,
+                0.0,
+                0.0,
+                false,
+                TEX_ENAMEL,
+                [1.0, 1.0],
+                0.40,
+            ),
+            false,
+        );
+        batches.push(
+            MeshKind::Cylinder,
+            inst(
+                make_transform(cp + Vec3::new(0.0, 1.33, 0.0), col.yaw_deg, 0.0, 0.0, Vec3::new(0.18, 0.07, 0.18)),
+                [0.92, 0.94, 0.96],
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.65,
+                0.0,
+                0.0,
+                false,
+            ),
+            false,
+        );
+        // Relaxed upper arms + angled forearms working toward console
         for &side in &[-1.0_f32, 1.0] {
-            let ax = cp.x + c_rx * (0.24 * side) + c_fx * 0.05;
-            let az = cp.z + c_rz * (0.24 * side) + c_fz * 0.05;
+            let ax = cp.x + c_rx * (0.24 * side) + c_fx * 0.04;
+            let az = cp.z + c_rz * (0.24 * side) + c_fz * 0.04;
             batches.push(
                 MeshKind::Cylinder,
                 inst(
-                    make_transform(Vec3::new(ax, cp.y + 1.04, az), col.yaw_deg, 12.0, 0.0, Vec3::new(0.11, 0.48, 0.11)),
+                    make_transform(Vec3::new(ax, cp.y + 1.16, az), col.yaw_deg, 16.0, 0.0, Vec3::new(0.105, 0.28, 0.105)),
                     col.shirt_rgb,
                     1.0,
                     [0.0, 0.0, 0.0],
                     0.0,
-                    0.78,
+                    0.76,
+                    0.0,
+                    0.0,
+                    false,
+                ),
+                false,
+            );
+            let fax = cp.x + c_rx * (0.21 * side) + c_fx * 0.16;
+            let faz = cp.z + c_rz * (0.21 * side) + c_fz * 0.16;
+            batches.push(
+                MeshKind::Cylinder,
+                inst(
+                    make_transform(Vec3::new(fax, cp.y + 0.98, faz), col.yaw_deg, 68.0, 0.0, Vec3::new(0.088, 0.25, 0.088)),
+                    [0.86, 0.70, 0.60],
+                    1.0,
+                    [0.0, 0.0, 0.0],
+                    0.0,
+                    0.65,
                     0.0,
                     0.0,
                     false,

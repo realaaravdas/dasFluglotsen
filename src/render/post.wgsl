@@ -36,8 +36,8 @@ fn fs_bloom_extract(in: PostOut) -> @location(0) vec4<f32> {
     let c = (c0 + c1 + c2 + c3) * 0.25;
 
     let lum = max(c.r, max(c.g, c.b));
-    let threshold = 1.15;
-    let knee = 0.35;
+    let threshold = 1.05;
+    let knee = 0.40;
     let rq = clamp(lum - threshold + knee, 0.0, 2.0 * knee);
     let soft = (rq * rq) / max(4.0 * knee, 0.0001);
     let weight = max(soft, lum - threshold) / max(lum, 0.0001);
@@ -105,21 +105,22 @@ fn fs_composite(in: PostOut) -> @location(0) vec4<f32> {
     let c_e = textureSampleLevel(t_hdr, s_linear, in.uv + vec2<f32>( px.x, 0.0), 0.0).rgb;
     // 5-tap Contrast Adaptive Sharpening (CAS-lite) before tone mapping
     let avg_nbr = (c_n + c_s + c_w + c_e) * 0.25;
-    let sharp = max(c_center + (c_center - avg_nbr) * 0.36, vec3<f32>(0.0));
+    let sharp = max(c_center + (c_center - avg_nbr) * 0.42, vec3<f32>(0.0));
 
     let bloom = textureSampleLevel(t_bloom, s_linear, in.uv, 0.0).rgb;
-    var col = (sharp + bloom * 0.38) * 1.12;
+    var col = (sharp + bloom * 0.42) * 1.06;
 
     // Subtle cinematic peripheral lens vignette
-    let dist_center = length((in.uv - vec2<f32>(0.5)) * vec2<f32>(1.18, 1.0));
-    let vig = 1.0 - smoothstep(0.58, 1.40, dist_center) * 0.22;
+    let dist_center = length((in.uv - vec2<f32>(0.5)) * vec2<f32>(1.15, 1.0));
+    let vig = 1.0 - smoothstep(0.62, 1.44, dist_center) * 0.16;
     col *= vig;
 
     var ldr = agx_filmic(col);
-    // Warm-golden highlight / cool-slate shadow micro-grade + 8-bit dither
+    // Rich filmic saturation lift + warm-golden highlight / cool-slate shadow micro-grade + 8-bit dither
     let luma = dot(ldr, vec3<f32>(0.2126, 0.7152, 0.0722));
-    ldr = mix(ldr, ldr * mix(vec3<f32>(0.96, 0.99, 1.04), vec3<f32>(1.04, 1.01, 0.96), smoothstep(0.15, 0.85, luma)), 0.35);
-    ldr = clamp(mix(ldr, ldr * ldr * (3.0 - 2.0 * ldr), 0.16), vec3<f32>(0.0), vec3<f32>(1.0));
+    ldr = clamp(mix(vec3<f32>(luma), ldr, 1.16), vec3<f32>(0.0), vec3<f32>(1.0));
+    ldr = mix(ldr, ldr * mix(vec3<f32>(0.96, 0.99, 1.05), vec3<f32>(1.05, 1.01, 0.95), smoothstep(0.16, 0.86, luma)), 0.36);
+    ldr = clamp(mix(ldr, ldr * ldr * (3.0 - 2.0 * ldr), 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
     let dither = (interleaved_gradient_noise(in.clip_pos.xy) - 0.5) / 255.0;
     ldr = clamp(ldr + vec3<f32>(dither), vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(ldr, 1.0);

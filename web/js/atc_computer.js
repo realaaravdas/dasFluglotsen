@@ -3,6 +3,10 @@ import { escapeHtml } from "./captions.js";
 let selectedAcId = null;
 let currentApp = "radar";
 let sweepAngle = 0;
+let lastPanelStructureKey = "";
+let lastFullStripsHtml = "";
+let lastUpgradesHtml = "";
+let lastTransferHtml = "";
 
 export function initAtcComputer(engine, airportsCatalog, onSaveBrowser, onLoadCode) {
   const dockItems = document.querySelectorAll("#yosemite-dock .dock-item[data-app]");
@@ -230,76 +234,117 @@ function renderSidebar(engine, snap) {
   const sel = list.find((a) => a.id === selectedAcId);
   const panel = document.getElementById("selected-ac-panel");
   if (sel && panel) {
-    const rwOptions = (snap.runways || [])
-      .map(([idx, name]) => `<option value="${idx}">RWY ${escapeHtml(name)}</option>`)
-      .join("");
-    panel.innerHTML = `
-      <div style="display:flex; justify-content:space-between; align-items:center;">
-        <strong>${escapeHtml(sel.radio_callsign)} (${escapeHtml(sel.aircraft_type)})</strong>
-        <span class="menubar-pill">${escapeHtml(sel.phase)}</span>
-      </div>
-      <div style="font-size:11.5px; color:#4b5563; margin:3px 0 8px;">
-        ${escapeHtml(sel.airline_name)} • Gate ${escapeHtml(sel.gate_id)} • TWY ${escapeHtml(sel.current_taxiway)} • ${sel.y_ft}ft / ${sel.speed_kts}kt
-      </div>
-      <div style="display:flex; gap:6px; align-items:center; margin-bottom:6px;">
-        <select id="cmd-rwy-select" class="aqua-select" style="padding:3px 6px; font-size:11.5px;">${rwOptions}</select>
-        <button class="aqua-btn primary small" data-cmd="ClearLand">✓ Clear Land</button>
-        <button class="aqua-btn success small" data-cmd="ClearTakeoff">🛫 Clear Takeoff</button>
-      </div>
-      <div style="display:flex; flex-wrap:wrap; gap:5px;">
-        <button class="aqua-btn small" data-cmd="LineUpAndWait">Line Up &amp; Wait</button>
-        <button class="aqua-btn small" data-cmd="HoldShort">Hold Short</button>
-        <button class="aqua-btn small" data-cmd="TaxiToRunway">Taxi Runway</button>
-        <button class="aqua-btn small" data-cmd="TaxiToGate">Taxi Gate</button>
-        <button class="aqua-btn small" data-cmd="SendToDeIce">❄ De-Ice</button>
-        <button class="aqua-btn small" data-cmd="GoAround">↺ Go Around</button>
-        <button class="aqua-btn danger small" data-cmd="GrantEmergencyPriority">🚨 Priority</button>
-        ${snap.airport_icao === "EDDI" ? '<button class="aqua-btn danger small" data-cmd="ShooRunwayPark">📣 Shoo Park</button>' : ""}
-      </div>
-    `;
-    panel.querySelectorAll("[data-cmd]").forEach((btn) => {
-      btn.addEventListener("click", () => {
+    if (!panel.dataset.delegated) {
+      panel.dataset.delegated = "1";
+      panel.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-cmd]");
+        if (!btn) return;
         const rwIdx = parseInt(document.getElementById("cmd-rwy-select")?.value || "0", 10);
         const action = btn.dataset.cmd;
-        const payload = { action, aircraft_id: sel.id, runway_idx: rwIdx };
+        const payload = { action, aircraft_id: selectedAcId, runway_idx: rwIdx };
         try {
           engine.issue_command_json(JSON.stringify(payload));
         } catch (err) {
           console.warn(err);
         }
       });
-    });
+    }
+    const structKey = `${sel.id}:${snap.airport_icao}:${(snap.runways || []).length}`;
+    if (structKey !== lastPanelStructureKey) {
+      lastPanelStructureKey = structKey;
+      const rwOptions = (snap.runways || [])
+        .map(([idx, name]) => `<option value="${idx}">RWY ${escapeHtml(name)}</option>`)
+        .join("");
+      panel.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <strong id="sel-title">${escapeHtml(sel.radio_callsign)} (${escapeHtml(sel.aircraft_type)})</strong>
+          <span class="menubar-pill" id="sel-phase">${escapeHtml(sel.phase)}</span>
+        </div>
+        <div id="sel-meta" style="font-size:11.5px; color:#4b5563; margin:3px 0 8px;"></div>
+        <div style="display:flex; gap:6px; align-items:center; margin-bottom:6px;">
+          <select id="cmd-rwy-select" class="aqua-select" style="padding:3px 6px; font-size:11.5px;">${rwOptions}</select>
+          <button class="aqua-btn primary small" data-cmd="ClearLand">✓ Clear Land</button>
+          <button class="aqua-btn success small" data-cmd="ClearTakeoff">🛫 Clear Takeoff</button>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:5px;">
+          <button class="aqua-btn small" data-cmd="LineUpAndWait">Line Up &amp; Wait</button>
+          <button class="aqua-btn small" data-cmd="HoldShort">Hold Short</button>
+          <button class="aqua-btn small" data-cmd="TaxiToRunway">Taxi Runway</button>
+          <button class="aqua-btn small" data-cmd="TaxiToGate">Taxi Gate</button>
+          <button class="aqua-btn small" data-cmd="SendToDeIce">❄ De-Ice</button>
+          <button class="aqua-btn small" data-cmd="GoAround">↺ Go Around</button>
+          <button class="aqua-btn danger small" data-cmd="GrantEmergencyPriority">🚨 Priority</button>
+          ${snap.airport_icao === "EDDI" ? '<button class="aqua-btn danger small" data-cmd="ShooRunwayPark">📣 Shoo Park</button>' : ""}
+        </div>
+      `;
+    }
+    const phaseEl = document.getElementById("sel-phase");
+    const metaEl = document.getElementById("sel-meta");
+    if (phaseEl) phaseEl.textContent = sel.phase;
+    if (metaEl) {
+      metaEl.textContent = `${sel.airline_name} • Gate ${sel.gate_id} • TWY ${sel.current_taxiway} • ${sel.y_ft}ft / ${sel.speed_kts}kt`;
+    }
   }
 
   const stripList = document.getElementById("radar-strip-list");
   if (stripList) {
-    stripList.innerHTML = list
-      .map(
-        (ac) => `
-      <div class="flight-strip ${ac.is_cargo ? "cargo" : ""} ${ac.emergency !== "None" ? "emergency" : ""} ${ac.id === selectedAcId ? "selected" : ""}" data-acid="${ac.id}">
-        <div style="display:flex; justify-content:space-between; font-weight:700;">
-          <span>${escapeHtml(ac.callsign)} (${escapeHtml(ac.aircraft_type)})</span>
-          <span>${escapeHtml(ac.phase)}</span>
-        </div>
-        <div style="font-size:11px; color:#475569;">
-          RWY ${escapeHtml(ac.runway_name)} • Gate ${escapeHtml(ac.gate_id)} • ${ac.y_ft}ft • ${ac.speed_kts}kt
-          ${ac.cleared_to_land ? " • 🟢 LND CLR" : ""}${ac.cleared_for_takeoff ? " • 🟢 TO CLR" : ""}
-        </div>
-      </div>`
-      )
-      .join("");
-    stripList.querySelectorAll("[data-acid]").forEach((el) => {
-      el.addEventListener("click", () => {
+    if (!stripList.dataset.delegated) {
+      stripList.dataset.delegated = "1";
+      stripList.addEventListener("click", (e) => {
+        const el = e.target.closest("[data-acid]");
+        if (!el) return;
         selectedAcId = parseInt(el.dataset.acid, 10);
-        renderAtcComputer(engine, snap, []);
+        const latest = JSON.parse(engine.get_snapshot_json());
+        renderAtcComputer(engine, latest, []);
       });
-    });
+    }
+
+    const activeIds = new Set(list.map((ac) => String(ac.id)));
+    // Remove departed strips only
+    for (const child of Array.from(stripList.children)) {
+      if (!activeIds.has(child.dataset.acid)) {
+        child.remove();
+      }
+    }
+    // Update existing strip nodes in-place or append new ones
+    for (const ac of list) {
+      const idStr = String(ac.id);
+      let row = stripList.querySelector(`.flight-strip[data-acid="${idStr}"]`);
+      if (!row) {
+        row = document.createElement("div");
+        row.dataset.acid = idStr;
+        row.innerHTML = `
+          <div style="display:flex; justify-content:space-between; font-weight:700;">
+            <span class="strip-cs"></span>
+            <span class="strip-ph"></span>
+          </div>
+          <div class="strip-sub" style="font-size:11px; color:#475569;"></div>
+        `;
+        stripList.appendChild(row);
+      }
+      row.className = `flight-strip${ac.is_cargo ? " cargo" : ""}${ac.emergency !== "None" ? " emergency" : ""}${ac.id === selectedAcId ? " selected" : ""}`;
+      row.querySelector(".strip-cs").textContent = `${ac.callsign} (${ac.aircraft_type})`;
+      row.querySelector(".strip-ph").textContent = ac.phase;
+      row.querySelector(".strip-sub").textContent =
+        `RWY ${ac.runway_name} • Gate ${ac.gate_id} • ${ac.y_ft}ft • ${ac.speed_kts}kt` +
+        (ac.cleared_to_land ? " • 🟢 LND CLR" : "") +
+        (ac.cleared_for_takeoff ? " • 🟢 TO CLR" : "");
+    }
   }
 }
 
 function renderFlightStrips(engine, snap) {
   const grid = document.getElementById("full-strips-grid");
   if (!grid) return;
+  if (!grid.dataset.delegated) {
+    grid.dataset.delegated = "1";
+    grid.addEventListener("click", (e) => {
+      const el = e.target.closest("[data-jump-ac]");
+      if (!el) return;
+      selectedAcId = parseInt(el.dataset.jumpAc, 10);
+      switchAtcApp("radar");
+    });
+  }
   const list = snap.aircraft || [];
   const arrivals = list.filter((a) => a.phase.includes("Approach") || a.phase === "LandingRollout" || a.phase === "GoAround");
   const ground = list.filter((a) => a.phase.includes("Taxi") || a.phase === "AtGateTurnaround" || a.phase === "Pushback" || a.phase === "DeIcing");
@@ -317,13 +362,11 @@ function renderFlightStrips(engine, snap) {
       </div>
     </div>`;
 
-  grid.innerHTML = col("Arrivals", arrivals) + col("Apron & Taxiways", ground) + col("Departures", deps);
-  grid.querySelectorAll("[data-jump-ac]").forEach((el) => {
-    el.addEventListener("click", () => {
-      selectedAcId = parseInt(el.dataset.jumpAc, 10);
-      switchAtcApp("radar");
-    });
-  });
+  const html = col("Arrivals", arrivals) + col("Apron & Taxiways", ground) + col("Departures", deps);
+  if (html !== lastFullStripsHtml) {
+    lastFullStripsHtml = html;
+    grid.innerHTML = html;
+  }
 }
 
 function renderUpgradesAndTransfers(engine, snap, airportsCatalog) {
@@ -331,7 +374,19 @@ function renderUpgradesAndTransfers(engine, snap, airportsCatalog) {
   const upgEl = document.getElementById("upgrades-list");
   const upgrades = JSON.parse(engine.get_upgrades_catalog_json());
   if (upgEl) {
-    upgEl.innerHTML = upgrades
+    if (!upgEl.dataset.delegated) {
+      upgEl.dataset.delegated = "1";
+      upgEl.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-buy-upg]");
+        if (!b) return;
+        try {
+          engine.buy_upgrade(b.dataset.buyUpg);
+        } catch (err) {
+          alert(String(err));
+        }
+      });
+    }
+    const html = upgrades
       .map((u) => {
         const maxed = u.next_cost === null;
         return `
@@ -347,21 +402,28 @@ function renderUpgradesAndTransfers(engine, snap, airportsCatalog) {
         </div>`;
       })
       .join("");
-    upgEl.querySelectorAll("[data-buy-upg]").forEach((b) => {
-      b.addEventListener("click", () => {
-        try {
-          engine.buy_upgrade(b.dataset.buyUpg);
-        } catch (err) {
-          alert(String(err));
-        }
-      });
-    });
+    if (html !== lastUpgradesHtml) {
+      lastUpgradesHtml = html;
+      upgEl.innerHTML = html;
+    }
   }
 
   const unlocked = new Set(snap.unlocked_airports || []);
   const grid = document.getElementById("transfer-airport-grid");
   if (grid) {
-    grid.innerHTML = airportsCatalog
+    if (!grid.dataset.delegated) {
+      grid.dataset.delegated = "1";
+      grid.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-transfer]");
+        if (!b) return;
+        try {
+          engine.transfer_airport(b.dataset.transfer);
+        } catch (err) {
+          alert(String(err));
+        }
+      });
+    }
+    const html = airportsCatalog
       .map((a) => {
         const isCurrent = a.icao === snap.airport_icao;
         const isUnlocked = unlocked.has(a.icao);
@@ -378,14 +440,9 @@ function renderUpgradesAndTransfers(engine, snap, airportsCatalog) {
         </div>`;
       })
       .join("");
-    grid.querySelectorAll("[data-transfer]").forEach((b) => {
-      b.addEventListener("click", () => {
-        try {
-          engine.transfer_airport(b.dataset.transfer);
-        } catch (err) {
-          alert(String(err));
-        }
-      });
-    });
+    if (html !== lastTransferHtml) {
+      lastTransferHtml = html;
+      grid.innerHTML = html;
+    }
   }
 }

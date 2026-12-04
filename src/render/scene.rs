@@ -1,5 +1,5 @@
 use crate::data::airports::{AirportDef, LandmarkKind, TerminalStyle};
-use crate::render::mesh::{inst, make_transform, InstanceRaw, MeshKind};
+use crate::render::mesh::{inst, inst_tex, make_transform, InstanceRaw, MeshKind};
 use crate::sim::aircraft::{Aircraft, EmergencyKind};
 use crate::sim::environment::AmbientKind;
 use crate::sim::ground::{GroundVehicleKind, PersonRole};
@@ -7,6 +7,16 @@ use crate::sim::tower::LightGunColor;
 use crate::sim::Simulation;
 use crate::state::story::WeatherType;
 use glam::Vec3;
+
+// Texture array layers (match src/render/textures.rs)
+const TEX_ASPHALT: u32 = 0;
+const TEX_TERRAIN: u32 = 1;
+const TEX_CONCRETE: u32 = 2;
+const TEX_WINDOWS: u32 = 3;
+const TEX_WOOD: u32 = 4;
+const TEX_FUSELAGE: u32 = 5;
+const TEX_WATER: u32 = 6;
+const TEX_ENAMEL: u32 = 7;
 
 pub struct SceneBatches {
     pub opaque: [Vec<InstanceRaw>; 7],
@@ -47,61 +57,66 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
     let night = sim.env.night_factor;
     let snow = sim.state.weather == WeatherType::Snow;
 
-    // 1. Ground Terrain
+    // 1. Painterly Gouache Terrain
     let ground_rgb = if snow {
-        [0.82, 0.86, 0.90]
+        [0.84, 0.88, 0.92]
     } else if ap.icao == "KLAS" {
-        [0.64, 0.54, 0.40]
+        [0.68, 0.56, 0.41]
     } else {
-        [0.24, 0.36, 0.22]
+        [0.26, 0.40, 0.24]
     };
     batches.push(
         MeshKind::Box,
-        inst(
+        inst_tex(
             make_transform(Vec3::new(0.0, -0.6, 0.0), 0.0, 0.0, 0.0, Vec3::new(14000.0, 1.0, 14000.0)),
             ground_rgb,
             1.0,
             [0.0, 0.0, 0.0],
             0.0,
-            0.95,
+            0.94,
             0.0,
             2.0,
             false,
+            TEX_TERRAIN,
+            [85.0, 85.0],
+            0.90,
         ),
         false,
     );
 
-    // Apron concrete base around terminals
+    // Apron concrete base around terminals (textured concrete slabs)
     for term in ap.terminals {
         batches.push(
             MeshKind::Box,
-            inst(
+            inst_tex(
                 make_transform(
                     Vec3::new(term.center[0], -0.06, term.center[1]),
                     term.yaw_deg,
                     0.0,
                     0.0,
-                    Vec3::new(term.size[0] + 220.0, 0.12, term.size[2] + 220.0),
+                    Vec3::new(term.size[0] + 240.0, 0.12, term.size[2] + 240.0),
                 ),
-                [0.44, 0.45, 0.47],
+                [0.46, 0.47, 0.49],
                 1.0,
                 [0.0, 0.0, 0.0],
                 0.0,
-                0.85,
+                0.86,
                 0.0,
                 1.0,
                 false,
+                TEX_CONCRETE,
+                [18.0, 18.0],
+                0.85,
             ),
             false,
         );
     }
 
-    // 2. Runways & Markings & Lights
+    // 2. Textured Runways, Markings, Edge Lights & Sequential Rabbit-Strobe Approach Lights
     for rw in ap.runways {
-        // Main asphalt slab
         batches.push(
             MeshKind::Box,
-            inst(
+            inst_tex(
                 make_transform(
                     Vec3::new(rw.center[0], 0.02, rw.center[1]),
                     rw.heading_deg,
@@ -109,14 +124,17 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
                     0.0,
                     Vec3::new(rw.width_m, 0.06, rw.length_m),
                 ),
-                [0.14, 0.15, 0.17],
+                [0.16, 0.17, 0.19],
                 1.0,
                 [0.0, 0.0, 0.0],
                 0.0,
-                0.78,
-                0.05,
+                0.76,
+                0.06,
                 1.0,
                 false,
+                TEX_ASPHALT,
+                [2.5, (rw.length_m / 90.0).max(6.0)],
+                0.95,
             ),
             false,
         );
@@ -126,6 +144,27 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
         let fz = -rad.cos();
         let rx = rad.cos();
         let rz = rad.sin();
+
+        // White outer runway edge stripes
+        for side in [-1.0f32, 1.0] {
+            let ex = rw.center[0] + rx * (rw.width_m * 0.46 * side);
+            let ez = rw.center[1] + rz * (rw.width_m * 0.46 * side);
+            batches.push(
+                MeshKind::Box,
+                inst(
+                    make_transform(Vec3::new(ex, 0.065, ez), rw.heading_deg, 0.0, 0.0, Vec3::new(0.9, 0.02, rw.length_m * 0.98)),
+                    [0.92, 0.93, 0.94],
+                    1.0,
+                    [0.7, 0.7, 0.7],
+                    night * 0.25,
+                    0.6,
+                    0.0,
+                    0.0,
+                    false,
+                ),
+                false,
+            );
+        }
 
         // Dashed Centerline & Edge Lights
         let num_dashes = (rw.length_m / 90.0) as i32;
@@ -148,8 +187,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
                 ),
                 false,
             );
-            // Runway edge lights
-            if night > 0.1 || sim.state.weather != WeatherType::Clear {
+            if night > 0.08 || sim.state.weather != WeatherType::Clear {
                 for side in [-1.0f32, 1.0] {
                     let ex = cx + rx * (rw.width_m * 0.52 * side);
                     let ez = cz + rz * (rw.width_m * 0.52 * side);
@@ -160,7 +198,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
                             [1.0, 0.96, 0.80],
                             1.0,
                             [1.0, 0.92, 0.68],
-                            1.4,
+                            1.6,
                             0.3,
                             0.0,
                             0.0,
@@ -172,7 +210,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
             }
         }
 
-        // Threshold piano keys + PAPI lights at both ends
+        // Threshold piano keys, green threshold lights, PAPI, and animated Rabbit-Strobe approach lead-in!
         for end_sign in [-1.0f32, 1.0] {
             let td = end_sign * (rw.length_m * 0.5 - 35.0);
             for k in -4..=4 {
@@ -197,7 +235,6 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
                     false,
                 );
             }
-            // PAPI 4-light box beside threshold
             for p in 0..4 {
                 let px = rw.center[0] + fx * (td * 0.88) + rx * (rw.width_m * 0.72 + p as f32 * 4.5);
                 let pz = rw.center[1] + fz * (td * 0.88) + rz * (rw.width_m * 0.72 + p as f32 * 4.5);
@@ -218,13 +255,39 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
                     false,
                 );
             }
+            // Rabbit-Strobe Approach Lead-in Sequence (at primary arrival threshold end_sign = -1)
+            if end_sign < 0.0 {
+                let active_rabbit = ((time_s * 11.0) as usize) % 7;
+                for r_idx in 0..7 {
+                    let dist_back = rw.length_m * 0.5 + 75.0 + (6 - r_idx) as f32 * 65.0;
+                    let ax = rw.center[0] - fx * dist_back;
+                    let az = rw.center[1] - fz * dist_back;
+                    let is_flash = r_idx == active_rabbit;
+                    let str_val = if is_flash { 2.6 } else { 0.4 + night * 0.5 };
+                    batches.push(
+                        MeshKind::Box,
+                        inst(
+                            make_transform(Vec3::new(ax, 1.2, az), rw.heading_deg, 0.0, 0.0, Vec3::new(5.5, 0.7, 1.2)),
+                            [0.95, 0.98, 1.0],
+                            1.0,
+                            [0.90, 0.96, 1.0],
+                            str_val,
+                            0.2,
+                            0.0,
+                            0.0,
+                            true,
+                        ),
+                        false,
+                    );
+                }
+            }
         }
     }
 
-    // 3. Taxiways & Blue Edge Lights
+    // 3. Textured Taxiways & Blue Edge Lights
     for edge in ap.taxi_edges {
         if edge.taxiway.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
-            continue; // skip runway spine edges
+            continue;
         }
         let Some(a) = ap.taxi_nodes.iter().find(|n| n.id == edge.from) else { continue };
         let Some(b) = ap.taxi_nodes.iter().find(|n| n.id == edge.to) else { continue };
@@ -239,7 +302,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
         let yaw = dx.atan2(-dz).to_degrees();
         batches.push(
             MeshKind::Box,
-            inst(
+            inst_tex(
                 make_transform(Vec3::new(mid_x, -0.02, mid_z), yaw, 0.0, 0.0, Vec3::new(22.0, 0.04, len)),
                 [0.24, 0.25, 0.27],
                 1.0,
@@ -249,10 +312,12 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
                 0.0,
                 1.0,
                 false,
+                TEX_ASPHALT,
+                [1.0, (len / 40.0).max(1.0)],
+                0.90,
             ),
             false,
         );
-        // Yellow centerline
         batches.push(
             MeshKind::Box,
             inst(
@@ -268,7 +333,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
             ),
             false,
         );
-        if night > 0.2 {
+        if night > 0.15 {
             batches.push(
                 MeshKind::Box,
                 inst(
@@ -276,7 +341,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
                     [0.12, 0.45, 1.0],
                     1.0,
                     [0.12, 0.55, 1.0],
-                    1.3,
+                    1.4,
                     0.2,
                     0.0,
                     0.0,
@@ -292,8 +357,9 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
         push_terminal(batches, term, night);
     }
 
-    // 5. Landmarks & Active Surroundings
-    push_landmarks(batches, ap, time_s, night);
+    // 5. Landmarks, Painterly Pine Forests & Active Surroundings
+    push_landmarks(batches, ap, time_s, night, snow);
+    push_pine_forests(batches, ap, snow);
 
     // 6. Ambient Surrounding Traffic (Highway cars, Harbor ships, Maglev train)
     for ent in &sim.env.ambient_entities {
@@ -301,7 +367,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
             AmbientKind::HighwayCar => {
                 batches.push(
                     MeshKind::Box,
-                    inst(
+                    inst_tex(
                         make_transform(Vec3::from(ent.pos), ent.heading_deg, 0.0, 0.0, Vec3::new(2.2, 1.5, 4.4)),
                         ent.color,
                         1.0,
@@ -311,6 +377,9 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
                         0.3,
                         0.0,
                         false,
+                        TEX_ENAMEL,
+                        [1.0, 1.0],
+                        0.7,
                     ),
                     false,
                 );
@@ -318,7 +387,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
             AmbientKind::HarborShip => {
                 batches.push(
                     MeshKind::Box,
-                    inst(
+                    inst_tex(
                         make_transform(Vec3::new(ent.pos[0], 3.5, ent.pos[2]), ent.heading_deg, 0.0, 0.0, Vec3::new(16.0, 7.0, 72.0)),
                         ent.color,
                         1.0,
@@ -328,12 +397,15 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
                         0.2,
                         0.0,
                         false,
+                        TEX_ENAMEL,
+                        [2.0, 5.0],
+                        0.75,
                     ),
                     false,
                 );
                 batches.push(
                     MeshKind::Box,
-                    inst(
+                    inst_tex(
                         make_transform(Vec3::new(ent.pos[0], 10.0, ent.pos[2]), ent.heading_deg, 0.0, 0.0, Vec3::new(10.0, 7.0, 14.0)),
                         [0.95, 0.96, 0.98],
                         1.0,
@@ -343,6 +415,9 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
                         0.1,
                         0.0,
                         false,
+                        TEX_WINDOWS,
+                        [1.5, 1.0],
+                        0.8,
                     ),
                     false,
                 );
@@ -350,16 +425,19 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
             AmbientKind::MaglevTrain => {
                 batches.push(
                     MeshKind::Fuselage,
-                    inst(
+                    inst_tex(
                         make_transform(Vec3::from(ent.pos), ent.heading_deg + 90.0, 0.0, 0.0, Vec3::new(3.8, 3.6, 54.0)),
                         [0.96, 0.97, 0.99],
                         1.0,
                         [0.3, 0.8, 1.0],
                         0.35 + night * 0.7,
-                        0.25,
-                        0.4,
+                        0.22,
+                        0.45,
                         0.0,
                         false,
+                        TEX_FUSELAGE,
+                        [2.0, 1.0],
+                        0.85,
                     ),
                     false,
                 );
@@ -367,13 +445,13 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
         }
     }
 
-    // 7. Control Towers (external structure for all towers)
+    // 7. Control Towers
     for (ti, tw) in ap.towers.iter().enumerate() {
         let is_current = ti == sim.state.current_tower_idx && sim.tower.cutscene != crate::sim::tower::CutsceneKind::TowerShuttle;
         push_tower_structure(batches, tw, is_current, night, time_s);
     }
 
-    // 8. Control Tower Cab Interior (built at active tower's cab_height_m!)
+    // 8. Cozy Wood-Trimmed Watchtower Cab Interior
     let active_tw = &ap.towers[sim.state.current_tower_idx % ap.towers.len()];
     push_tower_cab_interior(batches, sim, active_tw.pos[0], active_tw.cab_height_m, active_tw.pos[2], active_tw.cab_radius_m, time_s);
 
@@ -385,7 +463,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
         let cz = jb.base_pos[1] - rad.cos() * (ext_len * 0.5);
         batches.push(
             MeshKind::Box,
-            inst(
+            inst_tex(
                 make_transform(Vec3::new(cx, 4.6, cz), jb.heading_deg, 0.0, 0.0, Vec3::new(3.2, 2.8, ext_len)),
                 [0.78, 0.81, 0.86],
                 1.0,
@@ -395,17 +473,19 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
                 0.5,
                 0.0,
                 false,
+                TEX_CONCRETE,
+                [1.0, 3.0],
+                0.75,
             ),
             false,
         );
     }
 
-    // 10. Ground Vehicles & Dropped Suitcases
+    // 10. Ground Vehicles & Contact Shadows
     for v in &sim.ground.vehicles {
         push_ground_vehicle(batches, v, time_s);
     }
 
-    // Runway FOD dropped bag during disaster
     if let Some(d) = &sim.active_disaster {
         if let Some(fod) = d.runway_fod_pos {
             batches.push(
@@ -483,16 +563,16 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
         }
     }
 
-    // 12. Aircraft (multi-part 3D models with airline liveries, lights & gear!)
+    // 12. AAA Multi-Part Aircraft
     for ac in &sim.aircraft {
         push_aircraft(batches, ac, time_s, night);
     }
 
-    // 13. Weather Particles (Rain streaks / Snowflakes around player cab)
+    // 13. Weather Particles (Rain / Snowflakes)
     if matches!(sim.state.weather, WeatherType::Rain | WeatherType::Thunderstorm | WeatherType::Snow) {
         let (cam_pos, _, _) = sim.tower.camera_world_pose(ap, sim.state.current_tower_idx);
         let is_snow = sim.state.weather == WeatherType::Snow;
-        let count = if is_snow { 110 } else { 150 };
+        let count = if is_snow { 120 } else { 160 };
         for i in 0..count {
             let fi = i as f32;
             let px = cam_pos[0] + ((fi * 73.1).sin() * 55.0);
@@ -526,31 +606,34 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
 
 fn push_terminal(batches: &mut SceneBatches, term: &crate::data::airports::TerminalDef, night: f32) {
     let pos = Vec3::new(term.center[0], term.size[1] * 0.5, term.center[1]);
-    let pmode = 3.0; // lit terminal windows at night!
+    let tile_u = (term.size[0] / 38.0).max(2.0);
+    let tile_v = (term.size[1] / 12.0).max(1.0);
     batches.push(
         MeshKind::Box,
-        inst(
+        inst_tex(
             make_transform(pos, term.yaw_deg, 0.0, 0.0, Vec3::from(term.size)),
             term.color,
             1.0,
             [0.9, 0.92, 0.98],
-            night * 0.15,
-            0.45,
-            0.25,
-            pmode,
+            night * 0.12,
+            0.38,
+            0.30,
+            0.0,
             false,
+            TEX_WINDOWS,
+            [tile_u, tile_v],
+            0.85,
         ),
         false,
     );
 
     match term.style {
         TerminalStyle::TentPeaks => {
-            // Iconic Denver Jeppesen white fiberglass roof peaks!
             for i in -3..=3 {
                 let px = term.center[0] + i as f32 * 36.0;
                 batches.push(
                     MeshKind::Cone,
-                    inst(
+                    inst_tex(
                         make_transform(Vec3::new(px, term.size[1] + 15.0, term.center[1]), 0.0, 0.0, 0.0, Vec3::new(42.0, 32.0, 68.0)),
                         [0.97, 0.97, 0.99],
                         1.0,
@@ -560,25 +643,30 @@ fn push_terminal(batches: &mut SceneBatches, term: &crate::data::airports::Termi
                         0.0,
                         0.0,
                         false,
+                        TEX_CONCRETE,
+                        [2.0, 2.0],
+                        0.6,
                     ),
                     false,
                 );
             }
         }
         TerminalStyle::ThemeBuilding => {
-            // LAX Space-Age Theme Building arches & saucer dome
             batches.push(
                 MeshKind::Dome,
-                inst(
+                inst_tex(
                     make_transform(Vec3::new(term.center[0], 26.0, term.center[1]), 0.0, 0.0, 0.0, Vec3::new(48.0, 22.0, 48.0)),
                     [0.95, 0.96, 0.98],
                     1.0,
                     [0.2, 0.7, 1.0],
                     0.35 + night * 0.85,
-                    0.25,
-                    0.4,
+                    0.22,
+                    0.45,
                     0.0,
                     false,
+                    TEX_CONCRETE,
+                    [3.0, 2.0],
+                    0.5,
                 ),
                 false,
             );
@@ -586,34 +674,39 @@ fn push_terminal(batches: &mut SceneBatches, term: &crate::data::airports::Termi
         TerminalStyle::SaarinenSwoop | TerminalStyle::TwaWing | TerminalStyle::Lotus => {
             batches.push(
                 MeshKind::SweptWing,
-                inst(
+                inst_tex(
                     make_transform(Vec3::new(term.center[0], term.size[1] + 6.0, term.center[1]), term.yaw_deg, 0.0, 0.0, Vec3::new(term.size[0] * 1.1, 14.0, term.size[2] * 1.15)),
                     [0.96, 0.96, 0.97],
                     1.0,
                     [1.0, 0.9, 0.7],
                     night * 0.3,
-                    0.3,
+                    0.28,
                     0.2,
                     0.0,
                     false,
+                    TEX_CONCRETE,
+                    [4.0, 2.0],
+                    0.65,
                 ),
                 false,
             );
         }
         TerminalStyle::DragonCurve => {
-            // Beijing T3 crimson & gold roof ridge
             batches.push(
                 MeshKind::Box,
-                inst(
+                inst_tex(
                     make_transform(Vec3::new(term.center[0], term.size[1] + 5.0, term.center[1]), term.yaw_deg, 0.0, 0.0, Vec3::new(term.size[0] * 0.9, 7.0, term.size[2] * 1.04)),
                     [0.88, 0.66, 0.18],
                     1.0,
                     [0.9, 0.6, 0.1],
                     night * 0.4,
-                    0.3,
-                    0.5,
+                    0.28,
+                    0.55,
                     0.0,
                     false,
+                    TEX_CONCRETE,
+                    [6.0, 2.0],
+                    0.55,
                 ),
                 false,
             );
@@ -622,22 +715,25 @@ fn push_terminal(batches: &mut SceneBatches, term: &crate::data::airports::Termi
     }
 }
 
-fn push_landmarks(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, night: f32) {
+fn push_landmarks(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, night: f32, snow: bool) {
     for lm in ap.landmarks {
         match lm.kind {
             LandmarkKind::WaterBay => {
                 batches.push(
                     MeshKind::Box,
-                    inst(
+                    inst_tex(
                         make_transform(Vec3::new(lm.center[0], -0.45, lm.center[1]), lm.yaw_deg, 0.0, 0.0, Vec3::new(lm.size[0], 0.4, lm.size[2])),
-                        [0.08, 0.28, 0.48],
+                        [0.09, 0.30, 0.50],
                         1.0,
                         [0.0, 0.0, 0.0],
                         0.0,
-                        0.15,
-                        0.3,
+                        0.12,
+                        0.38,
                         4.0,
                         false,
+                        TEX_WATER,
+                        [38.0, 38.0],
+                        0.90,
                     ),
                     false,
                 );
@@ -650,16 +746,19 @@ fn push_landmarks(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, nigh
                     let h = lm.size[1] * (0.75 + ((i.abs() as f32 * 0.27).sin()).abs() * 0.45);
                     batches.push(
                         MeshKind::Cone,
-                        inst(
+                        inst_tex(
                             make_transform(Vec3::new(px, h * 0.5 - 5.0, pz), lm.yaw_deg, 0.0, 0.0, Vec3::new(900.0, h, 900.0)),
-                            if is_alps { [0.85, 0.88, 0.94] } else { [0.36, 0.40, 0.34] },
+                            if is_alps || snow { [0.88, 0.90, 0.95] } else { [0.34, 0.39, 0.33] },
                             1.0,
                             [0.0, 0.0, 0.0],
                             0.0,
-                            0.9,
+                            0.92,
                             0.0,
                             2.0,
                             false,
+                            TEX_TERRAIN,
+                            [8.0, 6.0],
+                            0.92,
                         ),
                         false,
                     );
@@ -668,7 +767,7 @@ fn push_landmarks(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, nigh
             LandmarkKind::Highway => {
                 batches.push(
                     MeshKind::Box,
-                    inst(
+                    inst_tex(
                         make_transform(Vec3::new(lm.center[0], 0.05, lm.center[1]), lm.yaw_deg + 90.0, 0.0, 0.0, Vec3::new(lm.size[2], 0.15, lm.size[0])),
                         [0.18, 0.19, 0.21],
                         1.0,
@@ -678,6 +777,9 @@ fn push_landmarks(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, nigh
                         0.0,
                         1.0,
                         false,
+                        TEX_ASPHALT,
+                        [1.5, 45.0],
+                        0.90,
                     ),
                     false,
                 );
@@ -690,16 +792,19 @@ fn push_landmarks(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, nigh
                         let bh = lm.size[1] * (0.45 + (((ix * 17 + iz * 31).abs() % 7) as f32) * 0.11);
                         batches.push(
                             MeshKind::Box,
-                            inst(
+                            inst_tex(
                                 make_transform(Vec3::new(bx, bh * 0.5, bz), 0.0, 0.0, 0.0, Vec3::new(56.0, bh, 56.0)),
                                 [0.38, 0.44, 0.52],
                                 1.0,
                                 [0.8, 0.85, 1.0],
-                                night * 0.2,
-                                0.35,
-                                0.4,
-                                3.0,
+                                night * 0.18,
+                                0.32,
+                                0.45,
+                                0.0,
                                 false,
+                                TEX_WINDOWS,
+                                [2.0, (bh / 30.0).max(2.0)],
+                                0.90,
                             ),
                             false,
                         );
@@ -707,7 +812,6 @@ fn push_landmarks(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, nigh
                 }
             }
             LandmarkKind::KowloonActiveApartments => {
-                // Active Kowloon Tong high-rises framing Kai Tak Runway 13 approach!
                 for ix in -3i32..=3 {
                     for iz in -2i32..=2 {
                         let bx = lm.center[0] + ix as f32 * 145.0;
@@ -715,20 +819,22 @@ fn push_landmarks(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, nigh
                         let bh = 68.0 + (((ix * 13 + iz * 29).abs() % 6) as f32) * 14.0;
                         batches.push(
                             MeshKind::Box,
-                            inst(
+                            inst_tex(
                                 make_transform(Vec3::new(bx, bh * 0.5, bz), lm.yaw_deg, 0.0, 0.0, Vec3::new(48.0, bh, 48.0)),
-                                [0.52, 0.50, 0.46],
+                                [0.54, 0.52, 0.48],
                                 1.0,
                                 [1.0, 0.85, 0.55],
-                                0.2 + night * 0.75,
-                                0.65,
+                                0.18 + night * 0.65,
+                                0.62,
                                 0.1,
-                                3.0,
+                                0.0,
                                 false,
+                                TEX_WINDOWS,
+                                [2.0, 4.0],
+                                0.92,
                             ),
                             false,
                         );
-                        // Rooftop neon/laundry/antenna sign
                         let pulse = 0.5 + 0.5 * (time_s * 2.5 + ix as f32).sin();
                         batches.push(
                             MeshKind::Box,
@@ -749,10 +855,9 @@ fn push_landmarks(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, nigh
                 }
             }
             LandmarkKind::CheckerboardHill => {
-                // Iconic red-and-white Checkerboard Hill marker for Kai Tak!
                 batches.push(
                     MeshKind::Cone,
-                    inst(
+                    inst_tex(
                         make_transform(Vec3::new(lm.center[0], 45.0, lm.center[1]), lm.yaw_deg, 0.0, 0.0, Vec3::new(260.0, 110.0, 260.0)),
                         [0.24, 0.38, 0.22],
                         1.0,
@@ -762,6 +867,9 @@ fn push_landmarks(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, nigh
                         0.0,
                         2.0,
                         false,
+                        TEX_TERRAIN,
+                        [4.0, 4.0],
+                        0.9,
                     ),
                     false,
                 );
@@ -796,7 +904,7 @@ fn push_landmarks(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, nigh
             LandmarkKind::MaglevTrack => {
                 batches.push(
                     MeshKind::Box,
-                    inst(
+                    inst_tex(
                         make_transform(Vec3::new(lm.center[0], 6.5, lm.center[1]), lm.yaw_deg + 90.0, 0.0, 0.0, Vec3::new(10.0, 2.2, lm.size[0])),
                         [0.72, 0.74, 0.78],
                         1.0,
@@ -806,17 +914,19 @@ fn push_landmarks(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, nigh
                         0.3,
                         0.0,
                         false,
+                        TEX_CONCRETE,
+                        [1.0, 40.0],
+                        0.8,
                     ),
                     false,
                 );
             }
             LandmarkKind::TempelhofPark => {
-                // Green park lawn strips alongside the abandoned Tempelhof runways!
                 batches.push(
                     MeshKind::Box,
-                    inst(
+                    inst_tex(
                         make_transform(Vec3::new(lm.center[0], -0.08, lm.center[1]), 0.0, 0.0, 0.0, Vec3::new(lm.size[0], 0.1, lm.size[2])),
-                        [0.22, 0.48, 0.20],
+                        [0.24, 0.50, 0.22],
                         1.0,
                         [0.0, 0.0, 0.0],
                         0.0,
@@ -824,6 +934,9 @@ fn push_landmarks(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, nigh
                         0.0,
                         2.0,
                         false,
+                        TEX_TERRAIN,
+                        [16.0, 8.0],
+                        0.9,
                     ),
                     false,
                 );
@@ -833,12 +946,77 @@ fn push_landmarks(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, nigh
     }
 }
 
+/// Painterly multi-tier evergreen / pine tree clusters (The Long Dark signature atmosphere)
+fn push_pine_forests(batches: &mut SceneBatches, ap: &AirportDef, snow: bool) {
+    if ap.icao == "KLAS" {
+        return;
+    }
+    let density = match ap.icao {
+        "ESUP" | "ESSA" | "LSGG" | "LSZH" | "KSEA" | "EDDI" => 44,
+        _ => 22,
+    };
+    let foliage_col = if snow { [0.22, 0.36, 0.28] } else { [0.14, 0.30, 0.16] };
+    for i in 0..density {
+        let ang = (i as f32 / density as f32) * std::f32::consts::TAU + 0.35;
+        let dist = 920.0 + ((i * 73) % 7) as f32 * 140.0;
+        let tx = ang.cos() * dist;
+        let tz = ang.sin() * dist;
+        // Skip if sitting on a runway/terminal center
+        if ap.runways.iter().any(|r| (tx - r.center[0]).abs() < 240.0 && (tz - r.center[1]).abs() < 240.0) {
+            continue;
+        }
+        let h_scale = 0.85 + ((i * 19) % 5) as f32 * 0.18;
+        // Trunk
+        batches.push(
+            MeshKind::Cylinder,
+            inst_tex(
+                make_transform(Vec3::new(tx, 3.0 * h_scale, tz), 0.0, 0.0, 0.0, Vec3::new(1.4, 6.0 * h_scale, 1.4)),
+                [0.28, 0.19, 0.12],
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.9,
+                0.0,
+                0.0,
+                false,
+                TEX_WOOD,
+                [1.0, 2.0],
+                0.85,
+            ),
+            false,
+        );
+        // 2-tier pine cone canopy
+        for tier in 0..2 {
+            let y = (8.5 + tier as f32 * 5.2) * h_scale;
+            let w = (10.5 - tier as f32 * 3.2) * h_scale;
+            let h = (10.0 - tier as f32 * 2.0) * h_scale;
+            batches.push(
+                MeshKind::Cone,
+                inst_tex(
+                    make_transform(Vec3::new(tx, y, tz), i as f32 * 25.0, 0.0, 0.0, Vec3::new(w, h, w)),
+                    foliage_col,
+                    1.0,
+                    [0.0, 0.0, 0.0],
+                    0.0,
+                    0.92,
+                    0.0,
+                    0.0,
+                    false,
+                    TEX_TERRAIN,
+                    [2.0, 2.0],
+                    0.7,
+                ),
+                false,
+            );
+        }
+    }
+}
+
 fn push_tower_structure(batches: &mut SceneBatches, tw: &crate::data::airports::TowerDef, is_current: bool, night: f32, time_s: f32) {
     let shaft_h = tw.cab_height_m - 2.0;
-    // Tower concrete/steel shaft
     batches.push(
         MeshKind::Cylinder,
-        inst(
+        inst_tex(
             make_transform(Vec3::new(tw.pos[0], shaft_h * 0.5, tw.pos[2]), 0.0, 0.0, 0.0, Vec3::new(tw.cab_radius_m * 0.72, shaft_h, tw.cab_radius_m * 0.72)),
             [0.80, 0.82, 0.85],
             1.0,
@@ -848,13 +1026,15 @@ fn push_tower_structure(batches: &mut SceneBatches, tw: &crate::data::airports::
             0.15,
             0.0,
             false,
+            TEX_CONCRETE,
+            [3.0, (shaft_h / 14.0).max(2.0)],
+            0.85,
         ),
         false,
     );
-    // Cab base collar
     batches.push(
         MeshKind::Cylinder,
-        inst(
+        inst_tex(
             make_transform(Vec3::new(tw.pos[0], tw.cab_height_m - 0.6, tw.pos[2]), 0.0, 0.0, 0.0, Vec3::new(tw.cab_radius_m * 1.9, 1.2, tw.cab_radius_m * 1.9)),
             [0.32, 0.35, 0.40],
             1.0,
@@ -864,13 +1044,15 @@ fn push_tower_structure(batches: &mut SceneBatches, tw: &crate::data::airports::
             0.4,
             0.0,
             false,
+            TEX_ENAMEL,
+            [4.0, 1.0],
+            0.7,
         ),
         false,
     );
-    // Roof & rotating ASR radar dish
     batches.push(
         MeshKind::Cylinder,
-        inst(
+        inst_tex(
             make_transform(Vec3::new(tw.pos[0], tw.cab_height_m + 3.8, tw.pos[2]), 0.0, 0.0, 0.0, Vec3::new(tw.cab_radius_m * 2.15, 0.9, tw.cab_radius_m * 2.15)),
             [0.74, 0.77, 0.82],
             1.0,
@@ -880,6 +1062,9 @@ fn push_tower_structure(batches: &mut SceneBatches, tw: &crate::data::airports::
             0.35,
             0.0,
             false,
+            TEX_CONCRETE,
+            [4.0, 1.0],
+            0.7,
         ),
         false,
     );
@@ -898,7 +1083,6 @@ fn push_tower_structure(batches: &mut SceneBatches, tw: &crate::data::airports::
         ),
         false,
     );
-    // Red obstruction beacon
     let blink = ((time_s * 2.0).sin() > 0.2) as u8 as f32;
     batches.push(
         MeshKind::Box,
@@ -916,7 +1100,6 @@ fn push_tower_structure(batches: &mut SceneBatches, tw: &crate::data::airports::
         false,
     );
 
-    // If not currently inside this tower, draw solid exterior cab glass shell
     if !is_current {
         batches.push(
             MeshKind::Cylinder,
@@ -938,24 +1121,27 @@ fn push_tower_structure(batches: &mut SceneBatches, tw: &crate::data::airports::
 
 fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32, ty: f32, tz: f32, r: f32, time_s: f32) {
     let origin = Vec3::new(tx, ty, tz);
-    // Cab floor carpet
+    // Warm cozy textured cab floor
     batches.push(
         MeshKind::Cylinder,
-        inst(
+        inst_tex(
             make_transform(origin + Vec3::new(0.0, -0.05, 0.0), 0.0, 0.0, 0.0, Vec3::new(r * 1.9, 0.12, r * 1.9)),
-            [0.20, 0.23, 0.27],
+            [0.34, 0.28, 0.24],
             1.0,
-            [0.0, 0.0, 0.0],
-            0.0,
+            [0.06, 0.04, 0.03],
+            0.15,
             0.85,
             0.0,
             0.0,
             false,
+            TEX_WOOD,
+            [5.0, 5.0],
+            0.85,
         ),
         false,
     );
 
-    // 10 Panoramic Window Mullions + Tinted Glass Panels
+    // Panoramic Window Mullions + Tinted Glass Panels
     let segs = 10;
     for i in 0..segs {
         let ang = (i as f32 / segs as f32) * std::f32::consts::TAU;
@@ -963,7 +1149,7 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         let mz = -ang.cos() * (r * 0.95);
         batches.push(
             MeshKind::Box,
-            inst(
+            inst_tex(
                 make_transform(origin + Vec3::new(mx, 1.75, mz), ang.to_degrees(), 0.0, 0.0, Vec3::new(0.16, 3.6, 0.16)),
                 [0.24, 0.27, 0.31],
                 1.0,
@@ -973,6 +1159,9 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
                 0.6,
                 0.0,
                 false,
+                TEX_ENAMEL,
+                [1.0, 3.0],
+                0.7,
             ),
             false,
         );
@@ -985,11 +1174,11 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
             inst(
                 make_transform(origin + Vec3::new(gx, 1.85, gz), mid_ang.to_degrees(), -12.0, 0.0, Vec3::new(panel_w, 3.3, 0.04)),
                 [0.45, 0.72, 0.88],
-                0.14 + sim.tower.blinds_tint,
+                0.12 + sim.tower.blinds_tint,
                 [0.0, 0.0, 0.0],
                 0.0,
                 0.08,
-                0.4,
+                0.45,
                 0.0,
                 true,
             ),
@@ -997,32 +1186,51 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         );
     }
 
-    // Main ATC Radar Console Desk (front arc)
+    // Warm Wood-Trimmed Main ATC Radar Console Desk (low profile for panoramic view)
     batches.push(
         MeshKind::Box,
-        inst(
-            make_transform(origin + Vec3::new(0.0, 0.52, -4.4), 0.0, 0.0, 0.0, Vec3::new(7.4, 0.85, 1.15)),
-            [0.34, 0.36, 0.40],
+        inst_tex(
+            make_transform(origin + Vec3::new(0.0, 0.44, -4.4), 0.0, 0.0, 0.0, Vec3::new(7.4, 0.72, 1.05)),
+            [0.54, 0.39, 0.28],
             1.0,
-            [0.0, 0.0, 0.0],
-            0.0,
+            [0.12, 0.08, 0.05],
+            0.22,
             0.55,
-            0.25,
+            0.1,
             0.0,
             false,
+            TEX_WOOD,
+            [4.0, 1.5],
+            0.90,
         ),
         false,
     );
-    // Glowing Yosemite ATC Computer Monitor (left, center, right)
-    for mx in [-2.0, 0.0, 2.0] {
+
+    // Sleek iMac-style Yosemite ATC Monitors
+    for mx in [-2.1, 0.0, 2.1] {
         batches.push(
             MeshKind::Box,
             inst(
-                make_transform(origin + Vec3::new(mx, 1.24, -4.55), mx * -6.0, -8.0, 0.0, Vec3::new(1.15, 0.68, 0.08)),
-                [0.14, 0.16, 0.18],
+                make_transform(origin + Vec3::new(mx, 0.92, -4.52), mx * -6.0, 0.0, 0.0, Vec3::new(0.14, 0.22, 0.08)),
+                [0.80, 0.82, 0.86],
                 1.0,
-                [0.06, 0.58, 0.34],
-                if mx == 0.0 { 0.95 } else { 0.75 },
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.25,
+                0.8,
+                0.0,
+                false,
+            ),
+            false,
+        );
+        batches.push(
+            MeshKind::Box,
+            inst(
+                make_transform(origin + Vec3::new(mx, 1.06, -4.55), mx * -6.0, -14.0, 0.0, Vec3::new(0.76, 0.42, 0.05)),
+                [0.10, 0.14, 0.18],
+                1.0,
+                if mx == 0.0 { [0.10, 0.52, 0.88] } else { [0.06, 0.45, 0.30] },
+                0.78,
                 0.2,
                 0.6,
                 0.0,
@@ -1037,11 +1245,11 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
     batches.push(
         MeshKind::Box,
         inst(
-            make_transform(origin + Vec3::new(0.0, 0.48, -3.1), chair_yaw, 0.0, 0.0, Vec3::new(0.65, 0.12, 0.65)),
-            [0.14, 0.15, 0.18],
+            make_transform(origin + Vec3::new(0.0, 0.42, -3.1), chair_yaw, 0.0, 0.0, Vec3::new(0.54, 0.10, 0.54)),
+            [0.20, 0.22, 0.26],
             1.0,
-            [0.0, 0.0, 0.0],
-            0.0,
+            [0.05, 0.05, 0.06],
+            0.2,
             0.6,
             0.1,
             0.0,
@@ -1052,11 +1260,11 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
     batches.push(
         MeshKind::Box,
         inst(
-            make_transform(origin + Vec3::new(0.0, 0.92, -2.8), chair_yaw, 0.0, 0.0, Vec3::new(0.58, 0.85, 0.12)),
-            [0.14, 0.15, 0.18],
+            make_transform(origin + Vec3::new(0.0, 0.74, -2.85), chair_yaw, 0.0, 0.0, Vec3::new(0.48, 0.56, 0.09)),
+            [0.20, 0.22, 0.26],
             1.0,
-            [0.0, 0.0, 0.0],
-            0.0,
+            [0.05, 0.05, 0.06],
+            0.2,
             0.6,
             0.1,
             0.0,
@@ -1065,39 +1273,64 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         false,
     );
 
-    // Coffee Counter, Espresso Machine & Pink Donut Box!
+    // Cozy Wood Coffee Counter, Espresso Machine + Rising Steam Puffs & Pink Donut Box!
     batches.push(
         MeshKind::Box,
-        inst(
+        inst_tex(
             make_transform(origin + Vec3::new(-3.8, 0.52, 2.3), 0.0, 0.0, 0.0, Vec3::new(2.2, 0.95, 0.9)),
-            [0.45, 0.32, 0.22],
+            [0.56, 0.40, 0.26],
             1.0,
-            [0.0, 0.0, 0.0],
-            0.0,
-            0.65,
+            [0.10, 0.07, 0.04],
+            0.2,
+            0.62,
             0.0,
             0.0,
             false,
+            TEX_WOOD,
+            [2.0, 1.0],
+            0.90,
         ),
         false,
     );
-    let brew_glow = if sim.tower.coffee_brewing_s > 0.0 { 1.4 } else { 0.2 };
+    let brew_glow = if sim.tower.coffee_brewing_s > 0.0 { 1.5 } else { 0.25 };
     batches.push(
         MeshKind::Box,
-        inst(
+        inst_tex(
             make_transform(origin + Vec3::new(-4.2, 1.25, 2.2), 0.0, 0.0, 0.0, Vec3::new(0.55, 0.62, 0.48)),
-            [0.72, 0.74, 0.78],
+            [0.74, 0.76, 0.80],
             1.0,
-            [1.0, 0.42, 0.08],
+            [1.0, 0.45, 0.08],
             brew_glow,
-            0.25,
-            0.85,
+            0.22,
+            0.88,
             0.0,
             false,
+            TEX_ENAMEL,
+            [1.0, 1.0],
+            0.6,
         ),
         false,
     );
-    // Pink Donut Box
+    if sim.tower.coffee_brewing_s > 0.0 {
+        for p in 0..4 {
+            let rise = ((time_s * 1.4 + p as f32 * 0.25) % 1.0) * 0.7;
+            batches.push(
+                MeshKind::Dome,
+                inst(
+                    make_transform(origin + Vec3::new(-4.2, 1.6 + rise, 2.2), 0.0, 0.0, 0.0, Vec3::new(0.16, 0.16, 0.16)),
+                    [0.95, 0.96, 0.98],
+                    0.45 * (1.0 - rise),
+                    [0.9, 0.9, 0.95],
+                    0.3,
+                    0.5,
+                    0.0,
+                    0.0,
+                    true,
+                ),
+                true,
+            );
+        }
+    }
     batches.push(
         MeshKind::Box,
         inst(
@@ -1118,7 +1351,7 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
     let slide = sim.tower.elevator_door_open * 0.72;
     batches.push(
         MeshKind::Box,
-        inst(
+        inst_tex(
             make_transform(origin + Vec3::new(-0.55 - slide, 1.25, 5.2), 0.0, 0.0, 0.0, Vec3::new(0.95, 2.4, 0.14)),
             [0.64, 0.68, 0.74],
             1.0,
@@ -1128,12 +1361,15 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
             0.8,
             0.0,
             false,
+            TEX_ENAMEL,
+            [1.0, 2.0],
+            0.7,
         ),
         false,
     );
     batches.push(
         MeshKind::Box,
-        inst(
+        inst_tex(
             make_transform(origin + Vec3::new(0.55 + slide, 1.25, 5.2), 0.0, 0.0, 0.0, Vec3::new(0.95, 2.4, 0.14)),
             [0.64, 0.68, 0.74],
             1.0,
@@ -1143,15 +1379,18 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
             0.8,
             0.0,
             false,
+            TEX_ENAMEL,
+            [1.0, 2.0],
+            0.7,
         ),
         false,
     );
 
-    // Binoculars, Light Gun, Potted Fern, Sticky Notes, Alarm Box, Paper Airplane
+    // Binoculars, Light Gun, Multi-Frond Fern, Alarm Box, Paper Airplane
     batches.push(
         MeshKind::Cylinder,
         inst(
-            make_transform(origin + Vec3::new(2.6, 1.28, -4.2), 0.0, 82.0, 0.0, Vec3::new(0.28, 0.46, 0.28)),
+            make_transform(origin + Vec3::new(2.6, 1.05, -4.2), 0.0, 82.0, 0.0, Vec3::new(0.24, 0.42, 0.24)),
             [0.14, 0.15, 0.18],
             1.0,
             [0.0, 0.0, 0.0],
@@ -1171,11 +1410,11 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
     batches.push(
         MeshKind::Cylinder,
         inst(
-            make_transform(origin + Vec3::new(-2.4, 1.22, -4.1), 0.0, 85.0, 0.0, Vec3::new(0.24, 0.55, 0.24)),
+            make_transform(origin + Vec3::new(-2.4, 1.02, -4.1), 0.0, 85.0, 0.0, Vec3::new(0.22, 0.50, 0.22)),
             [0.24, 0.25, 0.28],
             1.0,
             lg_col,
-            if sim.tower.light_gun_flash_s > 0.0 { 2.2 } else { 0.25 },
+            if sim.tower.light_gun_flash_s > 0.0 { 2.4 } else { 0.3 },
             0.3,
             0.7,
             0.0,
@@ -1183,12 +1422,27 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         ),
         false,
     );
-    // Desk Fern
+    // Potted Fern (ceramic pot + 2 green tiers)
+    batches.push(
+        MeshKind::Cylinder,
+        inst(
+            make_transform(origin + Vec3::new(-1.4, 0.92, -4.2), 0.0, 0.0, 0.0, Vec3::new(0.28, 0.24, 0.28)),
+            [0.72, 0.38, 0.24],
+            1.0,
+            [0.0, 0.0, 0.0],
+            0.0,
+            0.7,
+            0.0,
+            0.0,
+            false,
+        ),
+        false,
+    );
     batches.push(
         MeshKind::Cone,
-        inst(
-            make_transform(origin + Vec3::new(-1.4, 1.22, -4.2), 0.0, 0.0, 0.0, Vec3::new(0.45, 0.55, 0.45)),
-            [0.16, 0.58, 0.22],
+        inst_tex(
+            make_transform(origin + Vec3::new(-1.4, 1.16, -4.2), 0.0, 0.0, 0.0, Vec3::new(0.42, 0.42, 0.42)),
+            [0.18, 0.62, 0.24],
             1.0,
             [0.0, 0.0, 0.0],
             0.0,
@@ -1196,10 +1450,12 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
             0.0,
             0.0,
             false,
+            TEX_TERRAIN,
+            [2.0, 2.0],
+            0.7,
         ),
         false,
     );
-    // Emergency Alarm Box
     let alarm_glow = if sim.tower.alarm_flash_s > 0.0 && ((time_s * 8.0).sin() > 0.0) { 2.0 } else { 0.25 };
     batches.push(
         MeshKind::Box,
@@ -1216,7 +1472,6 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         ),
         false,
     );
-    // Paper Airplane
     batches.push(
         MeshKind::SweptWing,
         inst(
@@ -1233,18 +1488,18 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         false,
     );
 
-    // 3D Colleagues working inside the cab!
+    // 3D Colleagues working inside the cab (articulated slacks, shirt, head, headset!)
     for col in &sim.tower.colleagues {
         let cp = origin + Vec3::from(col.local_pos);
         batches.push(
-            MeshKind::Cylinder,
+            MeshKind::Box,
             inst(
-                make_transform(cp + Vec3::new(0.0, 0.85, 0.0), col.yaw_deg, 0.0, 0.0, Vec3::new(0.55, 1.35, 0.42)),
-                col.shirt_rgb,
+                make_transform(cp + Vec3::new(0.0, 0.40, 0.0), col.yaw_deg, 0.0, 0.0, Vec3::new(0.36, 0.78, 0.24)),
+                [0.16, 0.18, 0.24],
                 1.0,
-                [0.0, 0.0, 0.0],
-                0.0,
-                0.75,
+                [0.04, 0.04, 0.06],
+                0.2,
+                0.85,
                 0.0,
                 0.0,
                 false,
@@ -1252,13 +1507,31 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
             false,
         );
         batches.push(
+            MeshKind::Box,
+            inst_tex(
+                make_transform(cp + Vec3::new(0.0, 1.06, 0.0), col.yaw_deg, 0.0, 0.0, Vec3::new(0.42, 0.56, 0.26)),
+                col.shirt_rgb,
+                1.0,
+                col.shirt_rgb,
+                0.14,
+                0.75,
+                0.0,
+                0.0,
+                false,
+                TEX_ENAMEL,
+                [1.0, 1.0],
+                0.5,
+            ),
+            false,
+        );
+        batches.push(
             MeshKind::Dome,
             inst(
-                make_transform(cp + Vec3::new(0.0, 1.72, 0.0), col.yaw_deg, 0.0, 0.0, Vec3::new(0.42, 0.46, 0.42)),
+                make_transform(cp + Vec3::new(0.0, 1.48, 0.0), col.yaw_deg, 0.0, 0.0, Vec3::new(0.28, 0.34, 0.28)),
                 [0.86, 0.72, 0.62],
                 1.0,
-                [0.0, 0.0, 0.0],
-                0.0,
+                [0.2, 0.15, 0.12],
+                0.12,
                 0.7,
                 0.0,
                 0.0,
@@ -1285,18 +1558,38 @@ fn push_ground_vehicle(batches: &mut SceneBatches, v: &crate::sim::ground::Groun
         GroundVehicleKind::AirportShuttle => (Vec3::new(2.8, 2.9, 8.5), [0.20, 0.45, 0.75]),
     };
 
+    // Soft contact shadow under vehicle
     batches.push(
         MeshKind::Box,
         inst(
+            make_transform(pos + Vec3::new(0.0, 0.05, 0.0), v.heading_deg, 0.0, 0.0, Vec3::new(size.x * 1.15, 0.02, size.z * 1.10)),
+            [0.05, 0.06, 0.08],
+            0.42,
+            [0.0, 0.0, 0.0],
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            true,
+        ),
+        true,
+    );
+
+    batches.push(
+        MeshKind::Box,
+        inst_tex(
             make_transform(pos + Vec3::new(0.0, size.y * 0.5, 0.0), v.heading_deg, 0.0, 0.0, size),
             col,
             1.0,
             [0.0, 0.0, 0.0],
             0.0,
-            0.45,
-            0.25,
+            0.42,
+            0.28,
             0.0,
             false,
+            TEX_ENAMEL,
+            [1.0, 1.5],
+            0.80,
         ),
         false,
     );
@@ -1304,22 +1597,24 @@ fn push_ground_vehicle(batches: &mut SceneBatches, v: &crate::sim::ground::Groun
     if v.kind == GroundVehicleKind::FuelTruck {
         batches.push(
             MeshKind::Cylinder,
-            inst(
+            inst_tex(
                 make_transform(pos + Vec3::new(0.0, 2.2, 0.0), v.heading_deg, 90.0, 0.0, Vec3::new(2.4, 6.2, 2.4)),
                 [0.86, 0.88, 0.90],
                 1.0,
                 [0.0, 0.0, 0.0],
                 0.0,
-                0.3,
-                0.7,
+                0.28,
+                0.72,
                 0.0,
                 false,
+                TEX_ENAMEL,
+                [2.0, 1.0],
+                0.65,
             ),
             false,
         );
     }
 
-    // Animated lifting platform / boom (CargoLoader, StairTruck, DeIceTruck)
     if v.lift_height_m > 0.1 {
         batches.push(
             MeshKind::Box,
@@ -1338,7 +1633,6 @@ fn push_ground_vehicle(batches: &mut SceneBatches, v: &crate::sim::ground::Groun
         );
     }
 
-    // De-icing glycol spray mist!
     if v.active_spray {
         batches.push(
             MeshKind::Cone,
@@ -1357,7 +1651,6 @@ fn push_ground_vehicle(batches: &mut SceneBatches, v: &crate::sim::ground::Groun
         );
     }
 
-    // Baggage carts trailing behind BaggageTractor + dropped suitcase!
     if v.kind == GroundVehicleKind::BaggageTractor {
         let rad = v.heading_deg.to_radians();
         for c in 1..=2 {
@@ -1365,7 +1658,7 @@ fn push_ground_vehicle(batches: &mut SceneBatches, v: &crate::sim::ground::Groun
             let cz = v.pos[2] + rad.cos() * (c as f32 * 4.2);
             batches.push(
                 MeshKind::Box,
-                inst(
+                inst_tex(
                     make_transform(Vec3::new(cx, 0.7, cz), v.heading_deg, 0.0, 0.0, Vec3::new(1.7, 1.1, 2.6)),
                     [0.72, 0.75, 0.78],
                     1.0,
@@ -1375,6 +1668,9 @@ fn push_ground_vehicle(batches: &mut SceneBatches, v: &crate::sim::ground::Groun
                     0.2,
                     0.0,
                     false,
+                    TEX_ENAMEL,
+                    [1.0, 1.0],
+                    0.7,
                 ),
                 false,
             );
@@ -1398,7 +1694,6 @@ fn push_ground_vehicle(batches: &mut SceneBatches, v: &crate::sim::ground::Groun
         }
     }
 
-    // Flashing beacons
     if v.beacon_on && ((time_s * 6.0 + v.id as f32).sin() > 0.0) {
         let bcol = if matches!(v.kind, GroundVehicleKind::FireTruck | GroundVehicleKind::Ambulance) {
             [1.0, 0.15, 0.15]
@@ -1430,16 +1725,101 @@ fn push_aircraft(batches: &mut SceneBatches, ac: &Aircraft, time_s: f32, night: 
     let body_y = if ac.gear_down { diam * 0.85 } else { 0.0 };
     let root = Vec3::new(ac.pos[0], ac.pos[1] + body_y, ac.pos[2]);
 
-    // Fuselage
+    let rad = ac.heading_deg.to_radians();
+    let fx = rad.sin();
+    let fz = -rad.cos();
+    let rx = rad.cos();
+    let rz = rad.sin();
+
+    // Soft ground contact shadow when close to ground
+    if ac.pos[1] < 24.0 {
+        let fade = 0.45 * (1.0 - ac.pos[1] / 24.0);
+        batches.push(
+            MeshKind::Box,
+            inst(
+                make_transform(Vec3::new(ac.pos[0], 0.06, ac.pos[2]), ac.heading_deg, 0.0, 0.0, Vec3::new(span * 0.72, 0.02, len * 0.85)),
+                [0.04, 0.05, 0.07],
+                fade,
+                [0.0, 0.0, 0.0],
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                true,
+            ),
+            true,
+        );
+    }
+
+    // Fuselage with Panel Seams & Cabin Window Strip!
     batches.push(
         MeshKind::Fuselage,
-        inst(
+        inst_tex(
             make_transform(root, ac.heading_deg, ac.pitch_deg, ac.bank_deg, Vec3::new(diam, diam, len)),
             ac.primary_rgb,
             1.0,
             [0.0, 0.0, 0.0],
             0.0,
-            0.28,
+            0.24,
+            0.52,
+            0.0,
+            false,
+            TEX_FUSELAGE,
+            [1.0, 1.0],
+            0.95,
+        ),
+        false,
+    );
+
+    // Dark Reflective Cockpit Windshield Band
+    let nose_wind = root + Vec3::new(fx * (len * 0.37), diam * 0.24, fz * (len * 0.37));
+    batches.push(
+        MeshKind::Box,
+        inst(
+            make_transform(nose_wind, ac.heading_deg, ac.pitch_deg + 16.0, ac.bank_deg, Vec3::new(diam * 0.62, diam * 0.22, len * 0.06)),
+            [0.07, 0.11, 0.18],
+            1.0,
+            [0.10, 0.25, 0.45],
+            0.35,
+            0.10,
+            0.85,
+            0.0,
+            false,
+        ),
+        false,
+    );
+
+    // Swept Main Wings
+    batches.push(
+        MeshKind::SweptWing,
+        inst_tex(
+            make_transform(root + Vec3::new(0.0, -diam * 0.12, 0.0), ac.heading_deg, ac.pitch_deg, ac.bank_deg, Vec3::new(span, diam * 0.55, len * 0.42)),
+            ac.secondary_rgb,
+            1.0,
+            [0.0, 0.0, 0.0],
+            0.0,
+            0.30,
+            0.48,
+            0.0,
+            false,
+            TEX_ENAMEL,
+            [3.0, 2.0],
+            0.70,
+        ),
+        false,
+    );
+
+    // Horizontal Tail Stabilizers
+    let tail_offset = Vec3::new(-fx * (len * 0.38), diam * 0.22, -fz * (len * 0.38));
+    batches.push(
+        MeshKind::SweptWing,
+        inst(
+            make_transform(root + tail_offset, ac.heading_deg, ac.pitch_deg, ac.bank_deg, Vec3::new(span * 0.34, diam * 0.28, len * 0.16)),
+            ac.secondary_rgb,
+            1.0,
+            [0.0, 0.0, 0.0],
+            0.0,
+            0.32,
             0.45,
             0.0,
             false,
@@ -1447,65 +1827,103 @@ fn push_aircraft(batches: &mut SceneBatches, ac: &Aircraft, time_s: f32, night: 
         false,
     );
 
-    // Swept Wings
-    batches.push(
-        MeshKind::SweptWing,
-        inst(
-            make_transform(root + Vec3::new(0.0, -diam * 0.12, 0.0), ac.heading_deg, ac.pitch_deg, ac.bank_deg, Vec3::new(span, diam * 0.55, len * 0.42)),
-            ac.secondary_rgb,
-            1.0,
-            [0.0, 0.0, 0.0],
-            0.0,
-            0.35,
-            0.4,
-            0.0,
-            false,
-        ),
-        false,
-    );
-
-    // Tailfin
-    let rad = ac.heading_deg.to_radians();
-    let tail_offset = Vec3::new(-rad.sin() * (len * 0.38), diam * 0.25, rad.cos() * (len * 0.38));
+    // Vertical Tailfin
     batches.push(
         MeshKind::TailFin,
-        inst(
+        inst_tex(
             make_transform(root + tail_offset, ac.heading_deg, ac.pitch_deg, ac.bank_deg, Vec3::new(diam * 0.4, diam * 1.9, len * 0.18)),
             ac.tail_rgb,
             1.0,
             ac.tail_rgb,
-            night * 0.28,
+            night * 0.32,
+            0.32,
             0.35,
-            0.3,
             0.0,
             false,
+            TEX_ENAMEL,
+            [1.0, 1.0],
+            0.65,
         ),
         false,
     );
 
-    // Underwing Jet Engines
-    let rx = rad.cos();
-    let rz = rad.sin();
+    // Wingtip Winglets + Port Red / Starboard Green Nav Lights!
     for side in [-1.0f32, 1.0] {
-        let ep = root + Vec3::new(rx * (span * 0.22 * side), -diam * 0.42, rz * (span * 0.22 * side));
+        let tip = root + Vec3::new(rx * (span * 0.49 * side) - fx * (len * 0.08), diam * 0.15, rz * (span * 0.49 * side) - fz * (len * 0.08));
         batches.push(
-            MeshKind::Cylinder,
+            MeshKind::Box,
             inst(
-                make_transform(ep, ac.heading_deg, ac.pitch_deg + 90.0, ac.bank_deg, Vec3::new(diam * 0.42, len * 0.12, diam * 0.42)),
-                ac.secondary_rgb,
+                make_transform(tip, ac.heading_deg, ac.pitch_deg, ac.bank_deg + side * 14.0, Vec3::new(0.25, diam * 0.55, len * 0.06)),
+                ac.tail_rgb,
                 1.0,
                 [0.0, 0.0, 0.0],
                 0.0,
                 0.3,
-                0.65,
+                0.4,
                 0.0,
                 false,
             ),
             false,
         );
+        let nav_col = if side < 0.0 { [1.0, 0.12, 0.12] } else { [0.12, 1.0, 0.32] };
+        batches.push(
+            MeshKind::Box,
+            inst(
+                make_transform(tip + Vec3::new(0.0, 0.25, 0.0), 0.0, 0.0, 0.0, Vec3::new(0.55, 0.45, 0.55)),
+                nav_col,
+                1.0,
+                nav_col,
+                1.4 + night * 0.8,
+                0.2,
+                0.0,
+                0.0,
+                true,
+            ),
+            false,
+        );
     }
 
-    // Engine Fire emergency smoke/flame!
+    // Underwing Jet Engines + Landing Gear Struts
+    for side in [-1.0f32, 1.0] {
+        let ep = root + Vec3::new(rx * (span * 0.22 * side), -diam * 0.42, rz * (span * 0.22 * side));
+        batches.push(
+            MeshKind::Cylinder,
+            inst_tex(
+                make_transform(ep, ac.heading_deg, ac.pitch_deg + 90.0, ac.bank_deg, Vec3::new(diam * 0.44, len * 0.13, diam * 0.44)),
+                ac.secondary_rgb,
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.28,
+                0.70,
+                0.0,
+                false,
+                TEX_ENAMEL,
+                [1.0, 1.0],
+                0.7,
+            ),
+            false,
+        );
+        if ac.gear_down {
+            let gp = root + Vec3::new(rx * (span * 0.12 * side), -diam * 0.65, rz * (span * 0.12 * side));
+            batches.push(
+                MeshKind::Cylinder,
+                inst(
+                    make_transform(gp, ac.heading_deg, 0.0, 0.0, Vec3::new(0.45, diam * 0.65, 0.45)),
+                    [0.14, 0.15, 0.17],
+                    1.0,
+                    [0.0, 0.0, 0.0],
+                    0.0,
+                    0.7,
+                    0.2,
+                    0.0,
+                    false,
+                ),
+                false,
+            );
+        }
+    }
+
     if ac.emergency == EmergencyKind::EngineFire {
         let flame = 0.7 + 0.3 * (time_s * 16.0).sin();
         batches.push(
@@ -1525,7 +1943,6 @@ fn push_aircraft(batches: &mut SceneBatches, ac: &Aircraft, time_s: f32, night: 
         );
     }
 
-    // Strobe / Beacon Lights
     if ac.beacon_flash > 0.75 {
         batches.push(
             MeshKind::Box,
@@ -1544,7 +1961,7 @@ fn push_aircraft(batches: &mut SceneBatches, ac: &Aircraft, time_s: f32, night: 
         );
     }
     if ac.landing_lights {
-        let nose = root + Vec3::new(rad.sin() * (len * 0.48), -0.3, -rad.cos() * (len * 0.48));
+        let nose = root + Vec3::new(fx * (len * 0.48), -0.3, fz * (len * 0.48));
         batches.push(
             MeshKind::Box,
             inst(
@@ -1552,7 +1969,7 @@ fn push_aircraft(batches: &mut SceneBatches, ac: &Aircraft, time_s: f32, night: 
                 [1.0, 0.98, 0.88],
                 1.0,
                 [1.0, 0.96, 0.82],
-                2.0,
+                2.2,
                 0.2,
                 0.0,
                 0.0,
@@ -1560,5 +1977,23 @@ fn push_aircraft(batches: &mut SceneBatches, ac: &Aircraft, time_s: f32, night: 
             ),
             false,
         );
+        // Volumetric-look landing light beam cone!
+        if night > 0.15 {
+            batches.push(
+                MeshKind::Cone,
+                inst(
+                    make_transform(nose + Vec3::new(fx * 18.0, -2.5, fz * 18.0), ac.heading_deg, 96.0, 0.0, Vec3::new(7.5, 36.0, 7.5)),
+                    [1.0, 0.95, 0.80],
+                    0.14 * night,
+                    [1.0, 0.95, 0.78],
+                    0.45,
+                    0.3,
+                    0.0,
+                    0.0,
+                    true,
+                ),
+                true,
+            );
+        }
     }
 }

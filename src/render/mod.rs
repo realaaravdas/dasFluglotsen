@@ -1,5 +1,6 @@
 pub mod mesh;
 pub mod scene;
+pub mod textures;
 
 #[cfg(target_arch = "wasm32")]
 mod gpu {
@@ -8,6 +9,7 @@ mod gpu {
         build_unit_box, InstanceRaw, MeshData, Vertex,
     };
     use crate::render::scene::{build_scene, SceneBatches};
+    use crate::render::textures::{generate_texture_array, TEX_LAYERS, TEX_SIZE};
     use crate::sim::Simulation;
     use crate::state::story::WeatherType;
     use crate::state::GameMode;
@@ -20,6 +22,7 @@ mod gpu {
     struct Uniforms {
         view_proj: [[f32; 4]; 4],
         inv_view_proj: [[f32; 4]; 4],
+        light_view_proj: [[f32; 4]; 4],
         cam_pos: [f32; 4],
         sun_dir: [f32; 4],
         sun_color: [f32; 4],
@@ -35,6 +38,7 @@ mod gpu {
     }
 
     const MAX_INSTANCES: usize = 4096;
+    const SHADOW_RES: u32 = 2048;
 
     pub struct Renderer {
         pub backend_name: String,
@@ -43,6 +47,10 @@ mod gpu {
         queue: wgpu::Queue,
         config: wgpu::SurfaceConfiguration,
         depth_view: wgpu::TextureView,
+
+        shadow_view: wgpu::TextureView,
+        shadow_bg: wgpu::BindGroup,
+        shadow_pipeline: wgpu::RenderPipeline,
 
         uniform_buf: wgpu::Buffer,
         uniform_bg: wgpu::BindGroup,
@@ -122,6 +130,81 @@ mod gpu {
 
             let depth_view = create_depth_view(&device, width, height);
 
+            // 2048x2048 Directional Sun Shadow Map
+            let shadow_tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("sun_shadow_map"),
+                size: wgpu::Extent3d {
+                    width: SHADOW_RES,
+                    height: SHADOW_RES,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Depth32Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let shadow_view = shadow_tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("shadow_cmp_sampler"),
+                address_mode_u: wgpu::AddressMode::ClampToEdge,
+                address_mode_v: wgpu::AddressMode::ClampToEdge,
+                address_mode_w: wgpu::AddressMode::ClampToEdge,
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+                compare: Some(wgpu::CompareFunction::LessEqual),
+                ..Default::default()
+            });
+
+            // 8-Layer Painterly Procedural Texture Array
+            let tex_bytes = generate_texture_array();
+            let tex_size = wgpu::Extent3d {
+                width: TEX_SIZE,
+                height: TEX_SIZE,
+                depth_or_array_layers: TEX_LAYERS,
+            };
+            let albedo_tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("painterly_albedo_array"),
+                size: tex_size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &albedo_tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &tex_bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(TEX_SIZE * 4),
+                    rows_per_image: Some(TEX_SIZE),
+                },
+                tex_size,
+            );
+            let albedo_view = albedo_tex.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            });
+            let albedo_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("painterly_sampler"),
+                address_mode_u: wgpu::AddressMode::Repeat,
+                address_mode_v: wgpu::AddressMode::Repeat,
+                address_mode_w: wgpu::AddressMode::ClampToEdge,
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                ..Default::default()
+            });
+
             let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("dasFluglotsen_shader"),
                 source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
@@ -134,11 +217,12 @@ mod gpu {
                 mapped_at_creation: false,
             });
 
-            let bg_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("uniform_bgl"),
+            // Shadow-only bind group (uniform only so t_shadow isn't aliased while rendered!)
+            let shadow_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("shadow_bgl"),
                 entries: &[wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -147,14 +231,145 @@ mod gpu {
                     count: None,
                 }],
             });
-
-            let uniform_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("uniform_bg"),
-                layout: &bg_layout,
+            let shadow_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("shadow_bg"),
+                layout: &shadow_bgl,
                 entries: &[wgpu::BindGroupEntry {
                     binding: 0,
                     resource: uniform_buf.as_entire_binding(),
                 }],
+            });
+            let shadow_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("shadow_pl"),
+                bind_group_layouts: &[Some(&shadow_bgl)],
+                immediate_size: 0,
+            });
+
+            let vertex_layout = wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<Vertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2],
+            };
+            let instance_layout = wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<InstanceRaw>() as u64,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &wgpu::vertex_attr_array![
+                    3 => Float32x4,
+                    4 => Float32x4,
+                    5 => Float32x4,
+                    6 => Float32x4,
+                    7 => Float32x4,
+                    8 => Float32x4,
+                    9 => Float32x4,
+                    10 => Float32x4,
+                ],
+            };
+
+            let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("shadow_pipeline"),
+                layout: Some(&shadow_pl),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_shadow"),
+                    buffers: &[Some(vertex_layout.clone()), Some(instance_layout.clone())],
+                    compilation_options: Default::default(),
+                },
+                fragment: None,
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    cull_mode: Some(wgpu::Face::Back),
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: wgpu::DepthBiasState {
+                        constant: 2,
+                        slope_scale: 2.0,
+                        clamp: 0.0,
+                    },
+                }),
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            });
+
+            // Main bind group (uniform + texture array + sampler + shadow depth + shadow cmp sampler)
+            let bg_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("uniform_bgl"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2Array,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Depth,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                        count: None,
+                    },
+                ],
+            });
+
+            let uniform_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("uniform_bg"),
+                layout: &bg_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&albedo_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&albedo_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(&shadow_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::Sampler(&shadow_sampler),
+                    },
+                ],
             });
 
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -198,25 +413,6 @@ mod gpu {
                 multiview_mask: None,
                 cache: None,
             });
-
-            let vertex_layout = wgpu::VertexBufferLayout {
-                array_stride: std::mem::size_of::<Vertex>() as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
-            };
-            let instance_layout = wgpu::VertexBufferLayout {
-                array_stride: std::mem::size_of::<InstanceRaw>() as u64,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &wgpu::vertex_attr_array![
-                    2 => Float32x4,
-                    3 => Float32x4,
-                    4 => Float32x4,
-                    5 => Float32x4,
-                    6 => Float32x4,
-                    7 => Float32x4,
-                    8 => Float32x4,
-                ],
-            };
 
             let make_world_pipeline = |label: &str, transparent: bool| {
                 device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -305,6 +501,9 @@ mod gpu {
                 queue,
                 config,
                 depth_view,
+                shadow_view,
+                shadow_bg,
+                shadow_pipeline,
                 uniform_buf,
                 uniform_bg,
                 sky_pipeline,
@@ -345,6 +544,14 @@ mod gpu {
             let view_proj = proj * view;
             let inv_view_proj = view_proj.inverse();
 
+            // Directional Sun Light View-Proj centered on active airfield
+            let sun_dir = Vec3::from(sim.env.sun_dir).normalize_or_zero();
+            let light_dir = if sun_dir.y > 0.08 { sun_dir } else { Vec3::new(0.45, 0.55, 0.45).normalize() };
+            let light_pos = light_dir * 1900.0;
+            let light_view = Mat4::look_at_rh(light_pos, Vec3::ZERO, Vec3::Y);
+            let light_proj = Mat4::orthographic_rh(-1300.0, 1300.0, -1300.0, 1300.0, 50.0, 4200.0);
+            let light_view_proj = light_proj * light_view;
+
             let (fog_rgb, fog_density, wet) = match sim.state.weather {
                 WeatherType::Clear => ([0.62, 0.76, 0.90], 0.00014, 0.0),
                 WeatherType::Cloudy => ([0.58, 0.66, 0.75], 0.00024, 0.1),
@@ -364,6 +571,7 @@ mod gpu {
             let uniforms = Uniforms {
                 view_proj: view_proj.to_cols_array_2d(),
                 inv_view_proj: inv_view_proj.to_cols_array_2d(),
+                light_view_proj: light_view_proj.to_cols_array_2d(),
                 cam_pos: [cam_pos[0], cam_pos[1], cam_pos[2], 1.0],
                 sun_dir: [sim.env.sun_dir[0], sim.env.sun_dir[1], sim.env.sun_dir[2], 0.0],
                 sun_color: [sim.env.sun_color[0], sim.env.sun_color[1], sim.env.sun_color[2], 1.0],
@@ -427,6 +635,40 @@ mod gpu {
                     label: Some("frame_enc"),
                 });
 
+            // Pass 1: 2048x2048 Directional Sun Shadow Map
+            {
+                let mut spass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("shadow_pass"),
+                    color_attachments: &[],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &self.shadow_view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.0),
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                spass.set_pipeline(&self.shadow_pipeline);
+                spass.set_bind_group(0, &self.shadow_bg, &[]);
+                spass.set_vertex_buffer(1, self.instance_buf.slice(..));
+                for i in 0..7 {
+                    let (s, e) = opaque_ranges[i];
+                    if e > s {
+                        spass.set_vertex_buffer(0, self.meshes[i].vbuf.slice(..));
+                        spass.set_index_buffer(
+                            self.meshes[i].ibuf.slice(..),
+                            wgpu::IndexFormat::Uint16,
+                        );
+                        spass.draw_indexed(0..self.meshes[i].index_count, 0, s..e);
+                    }
+                }
+            }
+
+            // Pass 2: Main Atmospheric Sky + Shadowed PBR World + Transparent Glass/Particles
             {
                 let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("main_pass"),

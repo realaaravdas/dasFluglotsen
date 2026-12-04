@@ -3,12 +3,9 @@ pub mod scene;
 pub mod textures;
 
 mod gpu {
-    use crate::render::mesh::{
-        build_cone, build_cylinder, build_dome, build_fuselage, build_pitched_roof,
-        build_swept_wing, build_tailfin, build_unit_box, InstanceRaw, MeshData, Vertex,
-    };
+    use crate::render::mesh::{build_all_meshes, InstanceRaw, MeshData, Vertex, MESH_COUNT};
     use crate::render::scene::{build_scene, SceneBatches};
-    use crate::render::textures::{generate_texture_array, TEX_LAYERS, TEX_SIZE};
+    use crate::render::textures::{generate_pbr_texture_arrays, TEX_LAYERS};
     use crate::sim::Simulation;
     use crate::state::story::WeatherType;
     use crate::state::GameMode;
@@ -89,7 +86,7 @@ mod gpu {
         world_opaque_pipeline: wgpu::RenderPipeline,
         world_trans_pipeline: wgpu::RenderPipeline,
 
-        meshes: [GpuMesh; 8],
+        meshes: [GpuMesh; MESH_COUNT],
         instance_buf: wgpu::Buffer,
         batches: SceneBatches,
         staged_instances: Vec<InstanceRaw>,
@@ -304,42 +301,47 @@ mod gpu {
                 ..Default::default()
             });
 
-            // 8-Layer Painterly Procedural Texture Array
-            let tex_bytes = generate_texture_array();
+            // 10-Layer Dual PBR Texture Arrays (Albedo + Tangent-Normal/Roughness/AO)
+            let pbr_res = if quality.downlevel_limits { 512 } else { 1024 };
+            let (albedo_bytes, pbr_bytes) = generate_pbr_texture_arrays(pbr_res);
             let tex_size = wgpu::Extent3d {
-                width: TEX_SIZE,
-                height: TEX_SIZE,
+                width: pbr_res,
+                height: pbr_res,
                 depth_or_array_layers: TEX_LAYERS,
             };
-            let albedo_tex = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("painterly_albedo_array"),
-                size: tex_size,
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &albedo_tex,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &tex_bytes,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(TEX_SIZE * 4),
-                    rows_per_image: Some(TEX_SIZE),
-                },
-                tex_size,
-            );
-            let albedo_view = albedo_tex.create_view(&wgpu::TextureViewDescriptor {
-                dimension: Some(wgpu::TextureViewDimension::D2Array),
-                ..Default::default()
-            });
+            let create_tex_array = |label: &str, data: &[u8]| {
+                let tex = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: tex_size,
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                });
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &tex,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    data,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(pbr_res * 4),
+                        rows_per_image: Some(pbr_res),
+                    },
+                    tex_size,
+                );
+                tex.create_view(&wgpu::TextureViewDescriptor {
+                    dimension: Some(wgpu::TextureViewDimension::D2Array),
+                    ..Default::default()
+                })
+            };
+            let albedo_view = create_tex_array("pbr_albedo_array", &albedo_bytes);
+            let pbr_view = create_tex_array("pbr_normal_rough_ao_array", &pbr_bytes);
             let albedo_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("painterly_sampler"),
                 address_mode_u: wgpu::AddressMode::Repeat,
@@ -489,6 +491,16 @@ mod gpu {
                         ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                         count: None,
                     },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 5,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2Array,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
                 ],
             });
 
@@ -515,6 +527,10 @@ mod gpu {
                     wgpu::BindGroupEntry {
                         binding: 4,
                         resource: wgpu::BindingResource::Sampler(&shadow_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::TextureView(&pbr_view),
                     },
                 ],
             });
@@ -632,16 +648,7 @@ mod gpu {
                 index_count: data.indices.len() as u32,
             };
 
-            let meshes = [
-                upload_mesh(build_unit_box(), "box"),
-                upload_mesh(build_cylinder(14), "cyl"),
-                upload_mesh(build_cone(14), "cone"),
-                upload_mesh(build_fuselage(), "fuselage"),
-                upload_mesh(build_swept_wing(), "wing"),
-                upload_mesh(build_tailfin(), "tail"),
-                upload_mesh(build_dome(), "dome"),
-                upload_mesh(build_pitched_roof(), "roof"),
-            ];
+            let meshes = build_all_meshes().map(|data| upload_mesh(data, "mesh"));
 
             let instance_buf = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("instances"),
@@ -778,7 +785,7 @@ mod gpu {
                 view_proj: view_proj.to_cols_array_2d(),
                 inv_view_proj: inv_view_proj.to_cols_array_2d(),
                 light_view_proj: light_view_proj.to_cols_array_2d(),
-                cam_pos: [cam_pos[0], cam_pos[1], cam_pos[2], 1.0],
+                cam_pos: [cam_pos[0], cam_pos[1], cam_pos[2], 1.0 / (self.quality.shadow_res.max(512) as f32)],
                 sun_dir: [sim.env.sun_dir[0], sim.env.sun_dir[1], sim.env.sun_dir[2], 0.0],
                 sun_color: [sim.env.sun_color[0], sim.env.sun_color[1], sim.env.sun_color[2], 1.0],
                 ambient_color: [
@@ -798,9 +805,9 @@ mod gpu {
 
             self.staged_instances.clear();
             let max_inst = self.quality.max_instances;
-            let mut opaque_ranges = [(0u32, 0u32); 8];
-            let mut trans_ranges = [(0u32, 0u32); 8];
-            for i in 0..8 {
+            let mut opaque_ranges = [(0u32, 0u32); MESH_COUNT];
+            let mut trans_ranges = [(0u32, 0u32); MESH_COUNT];
+            for i in 0..MESH_COUNT {
                 let start = self.staged_instances.len() as u32;
                 let avail = max_inst.saturating_sub(self.staged_instances.len());
                 let take = self.batches.opaque[i].len().min(avail);
@@ -808,7 +815,7 @@ mod gpu {
                     .extend_from_slice(&self.batches.opaque[i][..take]);
                 opaque_ranges[i] = (start, start + take as u32);
             }
-            for i in 0..8 {
+            for i in 0..MESH_COUNT {
                 let start = self.staged_instances.len() as u32;
                 let avail = max_inst.saturating_sub(self.staged_instances.len());
                 let take = self.batches.transparent[i].len().min(avail);
@@ -863,7 +870,7 @@ mod gpu {
                 spass.set_pipeline(&self.shadow_pipeline);
                 spass.set_bind_group(0, &self.shadow_bg, &[]);
                 spass.set_vertex_buffer(1, self.instance_buf.slice(..));
-                for i in 0..8 {
+                for i in 0..MESH_COUNT {
                     let (s, e) = opaque_ranges[i];
                     if e > s {
                         spass.set_vertex_buffer(0, self.meshes[i].vbuf.slice(..));
@@ -918,7 +925,7 @@ mod gpu {
                 rpass.set_pipeline(&self.world_opaque_pipeline);
                 rpass.set_bind_group(0, &self.uniform_bg, &[]);
                 rpass.set_vertex_buffer(1, self.instance_buf.slice(..));
-                for i in 0..8 {
+                for i in 0..MESH_COUNT {
                     let (s, e) = opaque_ranges[i];
                     if e > s {
                         rpass.set_vertex_buffer(0, self.meshes[i].vbuf.slice(..));
@@ -933,7 +940,7 @@ mod gpu {
                 rpass.set_pipeline(&self.world_trans_pipeline);
                 rpass.set_bind_group(0, &self.uniform_bg, &[]);
                 rpass.set_vertex_buffer(1, self.instance_buf.slice(..));
-                for i in 0..8 {
+                for i in 0..MESH_COUNT {
                     let (s, e) = trans_ranges[i];
                     if e > s {
                         rpass.set_vertex_buffer(0, self.meshes[i].vbuf.slice(..));

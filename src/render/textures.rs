@@ -36,6 +36,7 @@ fn value_noise_tile(u: f32, v: f32, period: i32, seed: u32) -> f32 {
     ab + (cd - ab) * sy
 }
 
+#[inline]
 fn fbm_tile(u: f32, v: f32, base_period: i32, octaves: u32, seed: u32) -> f32 {
     let mut sum = 0.0;
     let mut amp = 0.5;
@@ -55,199 +56,360 @@ fn to_u8(v: f32) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
-/// Generates all 10 tileable 512x512 RGBA8 procedural textures.
-pub fn generate_texture_array() -> Vec<u8> {
-    let layer_bytes = (TEX_SIZE * TEX_SIZE * 4) as usize;
-    let mut out = vec![0u8; layer_bytes * TEX_LAYERS as usize];
-
-    for layer in 0..TEX_LAYERS {
-        let base = layer as usize * layer_bytes;
-        for y in 0..TEX_SIZE {
-            let v = y as f32 / TEX_SIZE as f32;
-            for x in 0..TEX_SIZE {
-                let u = x as f32 / TEX_SIZE as f32;
-                let [r, g, b, a] = sample_layer(layer, u, v);
-                let idx = base + ((y * TEX_SIZE + x) as usize) * 4;
-                out[idx] = to_u8(r);
-                out[idx + 1] = to_u8(g);
-                out[idx + 2] = to_u8(b);
-                out[idx + 3] = to_u8(a);
-            }
-        }
-    }
-    out
+struct TexelPbr {
+    albedo: [f32; 4],
+    height: f32,
+    roughness: f32,
+    ao: f32,
+    normal_strength: f32,
 }
 
-fn sample_layer(layer: u32, u: f32, v: f32) -> [f32; 4] {
+#[inline]
+fn sample_layer_pbr(layer: u32, u: f32, v: f32) -> TexelPbr {
     match layer {
-        // 0: Worn Runway Asphalt — fine aggregate grit, rubber touchdown marks, hairline tar seams
+        // 0: Grooved Runway Asphalt — fine aggregate grit, rubber touchdown skid tracks, drainage grooves, tar cracks
         0 => {
-            let grain = fbm_tile(u, v, 24, 3, 11);
-            let streak = fbm_tile(u * 0.4, v * 3.0, 10, 2, 29);
-            let rubber = ((u - 0.5).abs() * 2.5).clamp(0.0, 1.0);
-            let skid = (1.0 - rubber) * 0.16 * (0.45 + 0.55 * streak);
-            let crack = if (fbm_tile(u, v, 8, 2, 47) - 0.5).abs() < 0.012 { 0.18 } else { 0.0 };
-            let val = (0.74 + grain * 0.34 - skid - crack).clamp(0.42, 1.0);
-            [val, val * 1.01, val * 1.03, 1.0]
+            let coarse = fbm_tile(u, v, 10, 2, 11);
+            let grit = value_noise_tile(u, v, 64, 19);
+            let streak = fbm_tile(u * 0.5, v * 2.0, 8, 2, 29);
+            let rubber_dist = ((u - 0.5).abs() * 2.4).clamp(0.0, 1.0);
+            let skid = (1.0 - rubber_dist) * (0.35 + 0.65 * streak);
+            let groove = if (v * 32.0).fract() < 0.14 { 1.0 } else { 0.0 };
+            let crack = if (fbm_tile(u, v, 6, 2, 47) - 0.5).abs() < 0.011 { 1.0 } else { 0.0 };
+            let val = (0.76 + coarse * 0.16 + grit * 0.14 - skid * 0.20 - groove * 0.07 - crack * 0.22).clamp(0.32, 1.0);
+            TexelPbr {
+                albedo: [val, val * 1.01, val * 1.02, 1.0],
+                height: grit * 0.65 + coarse * 0.35 - groove * 0.28 - crack * 0.55,
+                roughness: (0.88 - skid * 0.48 + grit * 0.08).clamp(0.28, 0.96),
+                ao: (1.0 - groove * 0.22 - crack * 0.45).clamp(0.35, 1.0),
+                normal_strength: 2.8,
+            }
         }
-        // 1: Painterly Gouache Terrain — rich organic brush strokes & subtle micro-relief
+        // 1: Natural Alpine/Coastal Terrain — multi-scale loam, heather, grass blades & sedimentary variation
         1 => {
-            let su = u + 0.07 * fbm_tile(u, v, 5, 2, 71);
-            let sv = v + 0.03 * fbm_tile(u, v, 9, 2, 83);
-            let b1 = fbm_tile(su * 2.4, sv * 0.8, 8, 3, 101);
-            let b2 = fbm_tile(su * 0.9, sv * 2.4, 12, 3, 137);
-            let raw = b1 * 0.62 + b2 * 0.38;
-            let stepped = (raw * 9.0).floor() / 9.0;
-            let luma = 0.72 + (raw * 0.72 + stepped * 0.28) * 0.36;
-            [luma * 0.99, luma * 1.01, luma * 0.97, 1.0]
+            let su = u + 0.05 * fbm_tile(u, v, 4, 2, 71);
+            let sv = v + 0.04 * fbm_tile(u, v, 6, 2, 83);
+            let macro_n = fbm_tile(su, sv, 6, 3, 101);
+            let detail = value_noise_tile(u, v, 48, 137);
+            let strata = (macro_n * 0.7 + detail * 0.3).clamp(0.0, 1.0);
+            let luma = 0.72 + strata * 0.36;
+            TexelPbr {
+                albedo: [luma * 0.97, luma * 1.01, luma * 0.94, 1.0],
+                height: macro_n * 0.72 + detail * 0.28,
+                roughness: (0.94 - strata * 0.14).clamp(0.75, 0.98),
+                ao: (0.76 + strata * 0.24).clamp(0.65, 1.0),
+                normal_strength: 2.6,
+            }
         }
-        // 2: Architectural Concrete & Cladding — crisp panel joints & rain weathering
+        // 2: Poured Architectural Concrete Slabs — brushed concrete joints, tie holes, weather streaks
         2 => {
             let px = (u * 8.0).fract();
             let py = (v * 8.0).fract();
-            let seam = if px < 0.03 || py < 0.03 { 0.20 } else { 0.0 };
-            let streak = fbm_tile(u * 4.0, v * 0.5, 6, 2, 211);
-            let stucco = fbm_tile(u, v, 14, 3, 223);
-            let base = 0.80 + stucco * 0.18 + streak * 0.07 - seam;
-            [base, base * 0.99, base * 0.98, 1.0]
+            let seam = if px < 0.028 || py < 0.028 { 1.0 } else { 0.0 };
+            let chamfer = if px < 0.055 || py < 0.055 { 0.4 } else { 0.0 };
+            let streak = fbm_tile(u * 4.0, v, 6, 2, 211);
+            let stucco = value_noise_tile(u, v, 32, 223);
+            let luma = (0.80 + stucco * 0.11 + streak * 0.09 - seam * 0.26).clamp(0.36, 1.0);
+            TexelPbr {
+                albedo: [luma, luma * 0.99, luma * 0.97, 1.0],
+                height: 0.65 + stucco * 0.22 + streak * 0.13 - seam * 0.55 - chamfer * 0.15,
+                roughness: (0.72 + stucco * 0.18 + seam * 0.18).clamp(0.55, 0.95),
+                ao: (1.0 - seam * 0.62 - chamfer * 0.15).clamp(0.28, 1.0),
+                normal_strength: 2.5,
+            }
         }
-        // 3: Active Architectural Windows — crisp skyscraper/house panes with warm/cool lit interiors
+        // 3: Architectural Curtain-Wall Glass & Mullions — mirror glass panes with recessed blinds & anodized frames
         3 => {
-            let gx = (u * 10.0).floor() as i32;
-            let gy = (v * 10.0).floor() as i32;
-            let fx = (u * 10.0).fract();
-            let fy = (v * 10.0).fract();
-            let in_pane = fx > 0.14 && fx < 0.86 && fy > 0.16 && fy < 0.84;
+            let gx = (u * 8.0).floor() as i32;
+            let gy = (v * 8.0).floor() as i32;
+            let fx = (u * 8.0).fract();
+            let fy = (v * 8.0).fract();
+            let in_pane = fx > 0.11 && fx < 0.89 && fy > 0.12 && fy < 0.88;
             if !in_pane {
-                let wall = 0.64 + fbm_tile(u, v, 8, 2, 307) * 0.12;
-                [wall, wall * 0.98, wall * 0.96, 0.0]
+                let metal = 0.48 + value_noise_tile(u, v, 24, 307) * 0.08;
+                TexelPbr {
+                    albedo: [metal, metal * 1.01, metal * 1.04, 0.0],
+                    height: 0.88,
+                    roughness: 0.36,
+                    ao: 0.92,
+                    normal_strength: 3.0,
+                }
             } else {
                 let h = hash2(gx, gy, 331);
-                let curtain = if fy < 0.32 { 0.80 } else { 1.0 };
-                let lit_mask = if h > 0.34 { 1.0 } else { 0.08 };
-                if h > 0.70 {
-                    [0.60 * curtain, 0.86 * curtain, 1.0, lit_mask]
+                let curtain = if fy < 0.34 { 0.68 } else { 1.0 };
+                let lit_mask = if h > 0.36 { 1.0 } else { 0.08 };
+                let rgb = if h > 0.72 {
+                    [0.58 * curtain, 0.85 * curtain, 1.0]
                 } else {
-                    [1.0 * curtain, 0.80 * curtain, 0.46, lit_mask]
+                    [1.0 * curtain, 0.78 * curtain, 0.44]
+                };
+                let near_frame = fx < 0.15 || fx > 0.85 || fy < 0.16 || fy > 0.84;
+                TexelPbr {
+                    albedo: [rgb[0], rgb[1], rgb[2], lit_mask],
+                    height: 0.32,
+                    roughness: 0.06,
+                    ao: if near_frame { 0.58 } else { 0.96 },
+                    normal_strength: 3.0,
                 }
             }
         }
-        // 4: Warm Watchtower Walnut/Oak Wood Grain — rich timber planks & rings
+        // 4: Watchtower Architectural Walnut & Anodized Trim
         4 => {
             let plank = (v * 6.0).fract();
-            let seam = if plank < 0.04 { 0.32 } else { 0.0 };
-            let grain_arg = (v * 34.0) + fbm_tile(u * 0.5, v * 2.5, 5, 3, 401) * 10.0;
+            let seam = if plank < 0.032 { 1.0 } else { 0.0 };
+            let grain_arg = (v * 42.0) + fbm_tile(u, v * 2.0, 5, 2, 401) * 9.0;
+            let fiber = value_noise_tile(u * 2.0, v, 48, 419);
             let rings = 0.5 + 0.5 * grain_arg.sin();
-            let r = (0.85 + rings * 0.18 - seam).clamp(0.32, 1.0);
-            let g = (0.72 + rings * 0.15 - seam).clamp(0.26, 0.95);
-            let b = (0.58 + rings * 0.11 - seam).clamp(0.18, 0.85);
-            [r, g, b, 1.0]
+            let r = (0.76 + rings * 0.18 + fiber * 0.06 - seam * 0.35).clamp(0.24, 1.0);
+            let g = (0.64 + rings * 0.14 + fiber * 0.05 - seam * 0.30).clamp(0.18, 0.92);
+            let b = (0.50 + rings * 0.10 + fiber * 0.04 - seam * 0.25).clamp(0.14, 0.80);
+            TexelPbr {
+                albedo: [r, g, b, 1.0],
+                height: 0.55 + rings * 0.22 + fiber * 0.12 - seam * 0.55,
+                roughness: (0.42 + (1.0 - rings) * 0.16 + seam * 0.30).clamp(0.28, 0.85),
+                ao: (1.0 - seam * 0.65).clamp(0.28, 1.0),
+                normal_strength: 2.2,
+            }
         }
-        // 5: Aircraft Fuselage Panels & Oval Cabin Windows
+        // 5: Riveted Aircraft Aluminum Panels & Tinted Oval Cabin Windows
         5 => {
-            let panel = if (u * 10.0).fract() < 0.024 || (v * 12.0).fract() < 0.02 { 0.11 } else { 0.0 };
-            let brushed = fbm_tile(u * 0.5, v * 4.0, 14, 2, 503);
-            let win_band = (v - 0.25).abs() < 0.036 || (v - 0.75).abs() < 0.036;
-            let win_slot = (u * 26.0).fract() > 0.28 && (u * 26.0).fract() < 0.72;
+            let pu = (u * 8.0).fract();
+            let pv = (v * 12.0).fract();
+            let seam = if pu < 0.020 || pv < 0.018 { 1.0 } else { 0.0 };
+            let rivet_u = (u * 64.0).fract();
+            let rivet_v = if pu < 0.065 && pu > 0.032 && (v * 64.0).fract() > 0.35 && (v * 64.0).fract() < 0.65 {
+                1.0
+            } else if pv < 0.06 && pv > 0.03 && rivet_u > 0.35 && rivet_u < 0.65 {
+                1.0
+            } else {
+                0.0
+            };
+            let brushed = value_noise_tile(u, v * 4.0, 24, 503);
+            let win_band = (v - 0.25).abs() < 0.034 || (v - 0.75).abs() < 0.034;
+            let win_slot = (u * 26.0).fract() > 0.30 && (u * 26.0).fract() < 0.70;
             if win_band && win_slot {
-                [0.14, 0.20, 0.28, 0.72]
+                TexelPbr {
+                    albedo: [0.10, 0.16, 0.24, 0.75],
+                    height: 0.35,
+                    roughness: 0.05,
+                    ao: 0.78,
+                    normal_strength: 2.2,
+                }
             } else {
-                let metal = 0.91 + brushed * 0.12 - panel;
-                [metal, metal, metal * 1.01, 0.0]
+                let metal = (0.90 + brushed * 0.09 - seam * 0.14 - rivet_u * 0.01).clamp(0.65, 1.0);
+                TexelPbr {
+                    albedo: [metal, metal, metal * 1.01, 0.0],
+                    height: 0.65 + brushed * 0.08 + rivet_v * 0.22 - seam * 0.45,
+                    roughness: (0.20 + seam * 0.25 + brushed * 0.06).clamp(0.14, 0.55),
+                    ao: (1.0 - seam * 0.48).clamp(0.45, 1.0),
+                    normal_strength: 2.4,
+                }
             }
         }
-        // 6: Ocean Water Ripples — multi-scale wave crests
+        // 6: Ocean Wave Swell & Capillary Ripples
         6 => {
-            let w1 = fbm_tile(u * 2.0, v * 3.5, 10, 3, 607);
-            let w2 = fbm_tile(u * 3.5 + 0.25, v * 1.5, 14, 2, 619);
-            let crest = ((w1 * 0.6 + w2 * 0.4) * 6.0).fract();
-            let foam = if crest > 0.87 { 0.24 } else { 0.0 };
-            let base = 0.78 + w1 * 0.20 + foam;
-            [base * 0.92, base * 0.98, base * 1.05, 1.0]
+            let w1 = fbm_tile(u * 2.0, v * 3.0, 8, 3, 607);
+            let w2 = fbm_tile(u * 3.0 + 0.25, v * 2.0, 14, 2, 619);
+            let h = w1 * 0.62 + w2 * 0.38;
+            let crest = (h * 6.0).fract();
+            let foam = if crest > 0.89 { 0.22 } else { 0.0 };
+            let base = 0.76 + h * 0.18 + foam;
+            TexelPbr {
+                albedo: [base * 0.90, base * 0.97, base * 1.05, 1.0],
+                height: h,
+                roughness: if foam > 0.01 { 0.32 } else { 0.05 },
+                ao: 1.0,
+                normal_strength: 1.8,
+            }
         }
-        // 7: Weathered Anodized Enamel / Industrial Metal
+        // 7: Brushed Industrial Enamel & Anodized Metal Panels
         7 => {
-            let grit = fbm_tile(u, v, 12, 2, 709);
-            let edge = if u < 0.03 || u > 0.97 || v < 0.03 || v > 0.97 { 0.12 } else { 0.0 };
-            let luma = 0.86 + grit * 0.16 - edge;
-            [luma, luma, luma, 1.0]
+            let brush = value_noise_tile(u * 0.5, v * 6.0, 32, 709);
+            let edge = if u < 0.025 || u > 0.975 || v < 0.025 || v > 0.975 { 1.0 } else { 0.0 };
+            let luma = (0.88 + brush * 0.10 - edge * 0.15).clamp(0.55, 1.0);
+            TexelPbr {
+                albedo: [luma, luma, luma, 1.0],
+                height: 0.62 + brush * 0.10 - edge * 0.32,
+                roughness: (0.28 + brush * 0.12 + edge * 0.18).clamp(0.18, 0.58),
+                ao: (1.0 - edge * 0.38).clamp(0.5, 1.0),
+                normal_strength: 1.8,
+            }
         }
-        // 8: Live macOS Yosemite + STARS ATC Monitor Display (for 3D cab iMacs!)
+        // 8: Live macOS Yosemite + STARS+ ATC Monitor Display
         8 => {
-            // Top Yosemite menubar
-            if v < 0.055 {
-                return [0.88, 0.90, 0.94, 0.45];
-            }
-            // Dock bar at bottom
-            if v > 0.89 && u > 0.22 && u < 0.78 {
-                return [0.76, 0.82, 0.92, 0.55];
-            }
-            // Window frame
-            let in_win = u > 0.05 && u < 0.95 && v > 0.08 && v < 0.87;
-            if !in_win {
-                return [0.10, 0.26, 0.56, 0.35];
-            }
-            // Window titlebar
-            if v < 0.135 {
-                if u > 0.07 && u < 0.085 && (v - 0.108).abs() < 0.012 {
-                    return [0.98, 0.35, 0.32, 0.85];
-                }
-                if u > 0.092 && u < 0.107 && (v - 0.108).abs() < 0.012 {
-                    return [0.98, 0.76, 0.22, 0.85];
-                }
-                if u > 0.114 && u < 0.129 && (v - 0.108).abs() < 0.012 {
-                    return [0.20, 0.82, 0.34, 0.85];
-                }
-                return [0.86, 0.88, 0.91, 0.40];
-            }
-            // Left: Dark green STARS Radar Scope!
-            if u < 0.62 {
-                let rx = (u - 0.335) / 0.26;
-                let ry = (v - 0.50) / 0.34;
-                let r = (rx * rx + ry * ry).sqrt();
-                let ring = ((r * 4.0).fract() < 0.04) && r < 1.02;
-                let cross = ((rx.abs() < 0.015 || ry.abs() < 0.015) && r < 0.98)
-                    || ((rx * 0.7 + ry * 0.7).abs() < 0.015 && r < 0.6);
-                let blip1 = ((rx - 0.32).powi(2) + (ry + 0.18).powi(2)) < 0.0022;
-                let blip2 = ((rx + 0.24).powi(2) + (ry - 0.26).powi(2)) < 0.0022;
-                let blip3 = ((rx - 0.08).powi(2) + (ry - 0.12).powi(2)) < 0.0022;
-                if blip1 || blip2 || blip3 {
-                    [0.32, 1.0, 0.52, 1.0]
-                } else if cross {
-                    [0.36, 0.92, 0.84, 0.85]
-                } else if ring {
-                    [0.16, 0.62, 0.35, 0.75]
-                } else {
-                    [0.02, 0.09, 0.05, 0.55]
-                }
-            } else {
-                // Right: Flight strips + Aqua buttons
-                let strip_y = (v * 9.0).fract();
-                if v < 0.34 && u > 0.66 && u < 0.92 {
-                    return if u < 0.79 { [0.16, 0.52, 0.98, 0.85] } else { [0.18, 0.74, 0.34, 0.85] };
-                }
-                if strip_y < 0.16 || u < 0.65 || u > 0.93 {
-                    [0.86, 0.89, 0.93, 0.35]
-                } else if u < 0.665 {
-                    [0.18, 0.45, 0.92, 0.75]
-                } else {
-                    [0.96, 0.97, 0.99, 0.45]
-                }
+            let albedo = sample_atc_screen(u, v);
+            TexelPbr {
+                albedo,
+                height: 0.5,
+                roughness: 0.05,
+                ao: 1.0,
+                normal_strength: 0.0,
             }
         }
-        // 9: Residential Roof Shingles & Architectural Tiles
+        // 9: Layered Slate / Terracotta Roof Shingles
         _ => {
             let row = (v * 14.0).floor() as i32;
             let stagger = if row % 2 == 0 { 0.0 } else { 0.5 };
             let fy = (v * 14.0).fract();
             let fx = (u * 10.0 + stagger).fract();
-            let seam = if fy < 0.09 || fx < 0.05 { 0.24 } else { 0.0 };
-            let var_tile = hash2((u * 10.0 + stagger).floor() as i32, row, 907) * 0.16;
-            let grit = fbm_tile(u, v, 16, 2, 919) * 0.10;
-            let val = (0.76 + var_tile + grit - seam).clamp(0.38, 1.0);
-            [val, val * 0.98, val * 0.96, 1.0]
+            let seam_y = if fy < 0.09 { 1.0 } else { 0.0 };
+            let seam_x = if fx < 0.05 { 1.0 } else { 0.0 };
+            let tile_var = hash2((u * 10.0 + stagger).floor() as i32, row, 907);
+            let grit = value_noise_tile(u, v, 32, 919);
+            let val = (0.72 + tile_var * 0.18 + grit * 0.08 - seam_y * 0.24 - seam_x * 0.18).clamp(0.32, 1.0);
+            TexelPbr {
+                albedo: [val, val * 0.98, val * 0.95, 1.0],
+                height: (0.4 + fy * 0.45 + tile_var * 0.12 + grit * 0.08 - seam_x * 0.25 - seam_y * 0.30).clamp(0.0, 1.0),
+                roughness: (0.74 + grit * 0.16).clamp(0.58, 0.94),
+                ao: (1.0 - seam_y * 0.52 - seam_x * 0.35).clamp(0.35, 1.0),
+                normal_strength: 3.2,
+            }
         }
     }
+}
+
+fn sample_atc_screen(u: f32, v: f32) -> [f32; 4] {
+    if v < 0.055 {
+        return [0.88, 0.90, 0.94, 0.45];
+    }
+    if v > 0.89 && u > 0.22 && u < 0.78 {
+        return [0.76, 0.82, 0.92, 0.55];
+    }
+    let in_win = u > 0.05 && u < 0.95 && v > 0.08 && v < 0.87;
+    if !in_win {
+        return [0.10, 0.26, 0.56, 0.35];
+    }
+    if v < 0.135 {
+        if u > 0.07 && u < 0.085 && (v - 0.108).abs() < 0.012 {
+            return [0.98, 0.35, 0.32, 0.85];
+        }
+        if u > 0.092 && u < 0.107 && (v - 0.108).abs() < 0.012 {
+            return [0.98, 0.76, 0.22, 0.85];
+        }
+        if u > 0.114 && u < 0.129 && (v - 0.108).abs() < 0.012 {
+            return [0.20, 0.82, 0.34, 0.85];
+        }
+        return [0.86, 0.88, 0.91, 0.40];
+    }
+    if u < 0.62 {
+        let rx = (u - 0.335) / 0.26;
+        let ry = (v - 0.50) / 0.34;
+        let r = (rx * rx + ry * ry).sqrt();
+        let ring = ((r * 4.0).fract() < 0.04) && r < 1.02;
+        let cross = ((rx.abs() < 0.015 || ry.abs() < 0.015) && r < 0.98)
+            || ((rx * 0.7 + ry * 0.7).abs() < 0.015 && r < 0.6);
+        let blip1 = ((rx - 0.32).powi(2) + (ry + 0.18).powi(2)) < 0.0022;
+        let blip2 = ((rx + 0.24).powi(2) + (ry - 0.26).powi(2)) < 0.0022;
+        let blip3 = ((rx - 0.08).powi(2) + (ry - 0.12).powi(2)) < 0.0022;
+        if blip1 || blip2 || blip3 {
+            [0.32, 1.0, 0.52, 1.0]
+        } else if cross {
+            [0.36, 0.92, 0.84, 0.85]
+        } else if ring {
+            [0.16, 0.62, 0.35, 0.75]
+        } else {
+            [0.02, 0.09, 0.05, 0.55]
+        }
+    } else {
+        let strip_y = (v * 9.0).fract();
+        if v < 0.34 && u > 0.66 && u < 0.92 {
+            return if u < 0.79 { [0.16, 0.52, 0.98, 0.85] } else { [0.18, 0.74, 0.34, 0.85] };
+        }
+        if strip_y < 0.16 || u < 0.65 || u > 0.93 {
+            [0.86, 0.89, 0.93, 0.35]
+        } else if u < 0.665 {
+            [0.18, 0.45, 0.92, 0.75]
+        } else {
+            [0.96, 0.97, 0.99, 0.45]
+        }
+    }
+}
+
+/// Generates dual (Albedo RGBA8, PBR NormalXY+Roughness+AO RGBA8) procedural 10-layer texture arrays
+/// at arbitrary resolution (512x512 for Web Demo, 1024x1024 for Native Desktop Ultra GPU).
+pub fn generate_pbr_texture_arrays(size: u32) -> (Vec<u8>, Vec<u8>) {
+    let px_count = (size * size) as usize;
+    let layer_bytes = px_count * 4;
+    let mut albedo_out = vec![0u8; layer_bytes * TEX_LAYERS as usize];
+    let mut pbr_out = vec![0u8; layer_bytes * TEX_LAYERS as usize];
+
+    let mut heights = vec![0.0_f32; px_count];
+    let mut roughs = vec![0.5_f32; px_count];
+    let mut aos = vec![1.0_f32; px_count];
+    let s = size as i32;
+    let inv_size = 1.0 / size as f32;
+
+    for layer in 0..TEX_LAYERS {
+        let base = layer as usize * layer_bytes;
+        let mut n_str = 2.0_f32;
+
+        for y in 0..size {
+            let v = y as f32 * inv_size;
+            let row = (y * size) as usize;
+            for x in 0..size {
+                let u = x as f32 * inv_size;
+                let t = sample_layer_pbr(layer, u, v);
+                if x == 0 && y == 0 {
+                    n_str = t.normal_strength;
+                }
+                let idx = row + x as usize;
+                heights[idx] = t.height;
+                roughs[idx] = t.roughness;
+                aos[idx] = t.ao;
+
+                let p = base + idx * 4;
+                albedo_out[p] = to_u8(t.albedo[0]);
+                albedo_out[p + 1] = to_u8(t.albedo[1]);
+                albedo_out[p + 2] = to_u8(t.albedo[2]);
+                albedo_out[p + 3] = to_u8(t.albedo[3]);
+            }
+        }
+
+        // Convert heightfield into crisp tileable tangent-space normal map via wraparound Sobel gradients
+        for y in 0..s {
+            let ym = (y - 1).rem_euclid(s) as usize;
+            let y0 = y as usize;
+            let yp = (y + 1).rem_euclid(s) as usize;
+            let w_ym = ym * size as usize;
+            let w_y0 = y0 * size as usize;
+            let w_yp = yp * size as usize;
+            for x in 0..s {
+                let xm = (x - 1).rem_euclid(s) as usize;
+                let x0 = x as usize;
+                let xp = (x + 1).rem_euclid(s) as usize;
+
+                let (nx, ny) = if n_str <= 0.01 {
+                    (0.5, 0.5)
+                } else {
+                    let tl = heights[w_ym + xm];
+                    let t = heights[w_ym + x0];
+                    let tr = heights[w_ym + xp];
+                    let l = heights[w_y0 + xm];
+                    let r = heights[w_y0 + xp];
+                    let bl = heights[w_yp + xm];
+                    let b = heights[w_yp + x0];
+                    let br = heights[w_yp + xp];
+
+                    let dx = (tr + 2.0 * r + br) - (tl + 2.0 * l + bl);
+                    let dy = (bl + 2.0 * b + br) - (tl + 2.0 * t + tr);
+                    let vx = -dx * n_str;
+                    let vy = -dy * n_str;
+                    let vz = 1.0_f32;
+                    let inv_len = 1.0 / (vx * vx + vy * vy + vz * vz).sqrt();
+                    (vx * inv_len * 0.5 + 0.5, vy * inv_len * 0.5 + 0.5)
+                };
+
+                let idx = w_y0 + x0;
+                let p = base + idx * 4;
+                pbr_out[p] = to_u8(nx);
+                pbr_out[p + 1] = to_u8(ny);
+                pbr_out[p + 2] = to_u8(roughs[idx]);
+                pbr_out[p + 3] = to_u8(aos[idx]);
+            }
+        }
+    }
+
+    (albedo_out, pbr_out)
 }
 
 #[cfg(test)]
@@ -256,14 +418,21 @@ mod tests {
 
     #[test]
     fn procedural_textures_valid_and_varied() {
-        let data = generate_texture_array();
-        let expected = (TEX_SIZE * TEX_SIZE * 4 * TEX_LAYERS) as usize;
-        assert_eq!(data.len(), expected);
-        let layer_len = (TEX_SIZE * TEX_SIZE * 4) as usize;
+        let test_size = 128;
+        let (albedo, pbr) = generate_pbr_texture_arrays(test_size);
+        let expected = (test_size * test_size * 4 * TEX_LAYERS) as usize;
+        assert_eq!(albedo.len(), expected);
+        assert_eq!(pbr.len(), expected);
+        let layer_len = (test_size * test_size * 4) as usize;
         for l in 0..TEX_LAYERS as usize {
-            let slice = &data[l * layer_len..(l + 1) * layer_len];
-            let first = slice[0];
-            assert!(slice.iter().step_by(4).any(|&px| px != first), "Layer {} is flat!", l);
+            let a_slice = &albedo[l * layer_len..(l + 1) * layer_len];
+            let first = a_slice[0];
+            assert!(a_slice.iter().step_by(4).any(|&px| px != first), "Albedo layer {} is flat!", l);
+            let p_slice = &pbr[l * layer_len..(l + 1) * layer_len];
+            if l != 8 {
+                let fnx = p_slice[0];
+                assert!(p_slice.iter().step_by(4).any(|&px| px != fnx), "Normal map layer {} is flat!", l);
+            }
         }
     }
 }

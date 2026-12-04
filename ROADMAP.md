@@ -105,12 +105,12 @@
 - [x] `src/sim/disasters.rs` — Engine fire, gear fault, medical, radio blackout, runway FOD, power outage, microburst
 - [x] `src/sim/tower.rs` — First-person cab interactions (all objects), animated colleagues, cutscenes (tower entry, multi-tower shuttle, story ending)
 
-### Step 5: WebGPU 3D Renderer (Hyper-Realistic + *The Long Dark* / *Star Citizen* Caliber)
-- [x] `src/render/textures.rs` — 10-layer 512×512 procedural RGBA8 texture array (asphalt, gouache terrain, cladding, active windows, warm timber wood, fuselage panels/windows, water ripples, weathered enamel, live STARS+ ATC monitor screens, residential roof shingles)
-- [x] `src/render/shader.wgsl` — Rayleigh/Mie sky scattering, FBM clouds/stars/aurora, 2048×2048 3×3 PCF soft directional shadows, tactile bump perturbation, Cook-Torrance GGX PBR + Fresnel sky reflections, 4-wave glittering ocean water, warm cab practical lighting, luminous aerial perspective, ACES tone mapping
-- [x] `src/render/mesh.rs` — UV-mapped procedural aircraft, pitched-roof houses, terminals, landmarks, cab interior, colleagues, ground vehicles & people
-- [x] `src/render/mod.rs` & `src/render/scene.rs` — `wgpu` WebGPU + WebGL2 fallback, 24,576-instance capacity, 2048×2048 shadow map pass, geographically accurate oceans/houses/city skylines (Transamerica Pyramid, Oriental Pearl, Fernsehturm, Space Needle, Checkerboard Hill), pine forests, contact shadows, detailed iMac/fern/wood cab
-- [x] `src/lib.rs` — Full WASM bridge (`DasFluglotsenEngine`)
+### Step 5: AAA 3D Modeling, True PBR & Atmospheric Renderer (*Star Citizen* / *The Long Dark* Fidelity)
+- [x] `src/render/mesh.rs` — 16 sculpted procedural 3D meshes (`MESH_COUNT = 16`): 24-seg airliner fuselage with cockpit step & belly wing-box, NACA cambered 3D airfoil wings with dihedral & sharklet winglets, 3D dorsal-fillet tailfin, chamfered architectural blocks (`ChamferBox`), turbofan `EngineNacelle` with spinner/fan throat/exhaust nozzle, setback multi-tier `Skyscraper`, 5-tier scalloped `PineTree`, sloped-windshield `VehicleBody`, 360° `TerrainHills` horizon mountain ring, ergonomic `DeskConsole` & `OfficeChair`
+- [x] `src/render/textures.rs` — Dual 10-layer procedural PBR texture arrays (**1024×1024** Desktop Ultra / **512×512** Web Demo): Albedo + Sobel Tangent-Normal/Roughness/AO (`generate_pbr_texture_arrays`)
+- [x] `src/render/shader.wgsl` — Exact 3×3 cofactor inverse-transpose normal matrix, cotangent-frame PBR tangent normal mapping, 16-tap rotated Poisson PCF shadow filtering, GGX microfacet specular, analytical Sky IBL Fresnel reflections, Rayleigh/Mie sky + FBM clouds + Aurora, warm cab lighting, ACES filmic tone mapping
+- [x] `src/render/mod.rs` & `src/render/scene.rs` — Native Desktop Ultra (`4× MSAA`, `4096×4096` shadows, `16×` anisotropy, `65,536` instances, unlocked limits) + WebGPU Demo (`2048×2048` shadows, `24,576` instances), unobstructed center cab sightline, biome-matched 3D horizon mountain ring, sculpted city towers, vehicles & jets
+- [x] `src/lib.rs` — WASM Demo bridge (`DasFluglotsenEngine`) & native `desktop_ui` exposure
 
 ### Step 6: macOS X Yosemite UI & Interactive ATC Computer
 - [x] `web/styles/yosemite.css` — Deep Mac OS X Aqua gel skeuomorphic controls (top specular caps, luminous breathing primary fill, 3D traffic light gems, animated candy-striped progress tube) & OS X 10.10 Yosemite vibrancy translucency (frosted menubar, frosted HUD cards & Dock over Half-Dome Sierra sunset iMac wallpaper, smoked-glass captions, macOS scrollbars)

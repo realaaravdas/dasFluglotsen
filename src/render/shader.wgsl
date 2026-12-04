@@ -2,7 +2,7 @@ struct Uniforms {
     view_proj: mat4x4<f32>,
     inv_view_proj: mat4x4<f32>,
     light_view_proj: mat4x4<f32>,
-    cam_pos: vec4<f32>,
+    cam_pos: vec4<f32>,           // xyz = camera world pos, w = 1.0 / shadow_res
     sun_dir: vec4<f32>,
     sun_color: vec4<f32>,
     ambient_color: vec4<f32>,
@@ -21,8 +21,10 @@ var s_albedo: sampler;
 var t_shadow: texture_depth_2d;
 @group(0) @binding(4)
 var s_shadow: sampler_comparison;
+@group(0) @binding(5)
+var t_pbr: texture_2d_array<f32>;
 
-// ---- Noise & Tone Mapping ----
+// ---- Noise & Filmic Tone Mapping ----
 fn hash21(p: vec2<f32>) -> f32 {
     let h = dot(p, vec2<f32>(127.1, 311.7));
     return fract(sin(h) * 43758.5453123);
@@ -65,10 +67,10 @@ fn compute_sky_base(dir: vec3<f32>, sun_dir: vec3<f32>, night: f32) -> vec3<f32>
     let sun_dot = max(dot(dir, sun_dir), 0.0);
     let twilight = clamp(1.0 - abs(sun_dir.y) * 2.4, 0.0, 1.0);
 
-    let day_zenith = vec3<f32>(0.09, 0.30, 0.72);
-    let day_horizon = mix(vec3<f32>(0.56, 0.76, 0.95), vec3<f32>(0.98, 0.64, 0.38), twilight * 0.78);
-    let night_zenith = vec3<f32>(0.012, 0.025, 0.068);
-    let night_horizon = vec3<f32>(0.055, 0.105, 0.21);
+    let day_zenith = vec3<f32>(0.075, 0.27, 0.68);
+    let day_horizon = mix(vec3<f32>(0.54, 0.74, 0.94), vec3<f32>(0.98, 0.60, 0.34), twilight * 0.80);
+    let night_zenith = vec3<f32>(0.010, 0.022, 0.062);
+    let night_horizon = vec3<f32>(0.050, 0.095, 0.195);
 
     var sky = mix(
         mix(day_horizon, day_zenith, pow(max(up, 0.0), 0.48)),
@@ -76,10 +78,9 @@ fn compute_sky_base(dir: vec3<f32>, sun_dir: vec3<f32>, night: f32) -> vec3<f32>
         night
     );
 
-    // Mie forward-scattering golden-hour band
     let horizon_band = pow(1.0 - abs(up), 3.4);
     let mie_glow = pow(sun_dot, 3.0) * horizon_band * (0.35 + 1.05 * twilight) * (1.0 - night * 0.85);
-    sky += vec3<f32>(1.0, 0.48, 0.18) * mie_glow;
+    sky += vec3<f32>(1.0, 0.46, 0.17) * mie_glow;
     return sky;
 }
 
@@ -142,15 +143,13 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     var sky = compute_sky_base(dir, sun_dir, night);
     sky = mix(sky, u.fog_color_density.xyz, clamp(u.fog_color_density.w * 280.0, 0.0, 0.76));
 
-    // Sun disc + Mie corona
     if sun_dir.y > -0.15 {
-        let sun_disc = smoothstep(0.9994, 0.99986, sun_dot);
-        let sun_halo = pow(sun_dot, 36.0) * 0.62 * day;
-        let sun_bloom = pow(sun_dot, 5.0) * 0.18 * day;
-        sky += u.sun_color.xyz * (sun_disc * 3.8 + sun_halo + sun_bloom);
+        let sun_disc = smoothstep(0.99945, 0.99988, sun_dot);
+        let sun_halo = pow(sun_dot, 40.0) * 0.65 * day;
+        let sun_bloom = pow(sun_dot, 5.0) * 0.20 * day;
+        sky += u.sun_color.xyz * (sun_disc * 4.2 + sun_halo + sun_bloom);
     }
 
-    // Moon & crisp twinkling starfield at night
     if night > 0.20 && up > 0.02 {
         let moon_dir = normalize(vec3<f32>(-sun_dir.x, max(-sun_dir.y, 0.28), -sun_dir.z));
         let moon_dot = max(dot(dir, moon_dir), 0.0);
@@ -158,7 +157,7 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
         let moon_halo = pow(moon_dot, 72.0) * 0.28;
         sky += vec3<f32>(0.85, 0.91, 1.0) * (moon_disc * 1.65 + moon_halo) * night;
 
-        let star_uv = dir.xz / (up + 0.35) * 185.0;
+        let star_uv = dir.xz / (up + 0.35) * 195.0;
         let star_val = hash21(floor(star_uv));
         if star_val > 0.9942 {
             let twinkle = 0.55 + 0.45 * sin(u.env_params.x * 2.6 + star_val * 95.0);
@@ -166,24 +165,24 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
         }
     }
 
-    // Dual-layer Painterly Cumulus + Cirrus Clouds with sunlit silver/gold rims
+    // Dual-layer Volumetric-lit Cumulus + Cirrus Clouds
     if up > 0.015 {
         let cloud_uv = dir.xz / (up + 0.17) * 1.45 + vec2<f32>(u.env_params.x * 0.009, u.env_params.x * 0.004);
         let base_c = fbm4(cloud_uv * 1.9);
         let shade_c = fbm4(cloud_uv * 1.9 + sun_dir.xz * 0.11);
         let cloud_mask = smoothstep(0.49, 0.82, base_c) * smoothstep(0.015, 0.22, up);
-        let sun_edge = clamp((base_c - shade_c) * 3.6 + 0.52, 0.0, 1.0);
+        let sun_edge = clamp((base_c - shade_c) * 3.8 + 0.52, 0.0, 1.0);
         let cloud_lit = mix(
             mix(vec3<f32>(0.99, 0.97, 0.94), vec3<f32>(1.0, 0.72, 0.44), twilight),
             vec3<f32>(0.22, 0.28, 0.40),
             night
         );
-        let cloud_shadow = mix(vec3<f32>(0.45, 0.55, 0.69), vec3<f32>(0.08, 0.11, 0.19), night);
-        let cloud_col = mix(cloud_shadow, cloud_lit, sun_edge * 0.80 + pow(sun_dot, 3.0) * 0.35);
-        sky = mix(sky, cloud_col, cloud_mask * 0.76);
+        let cloud_shadow = mix(vec3<f32>(0.42, 0.52, 0.66), vec3<f32>(0.08, 0.11, 0.19), night);
+        let cloud_col = mix(cloud_shadow, cloud_lit, sun_edge * 0.82 + pow(sun_dot, 3.0) * 0.35);
+        sky = mix(sky, cloud_col, cloud_mask * 0.78);
     }
 
-    // Multi-band Aurora Borealis curtains
+    // Multi-band Aurora Borealis
     if u.env_params.z > 0.04 && up > 0.05 {
         let auv = dir.xz / (up + 0.20);
         let swirl = fbm4(auv * 1.8 + vec2<f32>(u.env_params.x * 0.06, 0.0));
@@ -217,7 +216,12 @@ struct WorldOut {
 fn vs_world(v: VertexIn, inst: InstanceIn) -> WorldOut {
     let model = mat4x4<f32>(inst.model_0, inst.model_1, inst.model_2, inst.model_3);
     let wp = model * vec4<f32>(v.pos, 1.0);
-    let nmat = mat3x3<f32>(inst.model_0.xyz, inst.model_1.xyz, inst.model_2.xyz);
+    // Exact inverse-transpose (cofactor) normal matrix so non-uniformly scaled meshes shade accurately
+    let c0 = cross(inst.model_1.xyz, inst.model_2.xyz);
+    let c1 = cross(inst.model_2.xyz, inst.model_0.xyz);
+    let c2 = cross(inst.model_0.xyz, inst.model_1.xyz);
+    let inv_det = 1.0 / max(abs(dot(inst.model_0.xyz, c0)), 1e-6);
+    let nmat = mat3x3<f32>(c0 * inv_det, c1 * inv_det, c2 * inv_det);
     var out: WorldOut;
     out.world_pos = wp.xyz;
     out.world_normal = normalize(nmat * v.normal);
@@ -230,27 +234,53 @@ fn vs_world(v: VertexIn, inst: InstanceIn) -> WorldOut {
     return out;
 }
 
+// 16-tap rotated Poisson disk shadow filter (using dynamic u.cam_pos.w = 1.0 / shadow_res)
 fn sample_shadow_pcf(world_pos: vec3<f32>, n_dot_l: f32) -> f32 {
     let light_clip = u.light_view_proj * vec4<f32>(world_pos, 1.0);
     let proj = light_clip.xyz / max(light_clip.w, 0.0001);
     let shadow_uv = vec2<f32>(proj.x * 0.5 + 0.5, 0.5 - proj.y * 0.5);
     let in_bounds = shadow_uv.x >= 0.02 && shadow_uv.x <= 0.98 && shadow_uv.y >= 0.02 && shadow_uv.y <= 0.98 && proj.z >= 0.0 && proj.z <= 1.0;
 
-    let bias = max(0.0012 * (1.0 - n_dot_l), 0.00035);
-    let texel = 1.0 / 2048.0;
+    let texel = clamp(u.cam_pos.w, 0.0001, 0.002) * 2.1;
+    let bias = max(0.0010 * (1.0 - n_dot_l), 0.00028);
+
+    let offsets = array<vec2<f32>, 16>(
+        vec2<f32>(-0.9420, -0.3990), vec2<f32>( 0.9455, -0.7689),
+        vec2<f32>(-0.0941, -0.9293), vec2<f32>( 0.3449,  0.2938),
+        vec2<f32>(-0.9158,  0.4577), vec2<f32>(-0.8154, -0.8791),
+        vec2<f32>(-0.3827,  0.2767), vec2<f32>( 0.9748,  0.7564),
+        vec2<f32>( 0.4432, -0.9751), vec2<f32>( 0.5374, -0.4737),
+        vec2<f32>(-0.2649, -0.4189), vec2<f32>( 0.7919,  0.1909),
+        vec2<f32>(-0.2418,  0.9970), vec2<f32>(-0.8140,  0.9143),
+        vec2<f32>( 0.1998,  0.7864), vec2<f32>( 0.1438, -0.1410),
+    );
     var sum = 0.0;
-    for (var ox = -1; ox <= 1; ox = ox + 1) {
-        for (var oy = -1; oy <= 1; oy = oy + 1) {
-            let suv = clamp(shadow_uv + vec2<f32>(f32(ox), f32(oy)) * texel * 1.4, vec2<f32>(0.001), vec2<f32>(0.999));
-            sum += textureSampleCompare(t_shadow, s_shadow, suv, proj.z - bias);
-        }
+    for (var i = 0; i < 16; i = i + 1) {
+        let suv = clamp(shadow_uv + offsets[i] * texel, vec2<f32>(0.001), vec2<f32>(0.999));
+        sum += textureSampleCompare(t_shadow, s_shadow, suv, proj.z - bias);
     }
-    let pcf = sum / 9.0;
+    let pcf = sum * 0.0625;
     let edge_fade = smoothstep(0.0, 0.12, min(min(shadow_uv.x, 1.0 - shadow_uv.x), min(shadow_uv.y, 1.0 - shadow_uv.y)));
     if !in_bounds {
         return 1.0;
     }
     return mix(1.0, pcf, edge_fade);
+}
+
+// Screen-space derivative cotangent frame for exact tangent->world normal mapping without vertex tangents
+fn perturb_normal(base_n: vec3<f32>, view_vec: vec3<f32>, uv: vec2<f32>, map_xy: vec2<f32>, str_val: f32) -> vec3<f32> {
+    let tn = vec3<f32>(map_xy.x * str_val, map_xy.y * str_val, 1.0);
+    let dp1 = dpdx(-view_vec);
+    let dp2 = dpdy(-view_vec);
+    let duv1 = dpdx(uv);
+    let duv2 = dpdy(uv);
+    let dp2perp = cross(dp2, base_n);
+    let dp1perp = cross(base_n, dp1);
+    let t_dir = dp2perp * duv1.x + dp1perp * duv2.x;
+    let b_dir = dp2perp * duv1.y + dp1perp * duv2.y;
+    let invmax = inverseSqrt(max(dot(t_dir, t_dir), dot(b_dir, b_dir)) + 1e-8);
+    let tbn = mat3x3<f32>(t_dir * invmax, b_dir * invmax, base_n);
+    return normalize(tbn * tn);
 }
 
 fn ggx_spec(ndoth: f32, ndotv: f32, ndotl: f32, rough: f32, f0: vec3<f32>) -> vec3<f32> {
@@ -277,19 +307,18 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     let layer_idx = clamp(i32(in.tex_params.x + 0.5), 0, 9);
     let tiled_uv = in.uv * in.tex_params.yz;
     let tex_sample = textureSample(t_albedo, s_albedo, tiled_uv, layer_idx);
+    let pbr_sample = textureSample(t_pbr, s_albedo, tiled_uv, layer_idx);
     let tex_blend = clamp(in.tex_params.w, 0.0, 1.0);
 
-    // Tactile micro-bump normal perturbation (skip sharp UI/window grid layers 3 & 8)
-    let luma = dot(tex_sample.rgb, vec3<f32>(0.299, 0.587, 0.114));
-    let dx_luma = dpdx(luma);
-    let dy_luma = dpdy(luma);
-    let allow_bump = select(1.0, 0.0, layer_idx == 3 || layer_idx == 8);
-    let bump_str = tex_blend * allow_bump * (1.0 - smoothstep(140.0, 950.0, dist)) * 0.32;
-    var n = normalize(base_n - vec3<f32>(dx_luma, 0.0, dy_luma) * bump_str * 10.0);
+    // True tangent-space PBR normal perturbation via cotangent frame
+    let n_map_xy = pbr_sample.xy * 2.0 - vec2<f32>(1.0, 1.0);
+    let norm_str = tex_blend * (1.0 - smoothstep(180.0, 1400.0, dist)) * select(0.92, 0.0, layer_idx == 8);
+    var n = perturb_normal(base_n, v_vec, tiled_uv, n_map_xy, norm_str);
 
     var albedo = in.base_color_alpha.rgb * mix(vec3<f32>(1.0), tex_sample.rgb, tex_blend);
     var emissive = in.emissive_rgb_str.rgb * in.emissive_rgb_str.a;
-    var rough = clamp(in.material_params.x, 0.06, 1.0);
+    var rough = mix(clamp(in.material_params.x, 0.04, 1.0), clamp(pbr_sample.b, 0.04, 0.98), tex_blend * 0.72);
+    let ao = mix(1.0, clamp(pbr_sample.a, 0.25, 1.0), tex_blend * 0.85);
     let metal = in.material_params.y;
     let pmode = i32(in.material_params.z + 0.5);
     let unlit = in.material_params.w;
@@ -297,38 +326,41 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     // Layer 3 active windows (skyscrapers & houses)
     if layer_idx == 3 && tex_blend > 0.2 {
         let win_mask = tex_sample.a;
-        let night_boost = 0.22 + u.env_params.y * 1.45;
-        let flicker = 0.88 + 0.12 * sin(u.env_params.x * 1.4 + in.world_pos.x * 0.07);
-        emissive += tex_sample.rgb * win_mask * night_boost * flicker * 0.88;
+        let night_boost = 0.24 + u.env_params.y * 1.55;
+        let flicker = 0.90 + 0.10 * sin(u.env_params.x * 1.4 + in.world_pos.x * 0.07);
+        emissive += tex_sample.rgb * win_mask * night_boost * flicker * 0.92;
     }
 
-    // Layer 5 aircraft cabin window band
+    // Layer 5 aircraft cabin windows
     if layer_idx == 5 && tex_sample.a > 0.3 {
-        rough = 0.10;
-        emissive += vec3<f32>(1.0, 0.86, 0.58) * u.env_params.y * 0.42;
+        rough = 0.05;
+        emissive += vec3<f32>(1.0, 0.86, 0.58) * u.env_params.y * 0.45;
     }
 
-    // Layer 8 glowing Yosemite STARS+ monitor screen inside cab!
+    // Layer 8 crisp glowing STARS+ ATC monitor screen inside tower cab
     if layer_idx == 8 && tex_blend > 0.2 {
-        emissive += tex_sample.rgb * (0.65 + tex_sample.a * 0.85);
-        rough = 0.08;
+        emissive += tex_sample.rgb * (0.72 + tex_sample.a * 0.88);
+        rough = 0.05;
     }
 
-    // Surface macro-detail modes
+    // World-space macro detail blending (prevents repetition across km-wide tarmac & mountains)
     if pmode == 1 {
-        let g = noise2d(in.world_pos.xz * 0.09);
-        albedo *= (0.88 + g * 0.22);
-        rough = mix(rough, 0.14, u.env_params.w * 0.85);
+        let g = fbm4(in.world_pos.xz * 0.045);
+        albedo *= (0.86 + g * 0.28);
+        rough = mix(rough, 0.08, u.env_params.w * 0.88);
     } else if pmode == 2 {
-        let g1 = fbm4(in.world_pos.xz * 0.008);
-        albedo *= (0.78 + g1 * 0.42);
+        let g1 = fbm4(in.world_pos.xz * 0.006);
+        let g2 = noise2d(in.world_pos.xz * 0.05);
+        albedo *= (0.72 + g1 * 0.38 + g2 * 0.14);
+        // Subtle alpine slope darkening/rock strata on hills
+        let slope_rock = clamp(1.0 - base_n.y, 0.0, 1.0);
+        albedo = mix(albedo, albedo * vec3<f32>(0.82, 0.80, 0.78), smoothstep(0.18, 0.55, slope_rock));
     } else if pmode == 4 {
-        // Hyper-realistic multi-wave glittering ocean water!
         let t = u.env_params.x;
-        let wx = sin(in.world_pos.x * 0.11 + t * 1.4) * 0.06 + cos(in.world_pos.z * 0.19 - t * 1.9) * 0.05;
-        let wz = cos(in.world_pos.z * 0.13 + t * 1.2) * 0.06 + sin((in.world_pos.x + in.world_pos.z) * 0.07 - t * 1.6) * 0.05;
+        let wx = sin(in.world_pos.x * 0.11 + t * 1.4) * 0.07 + cos(in.world_pos.z * 0.19 - t * 1.9) * 0.06;
+        let wz = cos(in.world_pos.z * 0.13 + t * 1.2) * 0.07 + sin((in.world_pos.x + in.world_pos.z) * 0.07 - t * 1.6) * 0.06;
         n = normalize(vec3<f32>(wx, 1.0, wz));
-        rough = 0.07;
+        rough = 0.05;
     }
 
     let raw_ndotl = max(dot(n, l), 0.0);
@@ -336,49 +368,58 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
 
     var lit_color = albedo;
     if unlit < 0.5 {
-        let wrapped = clamp((dot(n, l) + 0.22) / 1.22, 0.0, 1.0);
-        let stepped = floor(wrapped * 5.5) / 5.5;
-        let painter_diff = mix(wrapped, stepped, 0.18) * mix(0.30, 1.0, shadow);
+        // Pure physically-based direct + hemisphere sky/ground IBL + Fresnel sky reflections (no cartoonish stepping!)
+        let direct_diff = raw_ndotl * mix(0.24, 1.0, shadow);
 
         let hemi = 0.5 + 0.5 * n.y;
-        let cool_shadow = u.ambient_color.rgb * vec3<f32>(0.80, 0.90, 1.18);
-        let ambient = mix(cool_shadow * 0.65, u.ambient_color.rgb * 1.26, hemi);
+        let sky_hemi = u.ambient_color.rgb * vec3<f32>(0.92, 1.02, 1.18);
+        let ground_bounce = u.ambient_color.rgb * vec3<f32>(0.62, 0.56, 0.50);
+        let ambient = mix(ground_bounce, sky_hemi, hemi) * ao;
 
         let ndoth = max(dot(n, h), 0.0);
         let ndotv = max(dot(n, v), 0.001);
         let f0 = mix(vec3<f32>(0.04), albedo, metal);
-        let spec = ggx_spec(ndoth, ndotv, max(raw_ndotl, 0.001), rough, f0) * raw_ndotl * shadow;
+        let spec = ggx_spec(ndoth, ndotv, max(raw_ndotl, 0.001), rough, f0) * raw_ndotl * mix(0.15, 1.0, shadow);
 
-        // Sky-reflected Fresnel (mirrors the true sky above water, glass, and aircraft!)
+        // Analytical Sky IBL specular reflection for glass, metal, ocean water, wet runways & chamfered edges
         let refl_dir = reflect(-v, n);
-        let sky_sample = compute_sky_base(vec3<f32>(refl_dir.x, max(refl_dir.y, 0.02), refl_dir.z), l, u.env_params.y);
-        let fresnel_k = pow(1.0 - ndotv, 3.4) * (1.0 - rough * 0.72) * mix(0.28, 0.92, select(metal, 0.85, pmode == 4));
+        let sky_refl = compute_sky_base(refl_dir, l, u.env_params.y);
+        let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - ndotv, 5.0);
+        let env_vis = pow(1.0 - rough, 2.0) * mix(0.28, 1.0, shadow * 0.5 + 0.5);
+        let ibl_spec = sky_refl * fresnel * env_vis * ao * (0.48 + metal * 0.65);
 
-        // Warm practical interior ceiling light inside the control tower cab!
-        let cab_delta = u.cab_light_pos.xyz - in.world_pos;
-        let cab_dist = length(cab_delta);
-        let cab_atten = clamp(1.0 - cab_dist / max(u.cab_light_pos.w, 1.0), 0.0, 1.0);
-        let cab_ndotl = max(dot(n, cab_delta / max(cab_dist, 0.01)), 0.0);
-        let cab_light = vec3<f32>(1.0, 0.84, 0.62) * (cab_atten * cab_atten) * (0.35 + 0.65 * cab_ndotl) * 0.85;
+        // Warm practical point light inside tower cab
+        var local_glow = vec3<f32>(0.0);
+        let cl_vec = u.cab_light_pos.xyz - in.world_pos;
+        let cl_dist = length(cl_vec);
+        if cl_dist < u.cab_light_pos.w {
+            let att = pow(1.0 - cl_dist / max(u.cab_light_pos.w, 1.0), 1.8);
+            let cl_dir = cl_vec / max(cl_dist, 0.001);
+            let cl_ndotl = max(dot(n, cl_dir), 0.0) * 0.65 + 0.35;
+            local_glow = vec3<f32>(1.0, 0.80, 0.56) * att * cl_ndotl * 0.72 * ao;
+        }
 
-        lit_color = albedo * (1.0 - metal * 0.35) * (ambient + u.sun_color.rgb * painter_diff + cab_light)
+        lit_color = albedo * (ambient + u.sun_color.rgb * direct_diff + local_glow)
             + u.sun_color.rgb * spec
-            + sky_sample * fresnel_k;
+            + ibl_spec;
     }
 
-    var final_col = lit_color + emissive;
+    lit_color += emissive;
 
-    // Luminous directional aerial perspective matching the true sky horizon!
-    let view_dir = normalize(in.world_pos - u.cam_pos.xyz);
-    let aerial_col = mix(
-        compute_sky_base(vec3<f32>(view_dir.x, max(view_dir.y, 0.02), view_dir.z), l, u.env_params.y),
-        u.fog_color_density.rgb,
-        clamp(u.fog_color_density.w * 650.0, 0.0, 0.90)
+    // Luminous Aerial Perspective & Distance Haze
+    let night = u.env_params.y;
+    let sun_dot = max(dot(-v, l), 0.0);
+    let twilight = clamp(1.0 - abs(l.y) * 2.4, 0.0, 1.0);
+    let clear_haze = mix(
+        mix(vec3<f32>(0.54, 0.72, 0.90), vec3<f32>(0.96, 0.64, 0.42), pow(sun_dot, 3.0) * twilight),
+        vec3<f32>(0.06, 0.10, 0.19),
+        night
     );
-    let fog_density = u.fog_color_density.w;
-    let dist_fog = 1.0 - exp(-dist * fog_density);
-    let total_fog = clamp(dist_fog, 0.0, 0.90);
-    final_col = mix(final_col, aerial_col, total_fog);
+    let fog_tint = mix(clear_haze, u.fog_color_density.rgb, clamp(u.fog_color_density.w * 1200.0, 0.0, 1.0));
+    let fog_factor = 1.0 - exp(-dist * u.fog_color_density.w);
+    let aerial = smoothstep(320.0, 7200.0, dist) * 0.42;
+    let total_fog = clamp(fog_factor + aerial * (1.0 - fog_factor), 0.0, 0.92);
 
-    return vec4<f32>(aces_filmic(final_col), in.base_color_alpha.a);
+    let out_rgb = mix(lit_color, fog_tint, total_fog);
+    return vec4<f32>(aces_filmic(out_rgb), in.base_color_alpha.a);
 }

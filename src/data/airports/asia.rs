@@ -52,7 +52,11 @@ pub static ASIA_AIRPORTS: &[AirportDef] = &[
             term!("Terminal 2", 260.0, -360.0, 190.0, 20.0, 80.0, 107.0, Concourse, [0.85, 0.85, 0.87]),
         ],
         towers: &[tower!("DEL_MAIN", "Delhi 102m Iconic Tower", 40.0, -140.0, 102.0, 13.0, true)],
-        landmarks: &[lmark!(Highway, 200.0, -980.0, 3400.0, 1.0, 32.0, 107.0)],
+        landmarks: &[
+            lmark!(Highway, 200.0, -980.0, 3400.0, 1.0, 32.0, 107.0),
+            lmark!(ResidentialHouses, 1300.0, -1250.0, 1600.0, 12.0, 800.0, 0.0),
+            lmark!(CitySkyline, 1800.0, 2200.0, 1200.0, 175.0, 1000.0, 0.0),
+        ],
     },
 
     // 24. VABB — Chhatrapati Shivaji Maharaj International Airport (Mumbai)
@@ -92,8 +96,9 @@ pub static ASIA_AIRPORTS: &[AirportDef] = &[
         ],
         towers: &[tower!("BOM_MAIN", "Mumbai Iconic Sculpted Tower", -40.0, -220.0, 84.0, 12.0, true)],
         landmarks: &[
-            lmark!(WaterBay, -3200.0, 0.0, 2400.0, 1.0, 5000.0, 0.0),
-            lmark!(CitySkyline, -1600.0, 1600.0, 2400.0, 180.0, 1600.0, 0.0),
+            lmark!(WaterBay, -3100.0, 0.0, 2800.0, 1.0, 5600.0, 0.0),
+            lmark!(ResidentialHouses, 1300.0, -1100.0, 1200.0, 12.0, 1200.0, 0.0),
+            lmark!(CitySkyline, -1600.0, 1600.0, 2400.0, 200.0, 1600.0, 0.0),
         ],
     },
 
@@ -142,8 +147,9 @@ pub static ASIA_AIRPORTS: &[AirportDef] = &[
             tower!("HKG_NORTH", "HKIA North Runway Tower", -100.0, -500.0, 58.0, 10.0, false),
         ],
         landmarks: &[
-            lmark!(WaterBay, 0.0, -2400.0, 7000.0, 1.0, 3200.0, 0.0),
-            lmark!(MountainRange, 200.0, 2200.0, 5200.0, 640.0, 1800.0, 0.0),
+            lmark!(WaterBay, 0.0, -2400.0, 7400.0, 1.0, 3600.0, 0.0),
+            lmark!(ResidentialHouses, 950.0, 1300.0, 1200.0, 12.0, 900.0, 0.0),
+            lmark!(MountainRange, 200.0, 2300.0, 5200.0, 640.0, 1800.0, 0.0),
             lmark!(HarborShips, 1900.0, -1800.0, 480.0, 24.0, 480.0, 0.0),
         ],
     },
@@ -179,8 +185,9 @@ pub static ASIA_AIRPORTS: &[AirportDef] = &[
         ],
         towers: &[tower!("KTX_MAIN", "Kai Tak Control Tower", -60.0, -360.0, 48.0, 10.5, true)],
         landmarks: &[
-            lmark!(WaterBay, 400.0, 700.0, 4600.0, 1.0, 3800.0, 0.0),
+            lmark!(WaterBay, 400.0, 950.0, 5400.0, 1.0, 4200.0, 0.0),
             lmark!(KowloonActiveApartments, -1100.0, -1080.0, 1200.0, 125.0, 950.0, 45.0),
+            lmark!(CitySkyline, 600.0, 2500.0, 1600.0, 290.0, 950.0, 0.0),
             lmark!(CheckerboardHill, -1550.0, -680.0, 260.0, 98.0, 240.0, 47.0),
             lmark!(HarborShips, -600.0, 950.0, 420.0, 22.0, 420.0, 0.0),
         ],
@@ -236,7 +243,9 @@ pub static ASIA_AIRPORTS: &[AirportDef] = &[
             tower!("PVG_EAST", "Pudong East Tower", 240.0, 40.0, 95.0, 12.0, false),
         ],
         landmarks: &[
-            lmark!(WaterBay, 3200.0, 0.0, 3200.0, 1.0, 6200.0, 0.0),
+            lmark!(WaterBay, 3200.0, 0.0, 3800.0, 1.0, 6800.0, 0.0),
+            lmark!(ResidentialHouses, -1800.0, -600.0, 1100.0, 12.0, 1500.0, 0.0),
+            lmark!(CitySkyline, -2700.0, -2400.0, 1300.0, 350.0, 1200.0, 0.0),
             lmark!(MaglevTrack, -220.0, -1400.0, 2800.0, 8.0, 14.0, 75.0),
         ],
     },
@@ -288,6 +297,8 @@ pub static ASIA_AIRPORTS: &[AirportDef] = &[
         ],
         landmarks: &[
             lmark!(Highway, -900.0, 1200.0, 3400.0, 1.0, 34.0, 45.0),
+            lmark!(ResidentialHouses, -1550.0, -700.0, 1100.0, 12.0, 1400.0, 0.0),
+            lmark!(CitySkyline, -2600.0, 2400.0, 1300.0, 280.0, 1200.0, 0.0),
             lmark!(MountainRange, -1200.0, -3400.0, 5400.0, 480.0, 1500.0, 0.0),
         ],
     },

@@ -62,9 +62,11 @@ pub static US_AIRPORTS: &[AirportDef] = &[
         ],
         towers: &[tower!("SFO_MAIN", "SFO Twisted Glass Tower", -305.0, 290.0, 68.0, 12.0, true)],
         landmarks: &[
-            lmark!(WaterBay, 1600.0, -900.0, 4800.0, 1.0, 4600.0, 0.0),
+            lmark!(WaterBay, 2100.0, -900.0, 5600.0, 1.0, 6400.0, 0.0),
             lmark!(Highway, -900.0, 900.0, 3800.0, 1.0, 28.0, 284.0),
-            lmark!(MountainRange, -2800.0, 800.0, 1400.0, 380.0, 4200.0, 14.0),
+            lmark!(ResidentialHouses, -1550.0, 120.0, 950.0, 12.0, 1800.0, 14.0),
+            lmark!(CitySkyline, -600.0, -3400.0, 1200.0, 270.0, 1000.0, 0.0),
+            lmark!(MountainRange, -3200.0, 600.0, 1600.0, 380.0, 5200.0, 14.0),
             lmark!(HarborShips, 1900.0, -500.0, 400.0, 20.0, 400.0, 0.0),
         ],
     },
@@ -118,9 +120,11 @@ pub static US_AIRPORTS: &[AirportDef] = &[
         ],
         towers: &[tower!("LAX_MAIN", "LAX Central Control Tower", -160.0, 10.0, 84.0, 12.0, true)],
         landmarks: &[
-            lmark!(WaterBay, -3600.0, 100.0, 3400.0, 1.0, 6000.0, 0.0),
+            lmark!(WaterBay, -3800.0, 100.0, 4200.0, 1.0, 7200.0, 0.0),
             lmark!(Highway, 1500.0, 10.0, 36.0, 1.0, 3200.0, 0.0),
-            lmark!(CitySkyline, 2600.0, -1400.0, 900.0, 190.0, 900.0, 0.0),
+            lmark!(ResidentialHouses, 1950.0, -350.0, 1100.0, 12.0, 1900.0, 0.0),
+            lmark!(ResidentialHouses, -200.0, -1450.0, 1600.0, 12.0, 850.0, 0.0),
+            lmark!(CitySkyline, 2600.0, -2200.0, 1100.0, 240.0, 1000.0, 0.0),
         ],
     },
 
@@ -176,8 +180,10 @@ pub static US_AIRPORTS: &[AirportDef] = &[
         ],
         towers: &[tower!("DEN_MAIN", "DEN Concourse C Tower", 20.0, -170.0, 99.0, 13.0, true)],
         landmarks: &[
-            lmark!(MountainRange, -3600.0, -200.0, 1800.0, 560.0, 6000.0, 0.0),
+            lmark!(MountainRange, -3800.0, -200.0, 1800.0, 560.0, 6000.0, 0.0),
             lmark!(Highway, -30.0, 1100.0, 30.0, 1.0, 2200.0, 0.0),
+            lmark!(ResidentialHouses, -1900.0, 1600.0, 1200.0, 12.0, 1200.0, 0.0),
+            lmark!(CitySkyline, -3100.0, 2500.0, 950.0, 200.0, 950.0, 0.0),
         ],
     },
 
@@ -240,7 +246,8 @@ pub static US_AIRPORTS: &[AirportDef] = &[
         ],
         landmarks: &[
             lmark!(Highway, -1100.0, 0.0, 36.0, 1.0, 3200.0, 0.0),
-            lmark!(CitySkyline, -400.0, -2400.0, 900.0, 220.0, 900.0, 0.0),
+            lmark!(ResidentialHouses, -1450.0, -900.0, 900.0, 12.0, 1600.0, 0.0),
+            lmark!(CitySkyline, -400.0, -2600.0, 1000.0, 250.0, 1000.0, 0.0),
         ],
     },
 
@@ -291,8 +298,9 @@ pub static US_AIRPORTS: &[AirportDef] = &[
         ],
         towers: &[tower!("JFK_MAIN", "JFK Central Tower", 35.0, 20.0, 98.0, 13.0, true)],
         landmarks: &[
-            lmark!(WaterBay, -1400.0, 1800.0, 4200.0, 1.0, 2600.0, 0.0),
-            lmark!(CitySkyline, -2800.0, -2400.0, 1200.0, 320.0, 1200.0, 0.0),
+            lmark!(WaterBay, -1000.0, 2400.0, 6400.0, 1.0, 3600.0, 0.0),
+            lmark!(ResidentialHouses, -200.0, -1600.0, 2200.0, 12.0, 900.0, 0.0),
+            lmark!(CitySkyline, -2900.0, -2400.0, 1300.0, 340.0, 1300.0, 0.0),
         ],
     },
 
@@ -344,7 +352,8 @@ pub static US_AIRPORTS: &[AirportDef] = &[
         towers: &[tower!("IAD_MAIN", "Dulles Saarinen Tower", 130.0, -120.0, 99.0, 12.0, true)],
         landmarks: &[
             lmark!(Highway, 40.0, -980.0, 30.0, 1.0, 2400.0, 10.0),
-            lmark!(MountainRange, -3200.0, -1200.0, 1600.0, 260.0, 4500.0, 20.0),
+            lmark!(ResidentialHouses, 1700.0, -900.0, 1100.0, 12.0, 1500.0, 10.0),
+            lmark!(MountainRange, -3400.0, -1200.0, 1600.0, 260.0, 4500.0, 20.0),
         ],
     },
 
@@ -394,7 +403,11 @@ pub static US_AIRPORTS: &[AirportDef] = &[
             term!("Evans Terminal", -110.0, 260.0, 240.0, 20.0, 65.0, 305.0, Crescent, [0.85, 0.85, 0.88]),
         ],
         towers: &[tower!("DTW_MAIN", "DTW Central Tower", -30.0, 80.0, 79.0, 12.0, true)],
-        landmarks: &[lmark!(Highway, -400.0, 1300.0, 3200.0, 1.0, 30.0, 88.0)],
+        landmarks: &[
+            lmark!(Highway, -400.0, 1300.0, 3200.0, 1.0, 30.0, 88.0),
+            lmark!(ResidentialHouses, 1400.0, -800.0, 1000.0, 12.0, 1400.0, 0.0),
+            lmark!(CitySkyline, 2800.0, -2300.0, 900.0, 210.0, 900.0, 0.0),
+        ],
     },
 
     // 8. KORD — Chicago O'Hare International Airport (Multi-Tower Shuttle!)
@@ -452,8 +465,10 @@ pub static US_AIRPORTS: &[AirportDef] = &[
             tower!("ORD_NORTH", "ORD North Satellite Tower", -180.0, -450.0, 66.0, 10.0, false),
         ],
         landmarks: &[
+            lmark!(WaterBay, 4600.0, -600.0, 3400.0, 1.0, 6200.0, 0.0),
             lmark!(Highway, 800.0, 1100.0, 3400.0, 1.0, 32.0, 0.0),
-            lmark!(CitySkyline, 3200.0, 1600.0, 1100.0, 280.0, 1100.0, 0.0),
+            lmark!(ResidentialHouses, -1700.0, 1300.0, 1100.0, 12.0, 1200.0, 0.0),
+            lmark!(CitySkyline, 3200.0, 1700.0, 1200.0, 300.0, 1200.0, 0.0),
         ],
     },
 
@@ -498,8 +513,10 @@ pub static US_AIRPORTS: &[AirportDef] = &[
         ],
         towers: &[tower!("SEA_MAIN", "Sea-Tac Tower", 430.0, -80.0, 82.0, 11.0, true)],
         landmarks: &[
-            lmark!(WaterBay, -2900.0, 0.0, 2600.0, 1.0, 5600.0, 0.0),
-            lmark!(MountainRange, 3400.0, 1200.0, 1800.0, 620.0, 4800.0, 0.0),
+            lmark!(WaterBay, -3200.0, 0.0, 3200.0, 1.0, 6400.0, 0.0),
+            lmark!(ResidentialHouses, 1500.0, -700.0, 900.0, 12.0, 1600.0, 0.0),
+            lmark!(CitySkyline, -400.0, -2800.0, 950.0, 220.0, 950.0, 0.0),
+            lmark!(MountainRange, 3400.0, 1600.0, 1800.0, 640.0, 4800.0, 0.0),
         ],
     },
 
@@ -545,7 +562,8 @@ pub static US_AIRPORTS: &[AirportDef] = &[
         ],
         towers: &[tower!("LAS_MAIN", "Las Vegas Tower", 20.0, -240.0, 107.0, 12.0, true)],
         landmarks: &[
-            lmark!(CitySkyline, -1600.0, -1200.0, 1000.0, 230.0, 600.0, 0.0),
+            lmark!(ResidentialHouses, 1600.0, 1100.0, 1100.0, 12.0, 1300.0, 0.0),
+            lmark!(CitySkyline, -1600.0, -1300.0, 1100.0, 240.0, 700.0, 0.0),
             lmark!(MountainRange, -3400.0, 400.0, 1500.0, 460.0, 5000.0, 10.0),
         ],
     },
@@ -581,8 +599,10 @@ pub static US_AIRPORTS: &[AirportDef] = &[
         ],
         towers: &[tower!("SAN_MAIN", "Lindbergh Field Tower", -90.0, 200.0, 48.0, 10.0, true)],
         landmarks: &[
-            lmark!(WaterBay, -300.0, 1200.0, 4200.0, 1.0, 1600.0, 0.0),
-            lmark!(CitySkyline, 1950.0, 120.0, 800.0, 160.0, 900.0, 0.0),
+            lmark!(WaterBay, -400.0, 1450.0, 5200.0, 1.0, 2400.0, 0.0),
+            lmark!(WaterBay, -3600.0, 200.0, 3200.0, 1.0, 5600.0, 0.0),
+            lmark!(ResidentialHouses, -600.0, -1050.0, 1600.0, 12.0, 800.0, 0.0),
+            lmark!(CitySkyline, 1950.0, 180.0, 900.0, 180.0, 950.0, 0.0),
             lmark!(HarborShips, 120.0, 900.0, 320.0, 22.0, 320.0, 0.0),
         ],
     },

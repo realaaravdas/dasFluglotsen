@@ -17,10 +17,12 @@ const TEX_WOOD: u32 = 4;
 const TEX_FUSELAGE: u32 = 5;
 const TEX_WATER: u32 = 6;
 const TEX_ENAMEL: u32 = 7;
+const TEX_ATC_SCREEN: u32 = 8;
+const TEX_HOUSE_ROOF: u32 = 9;
 
 pub struct SceneBatches {
-    pub opaque: [Vec<InstanceRaw>; 7],
-    pub transparent: [Vec<InstanceRaw>; 7],
+    pub opaque: [Vec<InstanceRaw>; 8],
+    pub transparent: [Vec<InstanceRaw>; 8],
 }
 
 impl SceneBatches {
@@ -785,29 +787,287 @@ fn push_landmarks(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, nigh
                 );
             }
             LandmarkKind::CitySkyline | LandmarkKind::CanaryWharf => {
-                for ix in -3i32..=3 {
-                    for iz in -1i32..=1 {
-                        let bx = lm.center[0] + ix as f32 * 130.0;
-                        let bz = lm.center[1] + iz as f32 * 140.0;
-                        let bh = lm.size[1] * (0.45 + (((ix * 17 + iz * 31).abs() % 7) as f32) * 0.11);
+                for ix in -4i32..=4 {
+                    for iz in -2i32..=2 {
+                        let h_seed = ((ix * 17 + iz * 31).abs() % 9) as f32;
+                        let bx = lm.center[0] + ix as f32 * 115.0 + (iz as f32 * 22.0);
+                        let bz = lm.center[1] + iz as f32 * 120.0;
+                        let bh = lm.size[1] * (0.36 + h_seed * 0.085);
+                        let bw = 46.0 + (h_seed % 3.0) * 10.0;
+                        let glass_tint = if h_seed > 4.0 { [0.34, 0.44, 0.56] } else { [0.46, 0.48, 0.52] };
+                        // Architectural podium base
                         batches.push(
                             MeshKind::Box,
                             inst_tex(
-                                make_transform(Vec3::new(bx, bh * 0.5, bz), 0.0, 0.0, 0.0, Vec3::new(56.0, bh, 56.0)),
-                                [0.38, 0.44, 0.52],
+                                make_transform(Vec3::new(bx, 10.0, bz), 0.0, 0.0, 0.0, Vec3::new(bw * 1.25, 20.0, bw * 1.25)),
+                                [0.44, 0.45, 0.48],
                                 1.0,
-                                [0.8, 0.85, 1.0],
-                                night * 0.18,
-                                0.32,
-                                0.45,
+                                [0.0, 0.0, 0.0],
+                                0.0,
+                                0.65,
+                                0.15,
+                                0.0,
+                                false,
+                                TEX_CONCRETE,
+                                [2.0, 1.0],
+                                0.85,
+                            ),
+                            false,
+                        );
+                        // Main tower shaft
+                        batches.push(
+                            MeshKind::Box,
+                            inst_tex(
+                                make_transform(Vec3::new(bx, bh * 0.5 + 10.0, bz), 0.0, 0.0, 0.0, Vec3::new(bw, bh, bw)),
+                                glass_tint,
+                                1.0,
+                                [0.85, 0.88, 1.0],
+                                night * 0.16,
+                                0.24,
+                                0.58,
                                 0.0,
                                 false,
                                 TEX_WINDOWS,
-                                [2.0, (bh / 30.0).max(2.0)],
+                                [2.0, (bh / 26.0).max(2.0)],
+                                0.92,
+                            ),
+                            false,
+                        );
+                        // Stepped upper crown
+                        let crown_h = bh * 0.24;
+                        batches.push(
+                            MeshKind::Box,
+                            inst_tex(
+                                make_transform(Vec3::new(bx, bh + 10.0 + crown_h * 0.5, bz), 0.0, 0.0, 0.0, Vec3::new(bw * 0.68, crown_h, bw * 0.68)),
+                                [0.50, 0.56, 0.64],
+                                1.0,
+                                [0.9, 0.9, 1.0],
+                                night * 0.22,
+                                0.22,
+                                0.62,
+                                0.0,
+                                false,
+                                TEX_WINDOWS,
+                                [1.5, 1.5],
                                 0.90,
                             ),
                             false,
                         );
+                        // Aviation spire & obstruction beacon on tall towers
+                        if h_seed >= 6.0 {
+                            let top_y = bh + 10.0 + crown_h;
+                            batches.push(
+                                MeshKind::Cylinder,
+                                inst(
+                                    make_transform(Vec3::new(bx, top_y + 18.0, bz), 0.0, 0.0, 0.0, Vec3::new(2.2, 36.0, 2.2)),
+                                    [0.82, 0.84, 0.88],
+                                    1.0,
+                                    [0.0, 0.0, 0.0],
+                                    0.0,
+                                    0.3,
+                                    0.8,
+                                    0.0,
+                                    false,
+                                ),
+                                false,
+                            );
+                            let blink = ((time_s * 1.8 + h_seed).sin() > 0.1) as u8 as f32;
+                            batches.push(
+                                MeshKind::Box,
+                                inst(
+                                    make_transform(Vec3::new(bx, top_y + 37.0, bz), 0.0, 0.0, 0.0, Vec3::new(3.2, 3.2, 3.2)),
+                                    [1.0, 0.14, 0.12],
+                                    1.0,
+                                    [1.0, 0.15, 0.12],
+                                    1.8 * blink,
+                                    0.2,
+                                    0.0,
+                                    0.0,
+                                    true,
+                                ),
+                                false,
+                            );
+                        }
+                    }
+                }
+                // Iconic City Landmark Towers in real-world direction!
+                match ap.icao {
+                    "KSFO" => {
+                        // Transamerica Pyramid silhouette in SF Downtown
+                        batches.push(
+                            MeshKind::Cone,
+                            inst_tex(
+                                make_transform(Vec3::new(lm.center[0] + 120.0, 145.0, lm.center[1] - 40.0), 45.0, 0.0, 0.0, Vec3::new(72.0, 290.0, 72.0)),
+                                [0.88, 0.89, 0.91],
+                                1.0,
+                                [1.0, 0.92, 0.75],
+                                night * 0.45,
+                                0.3,
+                                0.2,
+                                0.0,
+                                false,
+                                TEX_CONCRETE,
+                                [3.0, 8.0],
+                                0.85,
+                            ),
+                            false,
+                        );
+                    }
+                    "KSEA" | "EDDI" => {
+                        // Space Needle (SEA) / Fernsehturm TV Tower (BER)
+                        batches.push(
+                            MeshKind::Cylinder,
+                            inst(
+                                make_transform(Vec3::new(lm.center[0], 130.0, lm.center[1]), 0.0, 0.0, 0.0, Vec3::new(14.0, 260.0, 14.0)),
+                                [0.85, 0.87, 0.90],
+                                1.0,
+                                [0.0, 0.0, 0.0],
+                                0.0,
+                                0.35,
+                                0.6,
+                                0.0,
+                                false,
+                            ),
+                            false,
+                        );
+                        batches.push(
+                            MeshKind::Dome,
+                            inst(
+                                make_transform(Vec3::new(lm.center[0], 205.0, lm.center[1]), 0.0, 0.0, 0.0, Vec3::new(54.0, 28.0, 54.0)),
+                                [0.92, 0.94, 0.96],
+                                1.0,
+                                [0.4, 0.8, 1.0],
+                                0.4 + night * 0.8,
+                                0.2,
+                                0.8,
+                                0.0,
+                                false,
+                            ),
+                            false,
+                        );
+                    }
+                    "ZSPD" => {
+                        // Oriental Pearl Tower in Pudong Lujiazui
+                        batches.push(
+                            MeshKind::Cylinder,
+                            inst(
+                                make_transform(Vec3::new(lm.center[0] - 80.0, 190.0, lm.center[1]), 0.0, 0.0, 0.0, Vec3::new(16.0, 380.0, 16.0)),
+                                [0.88, 0.86, 0.90],
+                                1.0,
+                                [0.9, 0.2, 0.55],
+                                0.4 + night * 0.8,
+                                0.25,
+                                0.7,
+                                0.0,
+                                false,
+                            ),
+                            false,
+                        );
+                        for sy in [140.0, 260.0] {
+                            batches.push(
+                                MeshKind::Dome,
+                                inst(
+                                    make_transform(Vec3::new(lm.center[0] - 80.0, sy, lm.center[1]), 0.0, 0.0, 0.0, Vec3::new(52.0, 52.0, 52.0)),
+                                    [0.95, 0.28, 0.58],
+                                    1.0,
+                                    [1.0, 0.25, 0.65],
+                                    0.55 + night * 0.9,
+                                    0.18,
+                                    0.8,
+                                    0.0,
+                                    false,
+                                ),
+                                false,
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            LandmarkKind::ResidentialHouses => {
+                // Dense suburban/urban house neighborhoods with pitched shingle/terracotta/snow roofs & streetlamps!
+                let cols = (lm.size[0] / 85.0).clamp(4.0, 14.0) as i32;
+                let rows = (lm.size[2] / 85.0).clamp(4.0, 14.0) as i32;
+                let wall_palette = [
+                    [0.86, 0.82, 0.76],
+                    [0.78, 0.84, 0.86],
+                    [0.88, 0.76, 0.66],
+                    [0.74, 0.78, 0.72],
+                ];
+                let roof_palette = if snow {
+                    [[0.88, 0.91, 0.95], [0.84, 0.88, 0.93], [0.86, 0.89, 0.94]]
+                } else if matches!(ap.region, crate::data::airlines::RegionTag::Germany | crate::data::airlines::RegionTag::Switzerland | crate::data::airlines::RegionTag::UK) {
+                    [[0.58, 0.26, 0.20], [0.36, 0.34, 0.34], [0.64, 0.32, 0.22]]
+                } else {
+                    [[0.32, 0.34, 0.38], [0.46, 0.32, 0.24], [0.26, 0.30, 0.35]]
+                };
+                for ix in -cols / 2..=cols / 2 {
+                    for iz in -rows / 2..=rows / 2 {
+                        let seed = (ix * 37 + iz * 53).abs() as usize;
+                        if seed % 5 == 0 {
+                            continue; // street / yard spacing
+                        }
+                        let hx = lm.center[0] + ix as f32 * 85.0 + ((seed % 7) as f32 - 3.0) * 4.0;
+                        let hz = lm.center[1] + iz as f32 * 85.0 + (((seed / 3) % 7) as f32 - 3.0) * 4.0;
+                        let hw = 18.0 + (seed % 4) as f32 * 3.0;
+                        let hh = 8.0 + (seed % 3) as f32 * 2.5;
+                        let hd = 16.0 + ((seed / 2) % 4) as f32 * 2.5;
+                        let yaw = if seed % 2 == 0 { lm.yaw_deg } else { lm.yaw_deg + 90.0 };
+
+                        batches.push(
+                            MeshKind::Box,
+                            inst_tex(
+                                make_transform(Vec3::new(hx, hh * 0.5, hz), yaw, 0.0, 0.0, Vec3::new(hw, hh, hd)),
+                                wall_palette[seed % wall_palette.len()],
+                                1.0,
+                                [1.0, 0.85, 0.55],
+                                night * 0.14,
+                                0.78,
+                                0.0,
+                                0.0,
+                                false,
+                                TEX_WINDOWS,
+                                [1.0, 0.5],
+                                0.85,
+                            ),
+                            false,
+                        );
+                        batches.push(
+                            MeshKind::PitchedRoof,
+                            inst_tex(
+                                make_transform(Vec3::new(hx, hh + 3.2, hz), yaw, 0.0, 0.0, Vec3::new(hw * 1.08, 6.4, hd * 1.06)),
+                                roof_palette[seed % roof_palette.len()],
+                                1.0,
+                                [0.0, 0.0, 0.0],
+                                0.0,
+                                0.85,
+                                0.0,
+                                0.0,
+                                false,
+                                TEX_HOUSE_ROOF,
+                                [2.0, 2.0],
+                                0.90,
+                            ),
+                            false,
+                        );
+                        // Warm neighborhood streetlamp every few houses at dusk/night
+                        if night > 0.12 && seed % 7 == 1 {
+                            batches.push(
+                                MeshKind::Box,
+                                inst(
+                                    make_transform(Vec3::new(hx + hw * 0.8, 6.5, hz), 0.0, 0.0, 0.0, Vec3::new(1.2, 1.2, 1.2)),
+                                    [1.0, 0.86, 0.55],
+                                    1.0,
+                                    [1.0, 0.82, 0.45],
+                                    1.6 * night,
+                                    0.3,
+                                    0.0,
+                                    0.0,
+                                    true,
+                                ),
+                                false,
+                            );
+                        }
                     }
                 }
             }
@@ -1206,33 +1466,102 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         false,
     );
 
-    // Sleek iMac-style Yosemite ATC Monitors
+    // Sleek 3D iMac Yosemite ATC Monitors (with real live STARS radar texture!)
     for mx in [-2.1, 0.0, 2.1] {
+        // Aluminum L-stand (behind the display!)
         batches.push(
             MeshKind::Box,
             inst(
-                make_transform(origin + Vec3::new(mx, 0.92, -4.52), mx * -6.0, 0.0, 0.0, Vec3::new(0.14, 0.22, 0.08)),
-                [0.80, 0.82, 0.86],
+                make_transform(origin + Vec3::new(mx, 0.89, -4.585), mx * -6.0, 0.0, 0.0, Vec3::new(0.15, 0.22, 0.04)),
+                [0.82, 0.84, 0.88],
                 1.0,
                 [0.0, 0.0, 0.0],
                 0.0,
-                0.25,
-                0.8,
+                0.22,
+                0.85,
                 0.0,
                 false,
             ),
             false,
         );
+        // Aluminum base foot
         batches.push(
             MeshKind::Box,
             inst(
-                make_transform(origin + Vec3::new(mx, 1.06, -4.55), mx * -6.0, -14.0, 0.0, Vec3::new(0.76, 0.42, 0.05)),
-                [0.10, 0.14, 0.18],
+                make_transform(origin + Vec3::new(mx, 0.805, -4.52), mx * -6.0, 0.0, 0.0, Vec3::new(0.22, 0.015, 0.18)),
+                [0.82, 0.84, 0.88],
                 1.0,
-                if mx == 0.0 { [0.10, 0.52, 0.88] } else { [0.06, 0.45, 0.30] },
-                0.78,
-                0.2,
-                0.6,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.22,
+                0.85,
+                0.0,
+                false,
+            ),
+            false,
+        );
+        // Glossy black display bezel backing
+        batches.push(
+            MeshKind::Box,
+            inst(
+                make_transform(origin + Vec3::new(mx, 1.05, -4.55), mx * -6.0, -10.0, 0.0, Vec3::new(0.84, 0.48, 0.04)),
+                [0.08, 0.09, 0.11],
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.15,
+                0.7,
+                0.0,
+                false,
+            ),
+            false,
+        );
+        // Brushed aluminum iMac chin strip
+        batches.push(
+            MeshKind::Box,
+            inst(
+                make_transform(origin + Vec3::new(mx, 0.84, -4.51), mx * -6.0, -10.0, 0.0, Vec3::new(0.84, 0.07, 0.045)),
+                [0.84, 0.86, 0.90],
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.22,
+                0.85,
+                0.0,
+                false,
+            ),
+            false,
+        );
+        // Live Yosemite + STARS Radar Display Panel (Layer 8!)
+        batches.push(
+            MeshKind::Box,
+            inst_tex(
+                make_transform(origin + Vec3::new(mx, 1.07, -4.525), mx * -6.0, -10.0, 0.0, Vec3::new(0.78, 0.41, 0.02)),
+                [0.95, 0.97, 1.0],
+                1.0,
+                [0.10, 0.25, 0.42],
+                0.35,
+                0.10,
+                0.4,
+                0.0,
+                false,
+                TEX_ATC_SCREEN,
+                [1.0, 1.0],
+                1.0,
+            ),
+            false,
+        );
+        // Aluminum wireless keyboard on desk
+        batches.push(
+            MeshKind::Box,
+            inst(
+                make_transform(origin + Vec3::new(mx, 0.81, -4.22), mx * -6.0, 0.0, 0.0, Vec3::new(0.36, 0.02, 0.13)),
+                [0.88, 0.90, 0.92],
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.28,
+                0.7,
                 0.0,
                 false,
             ),
@@ -1410,7 +1739,7 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
     batches.push(
         MeshKind::Cylinder,
         inst(
-            make_transform(origin + Vec3::new(-2.4, 1.02, -4.1), 0.0, 85.0, 0.0, Vec3::new(0.22, 0.50, 0.22)),
+            make_transform(origin + Vec3::new(-2.45, 0.87, -4.15), 18.0, 88.0, 0.0, Vec3::new(0.10, 0.34, 0.10)),
             [0.24, 0.25, 0.28],
             1.0,
             lg_col,
@@ -1422,40 +1751,65 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         ),
         false,
     );
-    // Potted Fern (ceramic pot + 2 green tiers)
+    // Detailed Multi-Frond Potted Fern (terracotta pot + rich soil + 10 arching leafy fronds!)
+    batches.push(
+        MeshKind::Cylinder,
+        inst_tex(
+            make_transform(origin + Vec3::new(-1.4, 0.90, -4.2), 0.0, 0.0, 0.0, Vec3::new(0.26, 0.22, 0.26)),
+            [0.68, 0.34, 0.20],
+            1.0,
+            [0.0, 0.0, 0.0],
+            0.0,
+            0.75,
+            0.0,
+            0.0,
+            false,
+            TEX_CONCRETE,
+            [2.0, 1.0],
+            0.7,
+        ),
+        false,
+    );
     batches.push(
         MeshKind::Cylinder,
         inst(
-            make_transform(origin + Vec3::new(-1.4, 0.92, -4.2), 0.0, 0.0, 0.0, Vec3::new(0.28, 0.24, 0.28)),
-            [0.72, 0.38, 0.24],
+            make_transform(origin + Vec3::new(-1.4, 1.01, -4.2), 0.0, 0.0, 0.0, Vec3::new(0.23, 0.03, 0.23)),
+            [0.20, 0.14, 0.10],
             1.0,
             [0.0, 0.0, 0.0],
             0.0,
-            0.7,
+            0.95,
             0.0,
             0.0,
             false,
         ),
         false,
     );
-    batches.push(
-        MeshKind::Cone,
-        inst_tex(
-            make_transform(origin + Vec3::new(-1.4, 1.16, -4.2), 0.0, 0.0, 0.0, Vec3::new(0.42, 0.42, 0.42)),
-            [0.18, 0.62, 0.24],
-            1.0,
-            [0.0, 0.0, 0.0],
-            0.0,
-            0.8,
-            0.0,
-            0.0,
+    for f in 0..10 {
+        let ang = (f as f32 / 10.0) * std::f32::consts::TAU;
+        let tilt = 28.0 + ((f % 3) as f32) * 14.0;
+        let fx = -1.4 + ang.sin() * 0.12;
+        let fz = -4.2 - ang.cos() * 0.12;
+        let leaf_col = if f % 2 == 0 { [0.16, 0.48, 0.20] } else { [0.22, 0.56, 0.26] };
+        batches.push(
+            MeshKind::SweptWing,
+            inst_tex(
+                make_transform(origin + Vec3::new(fx, 1.12 + ((f % 2) as f32) * 0.06, fz), ang.to_degrees(), tilt, 0.0, Vec3::new(0.14, 0.04, 0.32)),
+                leaf_col,
+                1.0,
+                [0.0, 0.0, 0.0],
+                0.0,
+                0.78,
+                0.0,
+                0.0,
+                false,
+                TEX_TERRAIN,
+                [1.0, 1.0],
+                0.65,
+            ),
             false,
-            TEX_TERRAIN,
-            [2.0, 2.0],
-            0.7,
-        ),
-        false,
-    );
+        );
+    }
     let alarm_glow = if sim.tower.alarm_flash_s > 0.0 && ((time_s * 8.0).sin() > 0.0) { 2.0 } else { 0.25 };
     batches.push(
         MeshKind::Box,

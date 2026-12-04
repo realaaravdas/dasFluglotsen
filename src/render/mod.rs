@@ -5,8 +5,8 @@ pub mod textures;
 #[cfg(target_arch = "wasm32")]
 mod gpu {
     use crate::render::mesh::{
-        build_cone, build_cylinder, build_dome, build_fuselage, build_swept_wing, build_tailfin,
-        build_unit_box, InstanceRaw, MeshData, Vertex,
+        build_cone, build_cylinder, build_dome, build_fuselage, build_pitched_roof,
+        build_swept_wing, build_tailfin, build_unit_box, InstanceRaw, MeshData, Vertex,
     };
     use crate::render::scene::{build_scene, SceneBatches};
     use crate::render::textures::{generate_texture_array, TEX_LAYERS, TEX_SIZE};
@@ -29,6 +29,7 @@ mod gpu {
         ambient_color: [f32; 4],
         fog_color_density: [f32; 4],
         env_params: [f32; 4],
+        cab_light_pos: [f32; 4], // xyz = active tower cab ceiling light pos, w = radius
     }
 
     struct GpuMesh {
@@ -37,7 +38,7 @@ mod gpu {
         index_count: u32,
     }
 
-    const MAX_INSTANCES: usize = 4096;
+    const MAX_INSTANCES: usize = 24576;
     const SHADOW_RES: u32 = 2048;
 
     pub struct Renderer {
@@ -59,7 +60,7 @@ mod gpu {
         world_opaque_pipeline: wgpu::RenderPipeline,
         world_trans_pipeline: wgpu::RenderPipeline,
 
-        meshes: [GpuMesh; 7],
+        meshes: [GpuMesh; 8],
         instance_buf: wgpu::Buffer,
         batches: SceneBatches,
         staged_instances: Vec<InstanceRaw>,
@@ -485,6 +486,7 @@ mod gpu {
                 upload_mesh(build_swept_wing(), "wing"),
                 upload_mesh(build_tailfin(), "tail"),
                 upload_mesh(build_dome(), "dome"),
+                upload_mesh(build_pitched_roof(), "roof"),
             ];
 
             let instance_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -553,13 +555,13 @@ mod gpu {
             let light_view_proj = light_proj * light_view;
 
             let (fog_rgb, fog_density, wet) = match sim.state.weather {
-                WeatherType::Clear => ([0.62, 0.76, 0.90], 0.00014, 0.0),
-                WeatherType::Cloudy => ([0.58, 0.66, 0.75], 0.00024, 0.1),
-                WeatherType::Rain => ([0.36, 0.44, 0.54], 0.00048, 1.0),
-                WeatherType::Fog => ([0.72, 0.77, 0.82], 0.00145, 0.35),
-                WeatherType::Snow => ([0.78, 0.83, 0.90], 0.00072, 0.2),
-                WeatherType::Thunderstorm => ([0.24, 0.28, 0.36], 0.00068, 1.0),
-                WeatherType::WindShear => ([0.45, 0.50, 0.58], 0.00042, 0.6),
+                WeatherType::Clear => ([0.66, 0.80, 0.94], 0.000055, 0.0),
+                WeatherType::Cloudy => ([0.58, 0.67, 0.77], 0.00014, 0.1),
+                WeatherType::Rain => ([0.36, 0.45, 0.56], 0.00038, 1.0),
+                WeatherType::Fog => ([0.74, 0.79, 0.84], 0.00125, 0.35),
+                WeatherType::Snow => ([0.80, 0.85, 0.92], 0.00052, 0.2),
+                WeatherType::Thunderstorm => ([0.24, 0.28, 0.36], 0.00058, 1.0),
+                WeatherType::WindShear => ([0.46, 0.52, 0.60], 0.00032, 0.6),
             };
             let night = sim.env.night_factor;
             let fog_col = [
@@ -568,6 +570,7 @@ mod gpu {
                 fog_rgb[2] * (1.0 - night * 0.68),
             ];
 
+            let active_tw = &ap.towers[sim.state.current_tower_idx % ap.towers.len()];
             let uniforms = Uniforms {
                 view_proj: view_proj.to_cols_array_2d(),
                 inv_view_proj: inv_view_proj.to_cols_array_2d(),
@@ -583,6 +586,7 @@ mod gpu {
                 ],
                 fog_color_density: [fog_col[0], fog_col[1], fog_col[2], fog_density],
                 env_params: [time_s, night, sim.env.aurora_strength, wet],
+                cab_light_pos: [active_tw.pos[0], active_tw.cab_height_m + 3.0, active_tw.pos[2] - 1.8, 18.0],
             };
             self.queue
                 .write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
@@ -590,9 +594,9 @@ mod gpu {
             build_scene(sim, &mut self.batches, time_s);
 
             self.staged_instances.clear();
-            let mut opaque_ranges = [(0u32, 0u32); 7];
-            let mut trans_ranges = [(0u32, 0u32); 7];
-            for i in 0..7 {
+            let mut opaque_ranges = [(0u32, 0u32); 8];
+            let mut trans_ranges = [(0u32, 0u32); 8];
+            for i in 0..8 {
                 let start = self.staged_instances.len() as u32;
                 let avail = MAX_INSTANCES.saturating_sub(self.staged_instances.len());
                 let take = self.batches.opaque[i].len().min(avail);
@@ -600,7 +604,7 @@ mod gpu {
                     .extend_from_slice(&self.batches.opaque[i][..take]);
                 opaque_ranges[i] = (start, start + take as u32);
             }
-            for i in 0..7 {
+            for i in 0..8 {
                 let start = self.staged_instances.len() as u32;
                 let avail = MAX_INSTANCES.saturating_sub(self.staged_instances.len());
                 let take = self.batches.transparent[i].len().min(avail);
@@ -655,7 +659,7 @@ mod gpu {
                 spass.set_pipeline(&self.shadow_pipeline);
                 spass.set_bind_group(0, &self.shadow_bg, &[]);
                 spass.set_vertex_buffer(1, self.instance_buf.slice(..));
-                for i in 0..7 {
+                for i in 0..8 {
                     let (s, e) = opaque_ranges[i];
                     if e > s {
                         spass.set_vertex_buffer(0, self.meshes[i].vbuf.slice(..));
@@ -706,7 +710,7 @@ mod gpu {
                 rpass.set_pipeline(&self.world_opaque_pipeline);
                 rpass.set_bind_group(0, &self.uniform_bg, &[]);
                 rpass.set_vertex_buffer(1, self.instance_buf.slice(..));
-                for i in 0..7 {
+                for i in 0..8 {
                     let (s, e) = opaque_ranges[i];
                     if e > s {
                         rpass.set_vertex_buffer(0, self.meshes[i].vbuf.slice(..));
@@ -721,7 +725,7 @@ mod gpu {
                 rpass.set_pipeline(&self.world_trans_pipeline);
                 rpass.set_bind_group(0, &self.uniform_bg, &[]);
                 rpass.set_vertex_buffer(1, self.instance_buf.slice(..));
-                for i in 0..7 {
+                for i in 0..8 {
                     let (s, e) = trans_ranges[i];
                     if e > s {
                         rpass.set_vertex_buffer(0, self.meshes[i].vbuf.slice(..));

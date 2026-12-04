@@ -49,7 +49,8 @@ pub static EUROPE_AIRPORTS: &[AirportDef] = &[
         towers: &[tower!("LHR_MAIN", "Heathrow Visual Control Room", 80.0, -30.0, 87.0, 13.0, true)],
         landmarks: &[
             lmark!(Highway, 0.0, -1000.0, 3400.0, 1.0, 34.0, 0.0),
-            lmark!(CitySkyline, 3600.0, 200.0, 1200.0, 240.0, 1400.0, 0.0),
+            lmark!(ResidentialHouses, 1200.0, -1250.0, 1800.0, 12.0, 900.0, 0.0),
+            lmark!(CitySkyline, 3400.0, 200.0, 1200.0, 260.0, 1400.0, 0.0),
         ],
     },
 
@@ -84,7 +85,10 @@ pub static EUROPE_AIRPORTS: &[AirportDef] = &[
             term!("South Terminal", 180.0, -280.0, 240.0, 22.0, 110.0, 260.0, Concourse, [0.85, 0.86, 0.88]),
         ],
         towers: &[tower!("LGW_MAIN", "Gatwick Control Tower", 30.0, -210.0, 62.0, 10.0, true)],
-        landmarks: &[lmark!(Highway, 800.0, -800.0, 2600.0, 1.0, 28.0, 0.0)],
+        landmarks: &[
+            lmark!(Highway, 800.0, -800.0, 2600.0, 1.0, 28.0, 0.0),
+            lmark!(ResidentialHouses, 350.0, 1250.0, 1600.0, 12.0, 900.0, 0.0),
+        ],
     },
 
     // 14. EGSS — London Stansted Airport
@@ -117,7 +121,10 @@ pub static EUROPE_AIRPORTS: &[AirportDef] = &[
             term!("Stansted Foster Terminal", 40.0, 280.0, 320.0, 20.0, 110.0, 224.0, Concourse, [0.87, 0.90, 0.94]),
         ],
         towers: &[tower!("STN_MAIN", "Stansted Tower", -40.0, -180.0, 56.0, 10.0, true)],
-        landmarks: &[lmark!(Highway, 600.0, 1200.0, 2800.0, 1.0, 26.0, 314.0)],
+        landmarks: &[
+            lmark!(Highway, 600.0, 1200.0, 2800.0, 1.0, 26.0, 314.0),
+            lmark!(ResidentialHouses, -1550.0, 350.0, 900.0, 12.0, 1400.0, 0.0),
+        ],
     },
 
     // 15. EGLC — London City Airport
@@ -149,8 +156,9 @@ pub static EUROPE_AIRPORTS: &[AirportDef] = &[
         ],
         towers: &[tower!("LCY_MAIN", "London City Digital Tower", 140.0, -200.0, 44.0, 9.0, true)],
         landmarks: &[
-            lmark!(WaterBay, 0.0, 520.0, 2600.0, 1.0, 820.0, 0.0),
-            lmark!(CanaryWharf, -1850.0, -120.0, 700.0, 235.0, 700.0, 0.0),
+            lmark!(WaterBay, 0.0, 620.0, 3400.0, 1.0, 1050.0, 0.0),
+            lmark!(ResidentialHouses, 400.0, -1050.0, 1800.0, 12.0, 800.0, 0.0),
+            lmark!(CanaryWharf, -1850.0, -120.0, 750.0, 245.0, 750.0, 0.0),
             lmark!(HarborShips, 400.0, 380.0, 260.0, 16.0, 260.0, 0.0),
         ],
     },
@@ -195,7 +203,10 @@ pub static EUROPE_AIRPORTS: &[AirportDef] = &[
             term!("Terminal 5 & SkyCity", 50.0, 60.0, 130.0, 22.0, 280.0, 12.0, Pier, [0.85, 0.87, 0.90]),
         ],
         towers: &[tower!("ARN_MAIN", "Arlanda Sculpted Tower", 160.0, -20.0, 83.0, 11.0, true)],
-        landmarks: &[lmark!(WaterBay, -2400.0, -1400.0, 1600.0, 1.0, 2200.0, 0.0)],
+        landmarks: &[
+            lmark!(WaterBay, -2400.0, -1400.0, 2200.0, 1.0, 2800.0, 0.0),
+            lmark!(ResidentialHouses, -1500.0, -400.0, 900.0, 12.0, 1400.0, 0.0),
+        ],
     },
 
     // 17. ESUP — Pajala Airport (Swedish Lapland — Story Mode Start!)
@@ -226,7 +237,10 @@ pub static EUROPE_AIRPORTS: &[AirportDef] = &[
             term!("Pajala Arctic Terminal", -10.0, -210.0, 120.0, 12.0, 45.0, 112.0, Concourse, [0.76, 0.42, 0.34]),
         ],
         towers: &[tower!("PJA_MAIN", "Pajala Lapland Tower", 100.0, -190.0, 32.0, 8.5, true)],
-        landmarks: &[lmark!(Highway, -200.0, -680.0, 2400.0, 1.0, 18.0, 112.0)],
+        landmarks: &[
+            lmark!(Highway, -200.0, -680.0, 2400.0, 1.0, 18.0, 112.0),
+            lmark!(ResidentialHouses, -300.0, -960.0, 1200.0, 10.0, 520.0, 0.0),
+        ],
     },
 
     // 18. LSZH — Zurich Airport (Kloten)
@@ -269,7 +283,11 @@ pub static EUROPE_AIRPORTS: &[AirportDef] = &[
             term!("Midfield Dock E", 160.0, -120.0, 240.0, 18.0, 45.0, 156.0, Concourse, [0.85, 0.88, 0.92]),
         ],
         towers: &[tower!("ZRH_MAIN", "Zurich Tower", -60.0, 360.0, 54.0, 10.0, true)],
-        landmarks: &[lmark!(AlpsPeaks, 2600.0, 2800.0, 6200.0, 740.0, 1800.0, 20.0)],
+        landmarks: &[
+            lmark!(ResidentialHouses, 1200.0, 1200.0, 1200.0, 12.0, 1100.0, 0.0),
+            lmark!(CitySkyline, 400.0, 2700.0, 1000.0, 130.0, 900.0, 0.0),
+            lmark!(AlpsPeaks, 2600.0, 2800.0, 6200.0, 740.0, 1800.0, 20.0),
+        ],
     },
 
     // 19. LSGG — Geneva Airport (Cointrin)
@@ -301,7 +319,8 @@ pub static EUROPE_AIRPORTS: &[AirportDef] = &[
         ],
         towers: &[tower!("GVA_MAIN", "Cointrin Control Tower", -190.0, -220.0, 48.0, 9.5, true)],
         landmarks: &[
-            lmark!(WaterBay, 2200.0, 900.0, 2400.0, 1.0, 3200.0, 20.0),
+            lmark!(WaterBay, 2200.0, 900.0, 2800.0, 1.0, 3600.0, 20.0),
+            lmark!(ResidentialHouses, 800.0, 1100.0, 1200.0, 12.0, 900.0, 0.0),
             lmark!(AlpsPeaks, 2800.0, 2400.0, 5600.0, 820.0, 1800.0, 35.0),
         ],
     },
@@ -357,7 +376,8 @@ pub static EUROPE_AIRPORTS: &[AirportDef] = &[
         ],
         landmarks: &[
             lmark!(Highway, 0.0, -780.0, 3800.0, 1.0, 34.0, 69.0),
-            lmark!(CitySkyline, 2600.0, -2600.0, 1100.0, 260.0, 1100.0, 0.0),
+            lmark!(ResidentialHouses, 400.0, -1350.0, 1600.0, 12.0, 800.0, 0.0),
+            lmark!(CitySkyline, 2600.0, -2600.0, 1100.0, 270.0, 1100.0, 0.0),
         ],
     },
 
@@ -398,7 +418,10 @@ pub static EUROPE_AIRPORTS: &[AirportDef] = &[
             term!("Terminal 2 & Satellite", 260.0, 0.0, 120.0, 24.0, 360.0, 81.0, Pier, [0.88, 0.90, 0.94]),
         ],
         towers: &[tower!("MUC_MAIN", "Munich Control Tower", 20.0, -40.0, 78.0, 12.0, true)],
-        landmarks: &[lmark!(AlpsPeaks, 400.0, 3400.0, 5800.0, 520.0, 1600.0, 0.0)],
+        landmarks: &[
+            lmark!(ResidentialHouses, -1000.0, -1400.0, 1400.0, 12.0, 900.0, 0.0),
+            lmark!(AlpsPeaks, 400.0, 3400.0, 5800.0, 520.0, 1600.0, 0.0),
+        ],
     },
 
     // 22. EDDI — Berlin Tempelhof (Abandoned Historical Joke Airport!)
@@ -434,7 +457,8 @@ pub static EUROPE_AIRPORTS: &[AirportDef] = &[
         towers: &[tower!("THF_MAIN", "Tempelhof Heritage Tower", -220.0, -310.0, 42.0, 9.5, true)],
         landmarks: &[
             lmark!(TempelhofPark, 0.0, 20.0, 2100.0, 1.0, 900.0, 0.0),
-            lmark!(CitySkyline, 0.0, -1600.0, 2800.0, 95.0, 1200.0, 0.0),
+            lmark!(ResidentialHouses, 0.0, 1300.0, 2200.0, 12.0, 800.0, 0.0),
+            lmark!(CitySkyline, 0.0, -1550.0, 2800.0, 110.0, 1200.0, 0.0),
         ],
     },
 ];

@@ -6,8 +6,9 @@ struct Uniforms {
     sun_dir: vec4<f32>,
     sun_color: vec4<f32>,
     ambient_color: vec4<f32>,
-    fog_color_density: vec4<f32>, // xyz = fog color, w = density
+    fog_color_density: vec4<f32>, // xyz = base weather fog color, w = density
     env_params: vec4<f32>,        // x = time_s, y = night_factor, z = aurora_strength, w = wet_ground
+    cab_light_pos: vec4<f32>,     // xyz = tower cab practical light pos, w = radius
 };
 
 @group(0) @binding(0)
@@ -21,7 +22,7 @@ var t_shadow: texture_depth_2d;
 @group(0) @binding(4)
 var s_shadow: sampler_comparison;
 
-// ---- Helpers ----
+// ---- Noise & Tone Mapping ----
 fn hash21(p: vec2<f32>) -> f32 {
     let h = dot(p, vec2<f32>(127.1, 311.7));
     return fract(sin(h) * 43758.5453123);
@@ -57,6 +58,29 @@ fn aces_filmic(x: vec3<f32>) -> vec3<f32> {
     let d = 0.59;
     let e = 0.14;
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn compute_sky_base(dir: vec3<f32>, sun_dir: vec3<f32>, night: f32) -> vec3<f32> {
+    let up = clamp(dir.y, -0.15, 1.0);
+    let sun_dot = max(dot(dir, sun_dir), 0.0);
+    let twilight = clamp(1.0 - abs(sun_dir.y) * 2.4, 0.0, 1.0);
+
+    let day_zenith = vec3<f32>(0.09, 0.30, 0.72);
+    let day_horizon = mix(vec3<f32>(0.56, 0.76, 0.95), vec3<f32>(0.98, 0.64, 0.38), twilight * 0.78);
+    let night_zenith = vec3<f32>(0.012, 0.025, 0.068);
+    let night_horizon = vec3<f32>(0.055, 0.105, 0.21);
+
+    var sky = mix(
+        mix(day_horizon, day_zenith, pow(max(up, 0.0), 0.48)),
+        mix(night_horizon, night_zenith, pow(max(up, 0.0), 0.62)),
+        night
+    );
+
+    // Mie forward-scattering golden-hour band
+    let horizon_band = pow(1.0 - abs(up), 3.4);
+    let mie_glow = pow(sun_dot, 3.0) * horizon_band * (0.35 + 1.05 * twilight) * (1.0 - night * 0.85);
+    sky += vec3<f32>(1.0, 0.48, 0.18) * mie_glow;
+    return sky;
 }
 
 // ============================= SHADOW PASS =============================
@@ -111,68 +135,52 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     let up = clamp(dir.y, -0.2, 1.0);
     let night = u.env_params.y;
     let day = 1.0 - night;
-
     let sun_dir = normalize(u.sun_dir.xyz);
     let sun_dot = max(dot(dir, sun_dir), 0.0);
-    let twilight = clamp(1.0 - abs(sun_dir.y) * 2.6, 0.0, 1.0);
+    let twilight = clamp(1.0 - abs(sun_dir.y) * 2.4, 0.0, 1.0);
 
-    // Rich indie/AAA atmospheric sky gradient
-    let day_zenith = vec3<f32>(0.10, 0.32, 0.72);
-    let day_horizon = mix(vec3<f32>(0.60, 0.78, 0.94), vec3<f32>(0.98, 0.66, 0.42), twilight * 0.72);
-    let night_zenith = vec3<f32>(0.012, 0.025, 0.068);
-    let night_horizon = vec3<f32>(0.06, 0.11, 0.22);
+    var sky = compute_sky_base(dir, sun_dir, night);
+    sky = mix(sky, u.fog_color_density.xyz, clamp(u.fog_color_density.w * 280.0, 0.0, 0.76));
 
-    var sky = mix(
-        mix(day_horizon, day_zenith, pow(max(up, 0.0), 0.50)),
-        mix(night_horizon, night_zenith, pow(max(up, 0.0), 0.62)),
-        night
-    );
-
-    let sunset_glow = pow(1.0 - abs(up), 3.4) * pow(sun_dot, 2.2) * twilight;
-    sky += vec3<f32>(1.0, 0.44, 0.16) * sunset_glow * 1.05;
-
-    // Weather overcast blend
-    sky = mix(sky, u.fog_color_density.xyz, clamp(u.fog_color_density.w * 250.0, 0.0, 0.78));
-
-    // Sun disc + warm atmospheric god-ray halo
+    // Sun disc + Mie corona
     if sun_dir.y > -0.15 {
-        let sun_disc = smoothstep(0.99935, 0.99985, sun_dot);
-        let sun_halo = pow(sun_dot, 32.0) * 0.55 * day;
-        let sun_bloom = pow(sun_dot, 6.0) * 0.16 * day;
-        sky += u.sun_color.xyz * (sun_disc * 3.6 + sun_halo + sun_bloom);
+        let sun_disc = smoothstep(0.9994, 0.99986, sun_dot);
+        let sun_halo = pow(sun_dot, 36.0) * 0.62 * day;
+        let sun_bloom = pow(sun_dot, 5.0) * 0.18 * day;
+        sky += u.sun_color.xyz * (sun_disc * 3.8 + sun_halo + sun_bloom);
     }
 
-    // Moon & stars at night
-    if night > 0.22 && up > 0.02 {
+    // Moon & crisp twinkling starfield at night
+    if night > 0.20 && up > 0.02 {
         let moon_dir = normalize(vec3<f32>(-sun_dir.x, max(-sun_dir.y, 0.28), -sun_dir.z));
         let moon_dot = max(dot(dir, moon_dir), 0.0);
         let moon_disc = smoothstep(0.9995, 0.9998, moon_dot);
-        let moon_halo = pow(moon_dot, 64.0) * 0.28;
-        sky += vec3<f32>(0.84, 0.90, 1.0) * (moon_disc * 1.55 + moon_halo) * night;
+        let moon_halo = pow(moon_dot, 72.0) * 0.28;
+        sky += vec3<f32>(0.85, 0.91, 1.0) * (moon_disc * 1.65 + moon_halo) * night;
 
-        let star_uv = dir.xz / (up + 0.35) * 165.0;
+        let star_uv = dir.xz / (up + 0.35) * 185.0;
         let star_val = hash21(floor(star_uv));
-        if star_val > 0.9935 {
-            let twinkle = 0.55 + 0.45 * sin(u.env_params.x * 2.8 + star_val * 90.0);
+        if star_val > 0.9942 {
+            let twinkle = 0.55 + 0.45 * sin(u.env_params.x * 2.6 + star_val * 95.0);
             sky += vec3<f32>(0.90, 0.95, 1.0) * night * twinkle * smoothstep(0.02, 0.22, up);
         }
     }
 
-    // Painterly Sculpted FBM Cloud Layer
-    if up > 0.02 {
-        let cloud_uv = dir.xz / (up + 0.18) * 1.45 + vec2<f32>(u.env_params.x * 0.010, u.env_params.x * 0.004);
+    // Dual-layer Painterly Cumulus + Cirrus Clouds with sunlit silver/gold rims
+    if up > 0.015 {
+        let cloud_uv = dir.xz / (up + 0.17) * 1.45 + vec2<f32>(u.env_params.x * 0.009, u.env_params.x * 0.004);
         let base_c = fbm4(cloud_uv * 1.9);
-        let shade_c = fbm4(cloud_uv * 1.9 + sun_dir.xz * 0.12);
-        let cloud_mask = smoothstep(0.48, 0.80, base_c) * smoothstep(0.02, 0.22, up);
-        let sun_edge = clamp((base_c - shade_c) * 3.4 + 0.52, 0.0, 1.0);
+        let shade_c = fbm4(cloud_uv * 1.9 + sun_dir.xz * 0.11);
+        let cloud_mask = smoothstep(0.49, 0.82, base_c) * smoothstep(0.015, 0.22, up);
+        let sun_edge = clamp((base_c - shade_c) * 3.6 + 0.52, 0.0, 1.0);
         let cloud_lit = mix(
-            mix(vec3<f32>(0.98, 0.96, 0.94), vec3<f32>(1.0, 0.72, 0.45), twilight),
+            mix(vec3<f32>(0.99, 0.97, 0.94), vec3<f32>(1.0, 0.72, 0.44), twilight),
             vec3<f32>(0.22, 0.28, 0.40),
             night
         );
-        let cloud_shadow = mix(vec3<f32>(0.46, 0.56, 0.70), vec3<f32>(0.08, 0.11, 0.19), night);
-        let cloud_col = mix(cloud_shadow, cloud_lit, sun_edge * 0.78 + pow(sun_dot, 3.0) * 0.35);
-        sky = mix(sky, cloud_col, cloud_mask * 0.75);
+        let cloud_shadow = mix(vec3<f32>(0.45, 0.55, 0.69), vec3<f32>(0.08, 0.11, 0.19), night);
+        let cloud_col = mix(cloud_shadow, cloud_lit, sun_edge * 0.80 + pow(sun_dot, 3.0) * 0.35);
+        sky = mix(sky, cloud_col, cloud_mask * 0.76);
     }
 
     // Multi-band Aurora Borealis curtains
@@ -266,48 +274,61 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     let l = normalize(u.sun_dir.xyz);
     let h = normalize(l + v);
 
-    let layer_idx = clamp(i32(in.tex_params.x + 0.5), 0, 7);
+    let layer_idx = clamp(i32(in.tex_params.x + 0.5), 0, 9);
     let tiled_uv = in.uv * in.tex_params.yz;
     let tex_sample = textureSample(t_albedo, s_albedo, tiled_uv, layer_idx);
     let tex_blend = clamp(in.tex_params.w, 0.0, 1.0);
 
-    // Tactile micro-bump perturbation from texture luminance derivatives!
+    // Tactile micro-bump normal perturbation (skip sharp UI/window grid layers 3 & 8)
     let luma = dot(tex_sample.rgb, vec3<f32>(0.299, 0.587, 0.114));
     let dx_luma = dpdx(luma);
     let dy_luma = dpdy(luma);
-    let bump_str = tex_blend * (1.0 - smoothstep(120.0, 900.0, dist)) * 0.35;
-    let n = normalize(base_n - vec3<f32>(dx_luma, 0.0, dy_luma) * bump_str * 12.0);
+    let allow_bump = select(1.0, 0.0, layer_idx == 3 || layer_idx == 8);
+    let bump_str = tex_blend * allow_bump * (1.0 - smoothstep(140.0, 950.0, dist)) * 0.32;
+    var n = normalize(base_n - vec3<f32>(dx_luma, 0.0, dy_luma) * bump_str * 10.0);
 
     var albedo = in.base_color_alpha.rgb * mix(vec3<f32>(1.0), tex_sample.rgb, tex_blend);
     var emissive = in.emissive_rgb_str.rgb * in.emissive_rgb_str.a;
-    var rough = clamp(in.material_params.x, 0.08, 1.0);
+    var rough = clamp(in.material_params.x, 0.06, 1.0);
     let metal = in.material_params.y;
     let pmode = i32(in.material_params.z + 0.5);
     let unlit = in.material_params.w;
 
+    // Layer 3 active windows (skyscrapers & houses)
     if layer_idx == 3 && tex_blend > 0.2 {
         let win_mask = tex_sample.a;
-        let night_boost = 0.25 + u.env_params.y * 1.35;
+        let night_boost = 0.22 + u.env_params.y * 1.45;
         let flicker = 0.88 + 0.12 * sin(u.env_params.x * 1.4 + in.world_pos.x * 0.07);
-        emissive += tex_sample.rgb * win_mask * night_boost * flicker * 0.85;
+        emissive += tex_sample.rgb * win_mask * night_boost * flicker * 0.88;
     }
 
+    // Layer 5 aircraft cabin window band
     if layer_idx == 5 && tex_sample.a > 0.3 {
-        rough = 0.12;
-        emissive += vec3<f32>(1.0, 0.86, 0.58) * u.env_params.y * 0.35;
+        rough = 0.10;
+        emissive += vec3<f32>(1.0, 0.86, 0.58) * u.env_params.y * 0.42;
     }
 
+    // Layer 8 glowing Yosemite STARS+ monitor screen inside cab!
+    if layer_idx == 8 && tex_blend > 0.2 {
+        emissive += tex_sample.rgb * (0.65 + tex_sample.a * 0.85);
+        rough = 0.08;
+    }
+
+    // Surface macro-detail modes
     if pmode == 1 {
         let g = noise2d(in.world_pos.xz * 0.09);
         albedo *= (0.88 + g * 0.22);
         rough = mix(rough, 0.14, u.env_params.w * 0.85);
     } else if pmode == 2 {
         let g1 = fbm4(in.world_pos.xz * 0.008);
-        albedo *= (0.80 + g1 * 0.38);
+        albedo *= (0.78 + g1 * 0.42);
     } else if pmode == 4 {
-        let r1 = sin(in.world_pos.x * 0.14 + u.env_params.x * 1.4) * cos(in.world_pos.z * 0.17 - u.env_params.x * 1.1);
-        albedo += vec3<f32>(0.03, 0.05, 0.08) * r1;
-        rough = 0.10;
+        // Hyper-realistic multi-wave glittering ocean water!
+        let t = u.env_params.x;
+        let wx = sin(in.world_pos.x * 0.11 + t * 1.4) * 0.06 + cos(in.world_pos.z * 0.19 - t * 1.9) * 0.05;
+        let wz = cos(in.world_pos.z * 0.13 + t * 1.2) * 0.06 + sin((in.world_pos.x + in.world_pos.z) * 0.07 - t * 1.6) * 0.05;
+        n = normalize(vec3<f32>(wx, 1.0, wz));
+        rough = 0.07;
     }
 
     let raw_ndotl = max(dot(n, l), 0.0);
@@ -315,37 +336,49 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
 
     var lit_color = albedo;
     if unlit < 0.5 {
-        // Warm-key / cool-shadow painterly wrapped diffuse + AAA 3x3 PCF sun shadow
         let wrapped = clamp((dot(n, l) + 0.22) / 1.22, 0.0, 1.0);
-        let stepped = floor(wrapped * 5.0) / 5.0;
-        let painter_diff = mix(wrapped, stepped, 0.20) * mix(0.28, 1.0, shadow);
+        let stepped = floor(wrapped * 5.5) / 5.5;
+        let painter_diff = mix(wrapped, stepped, 0.18) * mix(0.30, 1.0, shadow);
 
         let hemi = 0.5 + 0.5 * n.y;
         let cool_shadow = u.ambient_color.rgb * vec3<f32>(0.80, 0.90, 1.18);
-        let ambient = mix(cool_shadow * 0.62, u.ambient_color.rgb * 1.24, hemi);
+        let ambient = mix(cool_shadow * 0.65, u.ambient_color.rgb * 1.26, hemi);
 
-        // Cook-Torrance GGX Specular + Fresnel Sky Reflection
         let ndoth = max(dot(n, h), 0.0);
         let ndotv = max(dot(n, v), 0.001);
         let f0 = mix(vec3<f32>(0.04), albedo, metal);
         let spec = ggx_spec(ndoth, ndotv, max(raw_ndotl, 0.001), rough, f0) * raw_ndotl * shadow;
 
-        let fresnel_sky = pow(1.0 - ndotv, 3.5) * (1.0 - rough * 0.65) * (0.28 + 0.45 * metal);
-        let sky_refl = mix(u.fog_color_density.rgb, vec3<f32>(0.45, 0.68, 0.95), 1.0 - u.env_params.y) * fresnel_sky;
+        // Sky-reflected Fresnel (mirrors the true sky above water, glass, and aircraft!)
+        let refl_dir = reflect(-v, n);
+        let sky_sample = compute_sky_base(vec3<f32>(refl_dir.x, max(refl_dir.y, 0.02), refl_dir.z), l, u.env_params.y);
+        let fresnel_k = pow(1.0 - ndotv, 3.4) * (1.0 - rough * 0.72) * mix(0.28, 0.92, select(metal, 0.85, pmode == 4));
 
-        lit_color = albedo * (1.0 - metal * 0.35) * (ambient + u.sun_color.rgb * painter_diff)
+        // Warm practical interior ceiling light inside the control tower cab!
+        let cab_delta = u.cab_light_pos.xyz - in.world_pos;
+        let cab_dist = length(cab_delta);
+        let cab_atten = clamp(1.0 - cab_dist / max(u.cab_light_pos.w, 1.0), 0.0, 1.0);
+        let cab_ndotl = max(dot(n, cab_delta / max(cab_dist, 0.01)), 0.0);
+        let cab_light = vec3<f32>(1.0, 0.84, 0.62) * (cab_atten * cab_atten) * (0.35 + 0.65 * cab_ndotl) * 0.85;
+
+        lit_color = albedo * (1.0 - metal * 0.35) * (ambient + u.sun_color.rgb * painter_diff + cab_light)
             + u.sun_color.rgb * spec
-            + sky_refl;
+            + sky_sample * fresnel_k;
     }
 
     var final_col = lit_color + emissive;
 
-    // Height-based + Exponential distance atmospheric mist
+    // Luminous directional aerial perspective matching the true sky horizon!
+    let view_dir = normalize(in.world_pos - u.cam_pos.xyz);
+    let aerial_col = mix(
+        compute_sky_base(vec3<f32>(view_dir.x, max(view_dir.y, 0.02), view_dir.z), l, u.env_params.y),
+        u.fog_color_density.rgb,
+        clamp(u.fog_color_density.w * 650.0, 0.0, 0.90)
+    );
     let fog_density = u.fog_color_density.w;
-    let height_mist = exp(-max(in.world_pos.y, 0.0) * 0.008) * clamp(fog_density * 900.0, 0.05, 0.35);
     let dist_fog = 1.0 - exp(-dist * fog_density);
-    let total_fog = clamp(dist_fog + height_mist * (1.0 - exp(-dist * 0.0005)), 0.0, 0.94);
-    final_col = mix(final_col, u.fog_color_density.rgb, total_fog);
+    let total_fog = clamp(dist_fog, 0.0, 0.90);
+    final_col = mix(final_col, aerial_col, total_fog);
 
     return vec4<f32>(aces_filmic(final_col), in.base_color_alpha.a);
 }

@@ -208,7 +208,7 @@ impl Default for TowerSim {
         Self {
             player_local_pos: [0.0, 1.68, -1.8],
             yaw_deg: 0.0,
-            pitch_deg: -8.0,
+            pitch_deg: -9.5,
             seated_in_chair: false,
             chair_spin_deg: 0.0,
             binoculars_zoom: false,

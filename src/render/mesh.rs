@@ -28,6 +28,7 @@ pub enum MeshKind {
     SweptWing = 4,
     TailFin = 5,
     Dome = 6,
+    PitchedRoof = 7,
 }
 
 pub struct MeshData {
@@ -279,5 +280,44 @@ pub fn build_dome() -> MeshData {
             indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
         }
     }
+    MeshData { vertices, indices }
+}
+
+/// Triangular pitched gable roof (base -0.5..+0.5 in X/Z, peak at y=+0.5, eaves at y=-0.5)
+pub fn build_pitched_roof() -> MeshData {
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    let slope_l = Vec3::new(-1.0, 1.0, 0.0).normalize().to_array();
+    let slope_r = Vec3::new(1.0, 1.0, 0.0).normalize().to_array();
+    let uvs = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
+
+    // Left slope
+    let b0 = vertices.len() as u16;
+    for (i, p) in [[-0.55, -0.5, 0.55], [-0.55, -0.5, -0.55], [0.0, 0.5, -0.55], [0.0, 0.5, 0.55]].into_iter().enumerate() {
+        vertices.push(Vertex { pos: p, normal: slope_l, uv: uvs[i] });
+    }
+    indices.extend_from_slice(&[b0, b0 + 1, b0 + 2, b0, b0 + 2, b0 + 3]);
+
+    // Right slope
+    let b1 = vertices.len() as u16;
+    for (i, p) in [[0.55, -0.5, -0.55], [0.55, -0.5, 0.55], [0.0, 0.5, 0.55], [0.0, 0.5, -0.55]].into_iter().enumerate() {
+        vertices.push(Vertex { pos: p, normal: slope_r, uv: uvs[i] });
+    }
+    indices.extend_from_slice(&[b1, b1 + 1, b1 + 2, b1, b1 + 2, b1 + 3]);
+
+    // Front gable (+Z)
+    let b2 = vertices.len() as u16;
+    vertices.push(Vertex { pos: [-0.5, -0.5, 0.5], normal: [0.0, 0.0, 1.0], uv: [0.0, 1.0] });
+    vertices.push(Vertex { pos: [0.5, -0.5, 0.5], normal: [0.0, 0.0, 1.0], uv: [1.0, 1.0] });
+    vertices.push(Vertex { pos: [0.0, 0.5, 0.5], normal: [0.0, 0.0, 1.0], uv: [0.5, 0.0] });
+    indices.extend_from_slice(&[b2, b2 + 1, b2 + 2]);
+
+    // Back gable (-Z)
+    let b3 = vertices.len() as u16;
+    vertices.push(Vertex { pos: [0.5, -0.5, -0.5], normal: [0.0, 0.0, -1.0], uv: [0.0, 1.0] });
+    vertices.push(Vertex { pos: [-0.5, -0.5, -0.5], normal: [0.0, 0.0, -1.0], uv: [1.0, 1.0] });
+    vertices.push(Vertex { pos: [0.0, 0.5, -0.5], normal: [0.0, 0.0, -1.0], uv: [0.5, 0.0] });
+    indices.extend_from_slice(&[b3, b3 + 1, b3 + 2]);
+
     MeshData { vertices, indices }
 }

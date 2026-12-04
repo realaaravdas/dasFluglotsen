@@ -103,6 +103,7 @@ pub enum LandmarkKind {
     MountainRange,
     Highway,
     CitySkyline,
+    ResidentialHouses,
     KowloonActiveApartments,
     CheckerboardHill,
     MaglevTrack,

@@ -100,11 +100,11 @@
 - [x] `src/sim/disasters.rs` — Engine fire, gear fault, medical, radio blackout, runway FOD, power outage, microburst
 - [x] `src/sim/tower.rs` — First-person cab interactions (all objects), animated colleagues, cutscenes (tower entry, multi-tower shuttle, story ending)
 
-### Step 5: WebGPU 3D Renderer (AAA + Painterly Textured Upgrade)
-- [x] `src/render/textures.rs` — 8-layer 256×256 procedural painterly RGBA8 texture array (asphalt, gouache terrain, cladding, active windows, warm timber wood, fuselage panels/windows, water ripples, weathered enamel)
-- [x] `src/render/shader.wgsl` — Sky FBM clouds/stars/aurora, 2048×2048 3×3 PCF soft directional shadows, bump-mapped GGX PBR + warm-key/cool-shadow painterly lighting, height/distance mist, ACES tone mapping
-- [x] `src/render/mesh.rs` — UV-mapped procedural aircraft, terminals, landmarks, cab interior, colleagues, ground vehicles & people
-- [x] `src/render/mod.rs` & `src/render/scene.rs` — `wgpu` WebGPU + WebGL2 fallback, 2048×2048 shadow map pass, pine forests, contact shadows, camera & cutscenes
+### Step 5: WebGPU 3D Renderer (Hyper-Realistic + *The Long Dark* / *Star Citizen* Caliber)
+- [x] `src/render/textures.rs` — 10-layer 512×512 procedural RGBA8 texture array (asphalt, gouache terrain, cladding, active windows, warm timber wood, fuselage panels/windows, water ripples, weathered enamel, live STARS+ ATC monitor screens, residential roof shingles)
+- [x] `src/render/shader.wgsl` — Rayleigh/Mie sky scattering, FBM clouds/stars/aurora, 2048×2048 3×3 PCF soft directional shadows, tactile bump perturbation, Cook-Torrance GGX PBR + Fresnel sky reflections, 4-wave glittering ocean water, warm cab practical lighting, luminous aerial perspective, ACES tone mapping
+- [x] `src/render/mesh.rs` — UV-mapped procedural aircraft, pitched-roof houses, terminals, landmarks, cab interior, colleagues, ground vehicles & people
+- [x] `src/render/mod.rs` & `src/render/scene.rs` — `wgpu` WebGPU + WebGL2 fallback, 24,576-instance capacity, 2048×2048 shadow map pass, geographically accurate oceans/houses/city skylines (Transamerica Pyramid, Oriental Pearl, Fernsehturm, Space Needle, Checkerboard Hill), pine forests, contact shadows, detailed iMac/fern/wood cab
 - [x] `src/lib.rs` — Full WASM bridge (`DasFluglotsenEngine`)
 
 ### Step 6: macOS X Yosemite UI & Interactive ATC Computer

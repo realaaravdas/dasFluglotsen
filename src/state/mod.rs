@@ -120,7 +120,7 @@ impl Default for GameState {
             mode: GameMode::Landing,
             current_airport: "KSFO".to_string(),
             current_tower_idx: 0,
-            time_of_day_hours: 16.5,
+            time_of_day_hours: 17.25,
             day_count: 1,
             time_scale: 1.0,
             weather: WeatherType::Clear,

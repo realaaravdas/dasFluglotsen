@@ -1,0 +1,185 @@
+use crate::data::airports::{AirportDef, LandmarkKind};
+use crate::state::story::{ShiftPeriod, WeatherType};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AmbientTraffic {
+    pub kind: AmbientKind,
+    pub pos: [f32; 3],
+    pub heading_deg: f32,
+    pub speed_mps: f32,
+    pub color: [f32; 3],
+    pub track_offset: f32,
+    pub track_len: f32,
+    pub track_center: [f32; 2],
+    pub track_yaw: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AmbientKind {
+    HighwayCar,
+    HarborShip,
+    MaglevTrain,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct EnvironmentSim {
+    pub sun_dir: [f32; 3],
+    pub sun_color: [f32; 3],
+    pub ambient_color: [f32; 3],
+    pub night_factor: f32, // 0.0 day .. 1.0 full night
+    pub aurora_strength: f32,
+    pub ambient_entities: Vec<AmbientTraffic>,
+}
+
+impl EnvironmentSim {
+    pub fn init_for_airport(&mut self, ap: &AirportDef) {
+        self.ambient_entities.clear();
+        for lm in ap.landmarks {
+            match lm.kind {
+                LandmarkKind::Highway => {
+                    let colors = [
+                        [0.85, 0.22, 0.22],
+                        [0.92, 0.92, 0.94],
+                        [0.20, 0.48, 0.85],
+                        [0.94, 0.78, 0.20],
+                        [0.25, 0.28, 0.32],
+                    ];
+                    let len = lm.size[0].max(lm.size[2]);
+                    for i in 0..14 {
+                        let dir = if i % 2 == 0 { 1.0 } else { -1.0 };
+                        let offset = -len * 0.45 + (i as f32 / 14.0) * len * 0.9;
+                        self.ambient_entities.push(AmbientTraffic {
+                            kind: AmbientKind::HighwayCar,
+                            pos: [lm.center[0], 0.8, lm.center[1]],
+                            heading_deg: (lm.yaw_deg + if dir > 0.0 { 0.0 } else { 180.0 }) % 360.0,
+                            speed_mps: (24.0 + (i % 4) as f32 * 4.0) * dir,
+                            color: colors[i % colors.len()],
+                            track_offset: offset,
+                            track_len: len * 0.46,
+                            track_center: lm.center,
+                            track_yaw: lm.yaw_deg,
+                        });
+                    }
+                }
+                LandmarkKind::HarborShips => {
+                    for i in 0..4 {
+                        self.ambient_entities.push(AmbientTraffic {
+                            kind: AmbientKind::HarborShip,
+                            pos: [lm.center[0] + i as f32 * 180.0, 0.0, lm.center[1] - i as f32 * 120.0],
+                            heading_deg: 65.0 + i as f32 * 25.0,
+                            speed_mps: 6.5,
+                            color: [0.65, 0.22, 0.18],
+                            track_offset: i as f32 * 120.0 - 200.0,
+                            track_len: 750.0,
+                            track_center: lm.center,
+                            track_yaw: 65.0,
+                        });
+                    }
+                }
+                LandmarkKind::MaglevTrack => {
+                    self.ambient_entities.push(AmbientTraffic {
+                        kind: AmbientKind::MaglevTrain,
+                        pos: [lm.center[0], 8.5, lm.center[1]],
+                        heading_deg: lm.yaw_deg,
+                        speed_mps: 118.0, // ~425 km/h!
+                        color: [0.95, 0.96, 0.99],
+                        track_offset: -1200.0,
+                        track_len: 1350.0,
+                        track_center: lm.center,
+                        track_yaw: lm.yaw_deg,
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub fn update_lighting_and_traffic(
+        &mut self,
+        hour: f32,
+        latitude_deg: f32,
+        weather: WeatherType,
+        power_outage: bool,
+        dt: f32,
+    ) {
+        // Sun elevation curve: peaks at 12:30, rises ~6:00, sets ~19:00
+        let day_angle = ((hour - 6.0) / 24.0) * std::f32::consts::TAU;
+        let sun_elev = day_angle.sin();
+        let sun_horiz = day_angle.cos();
+
+        let sx = sun_horiz * 0.82;
+        let sy = sun_elev.max(-0.35);
+        let sz = 0.42;
+        let len = (sx * sx + sy * sy + sz * sz).sqrt().max(0.001);
+        self.sun_dir = [sx / len, sy / len, sz / len];
+
+        let day_t = ((sun_elev + 0.12) / 0.42).clamp(0.0, 1.0);
+        self.night_factor = 1.0 - day_t;
+
+        // Golden sunset / sunrise tint
+        let sunset_band = (1.0 - (sun_elev.abs() / 0.25).min(1.0)).max(0.0);
+        let weather_dim = match weather {
+            WeatherType::Clear => 1.0,
+            WeatherType::Cloudy => 0.78,
+            WeatherType::Rain | WeatherType::WindShear => 0.58,
+            WeatherType::Fog => 0.65,
+            WeatherType::Snow => 0.72,
+            WeatherType::Thunderstorm => 0.42,
+        };
+
+        let r = (0.98 * day_t + 0.18 * (1.0 - day_t) + 0.25 * sunset_band) * weather_dim;
+        let g = (0.95 * day_t + 0.22 * (1.0 - day_t) - 0.10 * sunset_band) * weather_dim;
+        let b = (0.90 * day_t + 0.38 * (1.0 - day_t) - 0.22 * sunset_band) * weather_dim;
+        self.sun_color = [r.clamp(0.05, 1.1), g.clamp(0.05, 1.0), b.clamp(0.08, 1.0)];
+
+        let amb_base = if power_outage { 0.12 } else { 0.26 + 0.34 * day_t };
+        self.ambient_color = [
+            amb_base * weather_dim,
+            (amb_base + 0.03) * weather_dim,
+            (amb_base + 0.08) * weather_dim,
+        ];
+
+        self.aurora_strength = if latitude_deg > 60.0 {
+            self.night_factor * 0.95
+        } else {
+            0.0
+        };
+
+        // Move ambient cars, ships, Maglev
+        for ent in &mut self.ambient_entities {
+            ent.track_offset += ent.speed_mps * dt;
+            if ent.track_offset > ent.track_len {
+                ent.track_offset = -ent.track_len;
+            } else if ent.track_offset < -ent.track_len {
+                ent.track_offset = ent.track_len;
+            }
+            let rad = ent.track_yaw.to_radians();
+            let lane_shift = if ent.speed_mps >= 0.0 { 6.0 } else { -6.0 };
+            ent.pos[0] = ent.track_center[0] + rad.cos() * ent.track_offset - rad.sin() * lane_shift;
+            ent.pos[2] = ent.track_center[1] + rad.sin() * ent.track_offset + rad.cos() * lane_shift;
+        }
+    }
+}
+
+pub fn shift_from_hour(hour: f32) -> ShiftPeriod {
+    if (6.0..14.0).contains(&hour) {
+        ShiftPeriod::Morning
+    } else if (14.0..22.0).contains(&hour) {
+        ShiftPeriod::Afternoon
+    } else {
+        ShiftPeriod::Night
+    }
+}
+
+pub fn visibility_for_weather(weather: WeatherType) -> f32 {
+    match weather {
+        WeatherType::Clear => 16000.0,
+        WeatherType::Cloudy => 12000.0,
+        WeatherType::Rain => 5800.0,
+        WeatherType::Snow => 3400.0,
+        WeatherType::Fog => 1600.0,
+        WeatherType::Thunderstorm => 2800.0,
+        WeatherType::WindShear => 6200.0,
+    }
+}

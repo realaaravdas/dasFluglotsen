@@ -5,7 +5,7 @@
 ---
 
 ## Current Status
-- **Active Phase**: Step 4 — Simulation Engine (Aircraft, Ground Ops, Tower, Environment, Disasters)
+- **Active Phase**: Step 5 — Semi-Realistic 3D WebGPU Renderer (`src/render/`)
 - **Engine**: Rust (`wasm32-unknown-unknown`) + `wgpu` (WebGPU primary, WebGL2 fallback)
 - **Target Output**: `dist/` (ready for Cloudflare Pages)
 
@@ -93,11 +93,11 @@
 - [x] `src/state/captions.rs` — Multi-category captions/subtitles system
 
 ### Step 4: Simulation Engine
-- [ ] `src/sim/aircraft.rs` — Full flight/ground lifecycle & A* named taxiway routing + iconic approaches
-- [ ] `src/sim/ground.rs` — Pushback tug, jetbridge, stair truck, bus + walking pax, baggage cart + dropped bag event, fuel, cargo hi-loader, lavatory, de-icing, ARFF
-- [ ] `src/sim/environment.rs` — 24h daylight cycle, shift timer, weather cycle, active surroundings (highways, boats, Maglev, Kowloon windows, Tempelhof park)
-- [ ] `src/sim/disasters.rs` — Engine fire, gear fault, medical, radio blackout, runway FOD, power outage, microburst
-- [ ] `src/sim/tower.rs` — First-person cab interactions (all objects), animated colleagues, cutscenes (tower entry, multi-tower shuttle, story ending)
+- [x] `src/sim/aircraft.rs` — Full flight/ground lifecycle & A* named taxiway routing + iconic approaches
+- [x] `src/sim/ground.rs` — Pushback tug, jetbridge, stair truck, bus + walking pax, baggage cart + dropped bag event, fuel, cargo hi-loader, lavatory, de-icing, ARFF
+- [x] `src/sim/environment.rs` — 24h daylight cycle, shift timer, weather cycle, active surroundings (highways, boats, Maglev, Kowloon windows, Tempelhof park)
+- [x] `src/sim/disasters.rs` — Engine fire, gear fault, medical, radio blackout, runway FOD, power outage, microburst
+- [x] `src/sim/tower.rs` — First-person cab interactions (all objects), animated colleagues, cutscenes (tower entry, multi-tower shuttle, story ending)
 
 ### Step 5: WebGPU 3D Renderer
 - [ ] `src/render/shader.wgsl` — Sky scattering/stars/clouds/aurora, PBR-lite instanced world/cab lighting, weather particles

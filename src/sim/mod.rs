@@ -1,0 +1,1338 @@
+pub mod aircraft;
+pub mod disasters;
+pub mod environment;
+pub mod ground;
+pub mod tower;
+
+use crate::data::airports::{find_airport, AirportDef};
+use crate::state::captions::CaptionCategory;
+use crate::state::story::WeatherType;
+use crate::state::upgrades::UpgradeId;
+use crate::state::{GameMode, GameState};
+use aircraft::{
+    dist2d, find_taxi_path, heading_to, lerp_angle_deg, nearest_node_id, spawn_aircraft,
+    taxiway_label_between, Aircraft, EmergencyKind, FlightPhase,
+};
+use disasters::{ActiveDisaster, DisasterKind};
+use environment::{shift_from_hour, visibility_for_weather, EnvironmentSim};
+use ground::GroundOps;
+use rand::rngs::StdRng;
+use rand::{Rng, SeedableRng};
+use serde::{Deserialize, Serialize};
+use tower::{CutsceneKind, InteractableId, LightGunColor, TowerSim};
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "action")]
+pub enum AtcCommand {
+    ClearLand { aircraft_id: u32, runway_idx: Option<usize> },
+    ClearTakeoff { aircraft_id: u32 },
+    LineUpAndWait { aircraft_id: u32 },
+    HoldShort { aircraft_id: u32 },
+    TaxiToRunway { aircraft_id: u32, runway_idx: usize },
+    TaxiToGate { aircraft_id: u32 },
+    GoAround { aircraft_id: u32 },
+    SendToDeIce { aircraft_id: u32 },
+    GrantEmergencyPriority { aircraft_id: u32 },
+    ShooRunwayPark { },
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AircraftSnapshot {
+    pub id: u32,
+    pub callsign: String,
+    pub radio_callsign: String,
+    pub airline_name: String,
+    pub aircraft_type: String,
+    pub is_cargo: bool,
+    pub phase: FlightPhase,
+    pub x: f32,
+    pub y_ft: i32,
+    pub z: f32,
+    pub heading_deg: i32,
+    pub speed_kts: i32,
+    pub runway_name: String,
+    pub gate_id: String,
+    pub current_taxiway: String,
+    pub cleared_to_land: bool,
+    pub cleared_for_takeoff: bool,
+    pub cleared_line_up: bool,
+    pub hold_short: bool,
+    pub needs_deice: bool,
+    pub deiced: bool,
+    pub emergency: EmergencyKind,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UiSnapshot {
+    pub mode: GameMode,
+    pub airport_icao: String,
+    pub airport_name: String,
+    pub airport_city: String,
+    pub airport_country: String,
+    pub famous_for: String,
+    pub has_shuttle: bool,
+    pub current_tower_name: String,
+    pub tower_count: usize,
+    pub current_tower_idx: usize,
+    pub time_of_day_hours: f32,
+    pub time_str: String,
+    pub shift_period: crate::state::story::ShiftPeriod,
+    pub shift_movements: u32,
+    pub shift_target: Option<u32>,
+    pub story_chapter: u8,
+    pub story_title: Option<String>,
+    pub story_completed: bool,
+    pub story_ending_triggered: bool,
+    pub weather: WeatherType,
+    pub wind_dir_deg: i32,
+    pub wind_speed_kts: i32,
+    pub visibility_m: i32,
+    pub rank: String,
+    pub xp: u32,
+    pub budget: u32,
+    pub reputation: f32,
+    pub alertness: f32,
+    pub unlocked_airports: Vec<String>,
+    pub upgrades: Vec<(UpgradeId, u8)>,
+    pub focused_prompt: Option<String>,
+    pub focused_id: Option<InteractableId>,
+    pub computer_open: bool,
+    pub seated_in_chair: bool,
+    pub binoculars_zoom: bool,
+    pub light_gun_label: String,
+    pub cutscene: CutsceneKind,
+    pub active_disaster: Option<String>,
+    pub active_captions: Vec<crate::state::captions::CaptionEntry>,
+    pub caption_history: Vec<crate::state::captions::CaptionEntry>,
+    pub aircraft: Vec<AircraftSnapshot>,
+    pub runways: Vec<(usize, String, f32, [f32; 2], f32)>,
+    pub total_landings: u32,
+    pub total_takeoffs: u32,
+    pub total_emergencies_handled: u32,
+    pub total_bags_rescued: u32,
+    pub backend_name: String,
+}
+
+pub struct Simulation {
+    pub state: GameState,
+    pub aircraft: Vec<Aircraft>,
+    pub ground: GroundOps,
+    pub env: EnvironmentSim,
+    pub tower: TowerSim,
+    pub active_disaster: Option<ActiveDisaster>,
+    pub next_ac_id: u32,
+    pub spawn_timer_s: f32,
+    pub disaster_timer_s: f32,
+    pub weather_cycle_s: f32,
+    pub rng: StdRng,
+    pub backend_name: String,
+}
+
+impl Simulation {
+    pub fn new() -> Self {
+        let mut sim = Self {
+            state: GameState::default(),
+            aircraft: Vec::new(),
+            ground: GroundOps::default(),
+            env: EnvironmentSim::default(),
+            tower: TowerSim::default(),
+            active_disaster: None,
+            next_ac_id: 1,
+            spawn_timer_s: 2.0,
+            disaster_timer_s: 55.0,
+            weather_cycle_s: 95.0,
+            rng: StdRng::seed_from_u64(42_1337),
+            backend_name: "WebGPU".to_string(),
+        };
+        sim.rebuild_for_current_airport();
+        sim
+    }
+
+    pub fn current_airport(&self) -> &'static AirportDef {
+        find_airport(&self.state.current_airport)
+            .unwrap_or_else(|| find_airport("KSFO").unwrap())
+    }
+
+    pub fn rebuild_for_current_airport(&mut self) {
+        let ap = self.current_airport();
+        self.aircraft.clear();
+        self.active_disaster = None;
+        self.ground.init_for_airport(ap, &mut self.rng);
+        self.env.init_for_airport(ap);
+        self.tower = TowerSim::default();
+
+        // Populate initial lively traffic: 2 inbound + 2 parked at gates
+        let gates: Vec<_> = ap.gate_nodes().map(|n| n.id.to_string()).collect();
+        for i in 0..2 {
+            let gid = gates[i % gates.len()].clone();
+            let rw = i % ap.runways.len();
+            let ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, true, rw, gid);
+            self.next_ac_id += 1;
+            self.aircraft.push(ac);
+        }
+        for i in 0..2 {
+            let gid = gates[(i + 1) % gates.len()].clone();
+            let rw = i % ap.runways.len();
+            let mut ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, false, rw, gid);
+            if self.state.weather == WeatherType::Snow {
+                ac.needs_deice = !ap.deice_nodes().next().is_none();
+            }
+            self.next_ac_id += 1;
+            self.aircraft.push(ac);
+        }
+        self.spawn_timer_s = 7.0;
+    }
+
+    pub fn start_story(&mut self) {
+        let ch = self.state.profile.story_chapter.max(1);
+        self.state.start_story_chapter(ch);
+        self.rebuild_for_current_airport();
+        if !self.state.first_tower_entry_seen {
+            self.state.first_tower_entry_seen = true;
+            self.tower.start_tower_entry_cutscene();
+        }
+    }
+
+    pub fn start_freeform(&mut self, icao: &str, hour: Option<f32>, weather: Option<WeatherType>) {
+        self.state.start_freeform(icao, hour, weather);
+        self.rebuild_for_current_airport();
+        if !self.state.first_tower_entry_seen {
+            self.state.first_tower_entry_seen = true;
+            self.tower.start_tower_entry_cutscene();
+        }
+    }
+
+    pub fn interact_focused(&mut self) {
+        if let Some(id) = self.tower.focused_interactable {
+            self.interact_with(id);
+        }
+    }
+
+    pub fn interact_with(&mut self, id: InteractableId) {
+        let ap = self.current_airport();
+        match id {
+            InteractableId::AtcComputer => {
+                self.tower.computer_open = !self.tower.computer_open;
+                if self.tower.computer_open {
+                    self.state.push_caption(
+                        "ATC Console",
+                        "YOSEMITE",
+                        CaptionCategory::System,
+                        "Opened STARS+ / ASDE-X Workstation.",
+                        2.8,
+                    );
+                }
+            }
+            InteractableId::OfficeChair => {
+                self.tower.seated_in_chair = !self.tower.seated_in_chair;
+                self.tower.chair_spin_deg = 0.0;
+                self.state.push_caption(
+                    "Tower Cab",
+                    "CHAIR",
+                    CaptionCategory::System,
+                    if self.tower.seated_in_chair {
+                        "Seated in ergonomic controller chair (use A/D to spin!)."
+                    } else {
+                        "Stood up from controller chair."
+                    },
+                    3.0,
+                );
+            }
+            InteractableId::CoffeeMachine => {
+                self.tower.coffee_brewing_s = 3.2;
+                let boost = 24.0 + f32::from(self.state.profile.upgrade_level(UpgradeId::EspressoBar)) * 12.0;
+                self.state.profile.alertness = (self.state.profile.alertness + boost).min(100.0);
+                self.state.push_caption(
+                    "Espresso Bar",
+                    "COFFEE",
+                    CaptionCategory::System,
+                    format!("Brewed double espresso! Alertness restored to {:.0}%.", self.state.profile.alertness),
+                    3.5,
+                );
+            }
+            InteractableId::Elevator => {
+                self.tower.elevator_riding_s = 3.0;
+                self.state.push_caption(
+                    "Tower Elevator",
+                    "LIFT",
+                    CaptionCategory::System,
+                    "Elevator cycle triggered — riding shaft and reopening cab doors.",
+                    3.5,
+                );
+            }
+            InteractableId::Binoculars => {
+                self.tower.binoculars_zoom = !self.tower.binoculars_zoom;
+                self.state.push_caption(
+                    "Optics",
+                    "BINOCS",
+                    CaptionCategory::System,
+                    if self.tower.binoculars_zoom {
+                        "Binoculars raised (3.5x visual spotting)."
+                    } else {
+                        "Binoculars lowered."
+                    },
+                    2.5,
+                );
+            }
+            InteractableId::LightGun => {
+                self.tower.light_gun_flash_s = 1.6;
+                let cur = self.tower.light_gun_color;
+                self.tower.light_gun_color = cur.next();
+                // If any NORDO aircraft is waiting, Green Light Gun clears it!
+                let mut cleared_callsign = None;
+                for ac in &mut self.aircraft {
+                    if ac.emergency == EmergencyKind::RadioBlackout {
+                        if cur == LightGunColor::Green {
+                            if matches!(ac.phase, FlightPhase::InboundApproach | FlightPhase::FinalApproach) {
+                                ac.cleared_to_land = true;
+                            } else {
+                                ac.cleared_for_takeoff = true;
+                            }
+                            ac.emergency = EmergencyKind::None;
+                            cleared_callsign = Some(ac.radio_callsign.clone());
+                            break;
+                        }
+                    }
+                }
+                if let Some(cs) = cleared_callsign {
+                    self.state.profile.total_emergencies_handled += 1;
+                    self.resolve_disaster(DisasterKind::RadioBlackout);
+                    self.state.push_caption(
+                        &cs,
+                        "LIGHT GUN",
+                        CaptionCategory::Radio,
+                        format!("{} — {} acknowledged STEADY GREEN signal via wing-rock!", cur.label(), cs),
+                        6.0,
+                    );
+                } else {
+                    self.state.push_caption(
+                        "Signal Light Gun",
+                        "OPTICAL",
+                        CaptionCategory::System,
+                        format!("Flashed {} — switched next color to {:?}.", cur.label(), self.tower.light_gun_color),
+                        4.0,
+                    );
+                }
+            }
+            InteractableId::WindowBlinds => {
+                self.tower.blinds_tint = if self.tower.blinds_tint > 0.4 {
+                    0.08
+                } else {
+                    self.tower.blinds_tint + 0.18
+                };
+                self.state.push_caption(
+                    "Cab Glare Blinds",
+                    "BLINDS",
+                    CaptionCategory::System,
+                    format!("Adjusted solar cab tint to {:.0}%.", self.tower.blinds_tint * 100.0),
+                    2.5,
+                );
+            }
+            InteractableId::EmergencyAlarm => {
+                self.tower.alarm_flash_s = 5.0;
+                if let Some(d) = &self.active_disaster {
+                    if d.kind == DisasterKind::TowerPowerOutage {
+                        self.resolve_disaster(DisasterKind::TowerPowerOutage);
+                        self.state.profile.total_emergencies_handled += 1;
+                        self.state.push_caption(
+                            "Facilities",
+                            "BACKUP GEN",
+                            CaptionCategory::Emergency,
+                            "Backup diesel generators online! Tower lighting & radar fully restored.",
+                            5.5,
+                        );
+                        return;
+                    }
+                }
+                self.state.push_caption(
+                    "ARFF Station",
+                    "ALARM",
+                    CaptionCategory::Emergency,
+                    "Crash alarm sounded — ARFF fire tenders & ambulances rolling on alert!",
+                    5.0,
+                );
+            }
+            InteractableId::DeskPlant => {
+                self.tower.plant_watered += 1;
+                self.state.push_caption(
+                    "Lucky Fern",
+                    "CAB",
+                    CaptionCategory::System,
+                    format!("Watered the lucky control tower fern (hydration level {}).", self.tower.plant_watered),
+                    3.0,
+                );
+            }
+            InteractableId::PaperAirplane => {
+                let rad = self.tower.yaw_deg.to_radians();
+                self.tower.paper_plane.active = true;
+                self.tower.paper_plane.local_pos = [
+                    self.tower.player_local_pos[0] + rad.sin() * 0.6,
+                    1.45,
+                    self.tower.player_local_pos[2] - rad.cos() * 0.6,
+                ];
+                self.tower.paper_plane.vel = [rad.sin() * 4.5, 0.7, -rad.cos() * 4.5];
+                self.tower.paper_plane.yaw_deg = self.tower.yaw_deg;
+                self.state.push_caption(
+                    "Elena",
+                    "GROUND",
+                    CaptionCategory::Colleague,
+                    "Hey! Watch the radar screen with that paper airplane! (Cleared for Cab Visual Approach.)",
+                    4.0,
+                );
+            }
+            InteractableId::WallClock => {
+                let h = self.state.time_of_day_hours as u32 % 24;
+                let m = ((self.state.time_of_day_hours.fract()) * 60.0) as u32;
+                self.state.push_caption(
+                    "Zulu Clock",
+                    "TIME",
+                    CaptionCategory::System,
+                    format!("Local Time {:02}:{:02} | {:?} Shift | {} movements logged.", h, m, self.state.shift_period, self.state.shift_movements),
+                    4.0,
+                );
+            }
+            InteractableId::DonutBox => {
+                if self.tower.donuts_remaining > 0 {
+                    self.tower.donuts_remaining -= 1;
+                    self.state.profile.alertness = (self.state.profile.alertness + 8.0).min(100.0);
+                    self.state.push_caption(
+                        "Break Counter",
+                        "DONUT",
+                        CaptionCategory::Colleague,
+                        format!("Enjoyed a glazed donut! ({} left in the pink box.)", self.tower.donuts_remaining),
+                        3.5,
+                    );
+                } else {
+                    self.tower.donuts_remaining = 6;
+                    self.state.push_caption(
+                        "Marcus",
+                        "LOCAL",
+                        CaptionCategory::Colleague,
+                        "Box was empty — ordered a fresh half-dozen from the terminal bakery!",
+                        3.5,
+                    );
+                }
+            }
+            InteractableId::StickyNotes => {
+                self.state.push_caption(
+                    "Sticky Note",
+                    ap.icao,
+                    CaptionCategory::System,
+                    format!("Reminder for {}: {}", ap.icao, ap.famous_for),
+                    5.5,
+                );
+            }
+            InteractableId::ShuttleCall => {
+                self.call_shuttle();
+            }
+        }
+    }
+
+    pub fn call_shuttle(&mut self) {
+        let ap = self.current_airport();
+        if ap.towers.len() <= 1 {
+            self.state.push_caption(
+                "Shuttle Dispatch",
+                ap.icao,
+                CaptionCategory::System,
+                "This airport operates from a single central tower.",
+                3.5,
+            );
+            return;
+        }
+        let next_idx = (self.state.current_tower_idx + 1) % ap.towers.len();
+        let target_name = ap.towers[next_idx].name;
+        self.tower
+            .start_shuttle_cutscene(ap, self.state.current_tower_idx, next_idx);
+        let speed_boost = self.state.profile.upgrade_level(UpgradeId::HighSpeedShuttle);
+        if speed_boost > 0 {
+            self.tower.cutscene_duration = 4.0;
+        }
+        self.state.push_caption(
+            "Airside Shuttle",
+            "TRANSFER",
+            CaptionCategory::System,
+            format!("Taking the airside shuttle across the apron to {}!", target_name),
+            5.5,
+        );
+    }
+
+    pub fn trigger_disaster(&mut self, kind: DisasterKind) {
+        let ap = self.current_airport();
+        let mut target_id = None;
+        match kind {
+            DisasterKind::EngineFire | DisasterKind::GearMalfunction | DisasterKind::MedicalEmergency | DisasterKind::RadioBlackout => {
+                if let Some(ac) = self.aircraft.iter_mut().find(|a| {
+                    matches!(a.phase, FlightPhase::InboundApproach | FlightPhase::FinalApproach | FlightPhase::TaxiToRunway)
+                }) {
+                    ac.emergency = match kind {
+                        DisasterKind::EngineFire => EmergencyKind::EngineFire,
+                        DisasterKind::GearMalfunction => EmergencyKind::GearMalfunction,
+                        DisasterKind::MedicalEmergency => EmergencyKind::MedicalEmergency,
+                        DisasterKind::RadioBlackout => EmergencyKind::RadioBlackout,
+                        _ => EmergencyKind::None,
+                    };
+                    target_id = Some(ac.id);
+                    let msg = match kind {
+                        DisasterKind::EngineFire => format!("MAYDAY MAYDAY! {} reporting #2 engine fire / bird strike, requesting immediate priority landing!", ac.radio_callsign),
+                        DisasterKind::GearMalfunction => format!("PAN-PAN! {} unsafe nose gear indication, requesting emergency runway & ARFF standing by!", ac.radio_callsign),
+                        DisasterKind::MedicalEmergency => format!("MEDEVAC PRIORITY! {} has an ill passenger aboard, requesting direct clearance!", ac.radio_callsign),
+                        DisasterKind::RadioBlackout => format!("NORDO ALERT: {} lost VHF radio! Look at them and flash GREEN Light Gun to clear!", ac.radio_callsign),
+                        _ => String::new(),
+                    };
+                    self.state.push_caption(&ac.radio_callsign, "MAYDAY", CaptionCategory::Emergency, msg, 8.0);
+                }
+            }
+            DisasterKind::DroppedBagRunway => {
+                let rw = &ap.runways[0];
+                let pos = [rw.center[0] + 40.0, 0.4, rw.center[1]];
+                self.active_disaster = Some(ActiveDisaster {
+                    kind,
+                    target_aircraft_id: None,
+                    runway_fod_pos: Some(pos),
+                    remaining_s: 28.0,
+                    resolved: false,
+                });
+                self.state.push_caption(
+                    "Ops Patrol",
+                    "RUNWAY FOD",
+                    CaptionCategory::Emergency,
+                    format!("FOD ALERT on Runway {}: A rogue suitcase fell off a baggage tug! Ops truck dispatching!", rw.name),
+                    7.5,
+                );
+                return;
+            }
+            DisasterKind::TowerPowerOutage => {
+                self.state.push_caption(
+                    "Tower Facilities",
+                    "POWER OUT",
+                    CaptionCategory::Emergency,
+                    "GRID POWER LOSS! Hit the red Emergency Alarm switch to kick in the backup generator!",
+                    8.0,
+                );
+            }
+            DisasterKind::Microburst => {
+                self.state.weather = WeatherType::WindShear;
+                self.state.wind_speed_kts = 34.0;
+                self.state.push_caption(
+                    "ATIS Weather",
+                    "WINDSHEAR",
+                    CaptionCategory::Emergency,
+                    "MICROBURST ALERT: Severe +/-25 kt wind shear on short final! Expect go-arounds.",
+                    7.5,
+                );
+            }
+        }
+        self.active_disaster = Some(ActiveDisaster {
+            kind,
+            target_aircraft_id: target_id,
+            runway_fod_pos: None,
+            remaining_s: 36.0,
+            resolved: false,
+        });
+    }
+
+    fn resolve_disaster(&mut self, kind: DisasterKind) {
+        if let Some(d) = &self.active_disaster {
+            if d.kind == kind {
+                self.active_disaster = None;
+            }
+        }
+    }
+
+    pub fn issue_command(&mut self, cmd: AtcCommand) -> Result<String, String> {
+        let ap = self.current_airport();
+        match cmd {
+            AtcCommand::ClearLand { aircraft_id, runway_idx } => {
+                let ac = self
+                    .aircraft
+                    .iter_mut()
+                    .find(|a| a.id == aircraft_id)
+                    .ok_or_else(|| "Aircraft not found".to_string())?;
+                if let Some(ri) = runway_idx {
+                    ac.assigned_runway = ri % ap.runways.len();
+                }
+                ac.cleared_to_land = true;
+                let rw_name = ap.runways[ac.assigned_runway].designator_a;
+                let cs = ac.radio_callsign.clone();
+                self.state.push_caption(
+                    &cs,
+                    "CLEARANCE",
+                    CaptionCategory::Radio,
+                    format!("Cleared to land Runway {}, {}.", rw_name, cs),
+                    5.0,
+                );
+                Ok(format!("{} cleared to land {}", cs, rw_name))
+            }
+            AtcCommand::ClearTakeoff { aircraft_id } => {
+                let ac = self
+                    .aircraft
+                    .iter_mut()
+                    .find(|a| a.id == aircraft_id)
+                    .ok_or_else(|| "Aircraft not found".to_string())?;
+                ac.cleared_for_takeoff = true;
+                ac.hold_short = false;
+                let rw_name = ap.runways[ac.assigned_runway].designator_a;
+                let cs = ac.radio_callsign.clone();
+                self.state.push_caption(
+                    &cs,
+                    "TAKEOFF",
+                    CaptionCategory::Radio,
+                    format!("Runway {}, cleared for takeoff! {}", rw_name, cs),
+                    5.0,
+                );
+                Ok(format!("{} cleared for takeoff", cs))
+            }
+            AtcCommand::LineUpAndWait { aircraft_id } => {
+                let ac = self
+                    .aircraft
+                    .iter_mut()
+                    .find(|a| a.id == aircraft_id)
+                    .ok_or_else(|| "Aircraft not found".to_string())?;
+                ac.cleared_line_up = true;
+                ac.hold_short = false;
+                let rw_name = ap.runways[ac.assigned_runway].designator_a;
+                let cs = ac.radio_callsign.clone();
+                self.state.push_caption(
+                    &cs,
+                    "LINE UP",
+                    CaptionCategory::Radio,
+                    format!("Line up and wait Runway {}, {}.", rw_name, cs),
+                    4.5,
+                );
+                Ok(format!("{} lining up", cs))
+            }
+            AtcCommand::HoldShort { aircraft_id } => {
+                let ac = self
+                    .aircraft
+                    .iter_mut()
+                    .find(|a| a.id == aircraft_id)
+                    .ok_or_else(|| "Aircraft not found".to_string())?;
+                ac.hold_short = true;
+                ac.cleared_for_takeoff = false;
+                ac.cleared_line_up = false;
+                let cs = ac.radio_callsign.clone();
+                self.state.push_caption(
+                    &cs,
+                    "HOLD",
+                    CaptionCategory::Radio,
+                    format!("Holding short as instructed, {}.", cs),
+                    4.5,
+                );
+                Ok(format!("{} holding short", cs))
+            }
+            AtcCommand::TaxiToRunway { aircraft_id, runway_idx } => {
+                let ac = self
+                    .aircraft
+                    .iter_mut()
+                    .find(|a| a.id == aircraft_id)
+                    .ok_or_else(|| "Aircraft not found".to_string())?;
+                ac.assigned_runway = runway_idx % ap.runways.len();
+                let target_node = ap.runways[ac.assigned_runway].node_a;
+                let start_node = nearest_node_id(ap, [ac.pos[0], ac.pos[2]], None);
+                ac.taxi_route = find_taxi_path(ap, &start_node, target_node);
+                ac.taxi_step = 0;
+                ac.phase = FlightPhase::TaxiToRunway;
+                let rw_name = ap.runways[ac.assigned_runway].designator_a;
+                let cs = ac.radio_callsign.clone();
+                self.state.push_caption(
+                    &cs,
+                    "GROUND",
+                    CaptionCategory::Radio,
+                    format!("Taxiing to Runway {} via {:?}, {}.", rw_name, ac.taxi_route, cs),
+                    5.0,
+                );
+                Ok(format!("{} taxiing to {}", cs, rw_name))
+            }
+            AtcCommand::TaxiToGate { aircraft_id } => {
+                let ac = self
+                    .aircraft
+                    .iter_mut()
+                    .find(|a| a.id == aircraft_id)
+                    .ok_or_else(|| "Aircraft not found".to_string())?;
+                let start_node = nearest_node_id(ap, [ac.pos[0], ac.pos[2]], None);
+                let gate_id = ac.assigned_gate_id.clone();
+                ac.taxi_route = find_taxi_path(ap, &start_node, &gate_id);
+                ac.taxi_step = 0;
+                ac.phase = FlightPhase::TaxiToGate;
+                let cs = ac.radio_callsign.clone();
+                self.state.push_caption(
+                    &cs,
+                    "GROUND",
+                    CaptionCategory::Radio,
+                    format!("Taxiing to Gate {}, {}.", gate_id, cs),
+                    4.5,
+                );
+                Ok(format!("{} taxiing to gate {}", cs, gate_id))
+            }
+            AtcCommand::GoAround { aircraft_id } => {
+                let ac = self
+                    .aircraft
+                    .iter_mut()
+                    .find(|a| a.id == aircraft_id)
+                    .ok_or_else(|| "Aircraft not found".to_string())?;
+                ac.phase = FlightPhase::GoAround;
+                ac.cleared_to_land = false;
+                let cs = ac.radio_callsign.clone();
+                self.state.push_caption(
+                    &cs,
+                    "GO AROUND",
+                    CaptionCategory::Radio,
+                    format!("Going around, climbing 3,000 ft, {}!", cs),
+                    5.0,
+                );
+                Ok(format!("{} executing go-around", cs))
+            }
+            AtcCommand::SendToDeIce { aircraft_id } => {
+                let deice_id = ap
+                    .deice_nodes()
+                    .next()
+                    .map(|n| n.id.to_string())
+                    .ok_or_else(|| "No dedicated de-ice pad; spraying on ramp!".to_string());
+                let ac = self
+                    .aircraft
+                    .iter_mut()
+                    .find(|a| a.id == aircraft_id)
+                    .ok_or_else(|| "Aircraft not found".to_string())?;
+                let cs = ac.radio_callsign.clone();
+                match deice_id {
+                    Ok(did) => {
+                        let start_node = nearest_node_id(ap, [ac.pos[0], ac.pos[2]], None);
+                        ac.taxi_route = find_taxi_path(ap, &start_node, &did);
+                        ac.taxi_step = 0;
+                        ac.phase = FlightPhase::TaxiToDeIce;
+                        self.state.push_caption(&cs, "DE-ICE", CaptionCategory::Radio, format!("Taxiing to De-Icing Pad {}, {}.", did, cs), 5.0);
+                    }
+                    Err(_) => {
+                        ac.phase = FlightPhase::DeIcing;
+                        ac.turnaround_timer_s = 8.0;
+                        self.state.push_caption(&cs, "DE-ICE", CaptionCategory::Radio, format!("Mobile de-ice trucks inbound to {}, {}.", cs, cs), 5.0);
+                    }
+                }
+                Ok(format!("{} routed for de-icing", cs))
+            }
+            AtcCommand::GrantEmergencyPriority { aircraft_id } => {
+                let ac = self
+                    .aircraft
+                    .iter_mut()
+                    .find(|a| a.id == aircraft_id)
+                    .ok_or_else(|| "Aircraft not found".to_string())?;
+                ac.cleared_to_land = true;
+                ac.cleared_for_takeoff = true;
+                let cs = ac.radio_callsign.clone();
+                self.tower.alarm_flash_s = 6.0;
+                self.state.push_caption(
+                    &cs,
+                    "PRIORITY",
+                    CaptionCategory::Emergency,
+                    format!("Emergency priority granted for {} — ARFF fire & medical crews rolling!", cs),
+                    6.0,
+                );
+                Ok(format!("Priority granted to {}", cs))
+            }
+            AtcCommand::ShooRunwayPark {} => {
+                for p in &mut self.ground.people {
+                    if matches!(p.role, ground::PersonRole::ParkJogger | ground::PersonRole::KiteFlyer) {
+                        p.target = [p.pos[0], if p.pos[2] >= 0.0 { 420.0 } else { -420.0 }];
+                    }
+                }
+                self.state.push_caption(
+                    "Tower PA",
+                    "EDDI",
+                    CaptionCategory::Environment,
+                    "\"Achtung! Clear Runway 27R — vintage flight inbound!\" Joggers & kites scattering!",
+                    5.5,
+                );
+                Ok("Park visitors cleared from runway".to_string())
+            }
+        }
+    }
+
+    pub fn tick(&mut self, raw_dt: f32) {
+        let dt = raw_dt.clamp(0.0, 0.1);
+        let ap = self.current_airport();
+
+        // Update captions
+        self.state.captions.tick(dt);
+
+        // Advance daylight cycle & shifts when not on Landing screen
+        if self.state.mode != GameMode::Landing {
+            let hours_per_sec = (1.0 / 45.0) * self.state.time_scale;
+            let prev_shift = self.state.shift_period;
+            self.state.time_of_day_hours += hours_per_sec * dt;
+            if self.state.time_of_day_hours >= 24.0 {
+                self.state.time_of_day_hours -= 24.0;
+                self.state.day_count += 1;
+            }
+            self.state.shift_period = shift_from_hour(self.state.time_of_day_hours);
+            if self.state.shift_period != prev_shift {
+                self.state.push_caption(
+                    "Shift Handoff",
+                    "ROSTER",
+                    CaptionCategory::System,
+                    format!("{:?} Shift underway — fresh colleagues taking positions.", self.state.shift_period),
+                    6.0,
+                );
+            }
+
+            // Alertness slowly drains during long shifts
+            let drain_mult = 1.0 / (1.0 + f32::from(self.state.profile.upgrade_level(UpgradeId::EspressoBar)) * 0.4);
+            self.state.profile.alertness = (self.state.profile.alertness - 0.18 * drain_mult * dt).max(15.0);
+
+            // Dynamic Weather Cycle in Freeform
+            if self.state.mode == GameMode::Freeform {
+                self.weather_cycle_s -= dt;
+                if self.weather_cycle_s <= 0.0 {
+                    self.weather_cycle_s = self.rng.gen_range(90.0..150.0);
+                    let options = [
+                        WeatherType::Clear,
+                        WeatherType::Cloudy,
+                        WeatherType::Rain,
+                        WeatherType::Fog,
+                        WeatherType::Snow,
+                        WeatherType::Thunderstorm,
+                    ];
+                    let next_w = options[self.rng.gen_range(0..options.len())];
+                    self.state.weather = next_w;
+                    self.state.wind_speed_kts = match next_w {
+                        WeatherType::Thunderstorm => 26.0,
+                        WeatherType::Rain => 17.0,
+                        WeatherType::Snow => 14.0,
+                        _ => 9.0,
+                    };
+                    self.state.push_caption(
+                        "ATIS Update",
+                        ap.icao,
+                        CaptionCategory::Environment,
+                        format!("Weather changed to {:?} — wind {:03}@{}kt.", next_w, self.state.wind_dir_deg as i32, self.state.wind_speed_kts as i32),
+                        5.5,
+                    );
+                }
+            }
+        }
+
+        self.state.visibility_m = visibility_for_weather(self.state.weather);
+        let power_outage = self
+            .active_disaster
+            .as_ref()
+            .map(|d| d.kind == DisasterKind::TowerPowerOutage)
+            .unwrap_or(false);
+        self.env.update_lighting_and_traffic(
+            self.state.time_of_day_hours,
+            ap.latitude_deg,
+            self.state.weather,
+            power_outage,
+            dt,
+        );
+
+        // Tower & Cutscene tick
+        let prev_cutscene = self.tower.cutscene;
+        self.tower.tick(ap, &mut self.state.current_tower_idx, dt);
+        if prev_cutscene == CutsceneKind::TowerShuttle && self.tower.cutscene == CutsceneKind::None {
+            let tname = ap.towers[self.state.current_tower_idx % ap.towers.len()].name;
+            self.state.push_caption(
+                "Tower Shuttle",
+                "ARRIVED",
+                CaptionCategory::System,
+                format!("Arrived at {}! Elevators & consoles ready.", tname),
+                4.5,
+            );
+        }
+
+        // Colleague ambient callouts
+        for col in &mut self.tower.colleagues {
+            col.callout_timer_s -= dt;
+            if col.callout_timer_s <= 0.0 {
+                col.callout_timer_s = self.rng.gen_range(26.0..44.0);
+                if self.state.mode != GameMode::Landing && !self.aircraft.is_empty() {
+                    let ac = &self.aircraft[self.rng.gen_range(0..self.aircraft.len())];
+                    let msg = match col.role {
+                        "Ground Controller" => format!("{} is on taxiway {} — ramp crew standing by.", ac.radio_callsign, ac.current_taxiway),
+                        "Local Controller" => format!("Keeping an eye on {} ({:?}) — looking smooth.", ac.radio_callsign, ac.phase),
+                        _ => format!("Visibility {}m at {}. Stay sharp and check the coffee pot!", self.state.visibility_m as i32, ap.icao),
+                    };
+                    self.state.push_caption(col.name, col.role, CaptionCategory::Colleague, msg, 5.0);
+                }
+            }
+        }
+
+        // Active disaster timer
+        if let Some(d) = &mut self.active_disaster {
+            d.remaining_s -= dt;
+            if d.remaining_s <= 0.0 && d.kind == DisasterKind::DroppedBagRunway {
+                self.state.profile.total_bags_rescued += 1;
+                self.state.push_caption(
+                    "Ops Patrol",
+                    "CLEAR",
+                    CaptionCategory::GroundCrew,
+                    "Ops Jeep retrieved the runaway suitcase from the runway! Surface clear.",
+                    5.0,
+                );
+                self.active_disaster = None;
+            } else if d.remaining_s <= 0.0 && d.kind == DisasterKind::Microburst {
+                self.state.weather = WeatherType::Rain;
+                self.state.wind_speed_kts = 14.0;
+                self.active_disaster = None;
+            }
+        }
+
+        // Periodic random disaster
+        if self.state.mode != GameMode::Landing && self.active_disaster.is_none() {
+            self.disaster_timer_s -= dt;
+            if self.disaster_timer_s <= 0.0 {
+                self.disaster_timer_s = self.rng.gen_range(70.0..125.0);
+                let kinds = [
+                    DisasterKind::DroppedBagRunway,
+                    DisasterKind::MedicalEmergency,
+                    DisasterKind::EngineFire,
+                    DisasterKind::RadioBlackout,
+                    DisasterKind::GearMalfunction,
+                    DisasterKind::TowerPowerOutage,
+                ];
+                let k = kinds[self.rng.gen_range(0..kinds.len())];
+                self.trigger_disaster(k);
+            }
+        }
+
+        // Spawn aircraft up to cap
+        self.spawn_timer_s -= dt;
+        let max_ac = if self.state.mode == GameMode::Landing { 5 } else { 7 };
+        if self.spawn_timer_s <= 0.0 && self.aircraft.len() < max_ac {
+            self.spawn_timer_s = self.rng.gen_range(10.0..18.0);
+            let gates: Vec<_> = ap.gate_nodes().map(|n| n.id.to_string()).collect();
+            let gid = gates[self.rng.gen_range(0..gates.len())].clone();
+            let rw = self.rng.gen_range(0..ap.runways.len());
+            let inbound = self.rng.gen_bool(0.55);
+            let mut ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, inbound, rw, gid);
+            if self.state.weather == WeatherType::Snow && !inbound {
+                ac.needs_deice = true;
+            }
+            self.next_ac_id += 1;
+            let cs = ac.radio_callsign.clone();
+            let rw_name = ap.runways[ac.assigned_runway].designator_a;
+            if self.state.mode != GameMode::Landing {
+                if inbound {
+                    self.state.push_caption(&cs, "APPROACH", CaptionCategory::Radio, format!("{} Tower, {} on ILS Runway {}, request landing clearance.", ap.city, cs, rw_name), 5.5);
+                } else {
+                    self.state.push_caption(&cs, "RAMP", CaptionCategory::Radio, format!("{} Ground, {} at Gate {}, ready for push and taxi.", ap.city, cs, ac.assigned_gate_id), 5.0);
+                }
+            }
+            self.aircraft.push(ac);
+        }
+
+        // Step aircraft simulation
+        self.step_aircraft(ap, dt);
+
+        // Step Ground Ops
+        let deice_mult = 1.0 + f32::from(self.state.profile.upgrade_level(UpgradeId::ExpressDeIce)) * 0.35;
+        let crew_mult = 1.0 + f32::from(self.state.profile.upgrade_level(UpgradeId::ExtraGroundCrew)) * 0.3;
+        let emg = self.active_disaster.is_some() || self.tower.alarm_flash_s > 0.0;
+        self.ground.tick(ap, &self.aircraft, emg, deice_mult, crew_mult, dt, &mut self.rng);
+        for msg in self.ground.pending_bag_captions.drain(..) {
+            if self.state.mode != GameMode::Landing {
+                self.state.push_caption("Ramp Crew", "BAGGAGE", CaptionCategory::GroundCrew, msg, 5.5);
+            }
+        }
+        if self.ground.bags_rescued_delta > 0 {
+            self.state.profile.total_bags_rescued += self.ground.bags_rescued_delta;
+            self.ground.bags_rescued_delta = 0;
+        }
+    }
+
+    fn step_aircraft(&mut self, ap: &AirportDef, dt: f32) {
+        let mut completed_movements: Vec<(bool, String, EmergencyKind)> = Vec::new();
+        let auto_mode = self.state.mode == GameMode::Landing;
+        let has_cat3 = self.state.profile.upgrade_level(UpgradeId::CatIiiIls) > 0;
+        let crew_mult = 1.0 + f32::from(self.state.profile.upgrade_level(UpgradeId::ExtraGroundCrew)) * 0.25;
+
+        for ac in &mut self.aircraft {
+            ac.beacon_flash = (ac.beacon_flash + dt * 3.0) % 1.0;
+            let rw = &ap.runways[ac.assigned_runway % ap.runways.len()];
+            let (rw_a, rw_b) = ap.runway_endpoints(rw);
+
+            match ac.phase {
+                FlightPhase::InboundApproach | FlightPhase::FinalApproach => {
+                    let speed_mps = ac.speed_kts * 0.5144;
+                    let dist_to_thresh = dist2d([ac.pos[0], ac.pos[2]], rw_a);
+                    // Auto-clear on landing screen showcase or if cleared
+                    let desired_hdg = if rw.curved_approach && dist_to_thresh > 850.0 {
+                        // Approach Checkerboard Hill waypoint northwest of Kai Tak threshold
+                        let wp = [rw_a[0] - 900.0, rw_a[1] - 180.0];
+                        heading_to([ac.pos[0], ac.pos[2]], wp)
+                    } else {
+                        heading_to([ac.pos[0], ac.pos[2]], rw_a)
+                    };
+                    let prev_hdg = ac.heading_deg;
+                    ac.heading_deg = lerp_angle_deg(ac.heading_deg, desired_hdg, dt * 1.4);
+                    let turn_rate = (ac.heading_deg - prev_hdg + 540.0) % 360.0 - 180.0;
+                    ac.bank_deg = (turn_rate * 2.2).clamp(-28.0, 28.0);
+
+                    let rad = ac.heading_deg.to_radians();
+                    ac.pos[0] += rad.sin() * speed_mps * dt;
+                    ac.pos[2] -= rad.cos() * speed_mps * dt;
+
+                    let glide_rad = rw.steep_approach_deg.to_radians();
+                    let target_y = (dist_to_thresh * glide_rad.tan()).max(0.0);
+                    ac.pos[1] += (target_y - ac.pos[1]) * (dt * 2.0).min(1.0);
+                    ac.pitch_deg = -rw.steep_approach_deg + 1.5;
+
+                    if dist_to_thresh < 2400.0 {
+                        ac.phase = FlightPhase::FinalApproach;
+                        ac.speed_kts = (ac.speed_kts - 12.0 * dt).max(ac.aircraft_type.approach_speed_kts());
+                    }
+
+                    if dist_to_thresh < 130.0 {
+                        let fog_ok = self.state.weather != WeatherType::Fog || has_cat3 || auto_mode;
+                        if (ac.cleared_to_land || auto_mode) && fog_ok {
+                            ac.phase = FlightPhase::LandingRollout;
+                            ac.pos[1] = 0.0;
+                            ac.pitch_deg = 0.0;
+                            ac.bank_deg = 0.0;
+                            ac.smoke_timer = 1.2;
+                        } else {
+                            ac.phase = FlightPhase::GoAround;
+                            ac.cleared_to_land = false;
+                        }
+                    }
+                }
+                FlightPhase::LandingRollout => {
+                    ac.smoke_timer = (ac.smoke_timer - dt).max(0.0);
+                    ac.speed_kts = (ac.speed_kts - 34.0 * dt).max(24.0);
+                    let speed_mps = ac.speed_kts * 0.5144;
+                    ac.heading_deg = lerp_angle_deg(ac.heading_deg, rw.heading_deg, dt * 4.0);
+                    let rad = ac.heading_deg.to_radians();
+                    ac.pos[0] += rad.sin() * speed_mps * dt;
+                    ac.pos[2] -= rad.cos() * speed_mps * dt;
+                    ac.pos[1] = 0.0;
+
+                    if ac.speed_kts <= 28.0 || dist2d([ac.pos[0], ac.pos[2]], rw_b) < 280.0 {
+                        let start_node = nearest_node_id(ap, [ac.pos[0], ac.pos[2]], None);
+                        ac.taxi_route = find_taxi_path(ap, &start_node, &ac.assigned_gate_id);
+                        ac.taxi_step = 0;
+                        ac.phase = FlightPhase::TaxiToGate;
+                        ac.landing_lights = false;
+                        completed_movements.push((true, ac.radio_callsign.clone(), ac.emergency));
+                        ac.emergency = EmergencyKind::None;
+                    }
+                }
+                FlightPhase::TaxiToGate | FlightPhase::TaxiToRunway | FlightPhase::TaxiToDeIce => {
+                    ac.speed_kts = 18.0 * crew_mult;
+                    if ac.taxi_step < ac.taxi_route.len() {
+                        let target_id = &ac.taxi_route[ac.taxi_step];
+                        if let Some(node) = ap.taxi_nodes.iter().find(|n| n.id == target_id) {
+                            if ac.taxi_step > 0 {
+                                ac.current_taxiway = taxiway_label_between(
+                                    ap,
+                                    &ac.taxi_route[ac.taxi_step - 1],
+                                    target_id,
+                                ).to_string();
+                            }
+                            let cur = [ac.pos[0], ac.pos[2]];
+                            let d = dist2d(cur, node.pos);
+                            if d < 14.0 {
+                                ac.taxi_step += 1;
+                            } else {
+                                let h = heading_to(cur, node.pos);
+                                ac.heading_deg = lerp_angle_deg(ac.heading_deg, h, dt * 3.8);
+                                let rad = ac.heading_deg.to_radians();
+                                let spd = ac.speed_kts * 0.5144;
+                                ac.pos[0] += rad.sin() * spd * dt;
+                                ac.pos[2] -= rad.cos() * spd * dt;
+                            }
+                        } else {
+                            ac.taxi_step += 1;
+                        }
+                    } else {
+                        ac.speed_kts = 0.0;
+                        match ac.phase {
+                            FlightPhase::TaxiToGate => {
+                                ac.phase = FlightPhase::AtGateTurnaround;
+                                ac.turnaround_timer_s = 22.0;
+                            }
+                            FlightPhase::TaxiToDeIce => {
+                                ac.phase = FlightPhase::DeIcing;
+                                ac.turnaround_timer_s = 10.0;
+                            }
+                            FlightPhase::TaxiToRunway => {
+                                if ac.cleared_for_takeoff || auto_mode {
+                                    ac.phase = FlightPhase::TakeoffRoll;
+                                    ac.landing_lights = true;
+                                } else if ac.cleared_line_up {
+                                    ac.phase = FlightPhase::LineUpAndWait;
+                                } else {
+                                    ac.phase = FlightPhase::HoldShort;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                FlightPhase::AtGateTurnaround => {
+                    ac.turnaround_timer_s -= dt * crew_mult;
+                    if ac.turnaround_timer_s <= 0.0 {
+                        ac.phase = FlightPhase::Pushback;
+                        ac.turnaround_timer_s = 7.5;
+                    }
+                }
+                FlightPhase::Pushback => {
+                    ac.turnaround_timer_s -= dt * crew_mult;
+                    let rad = ac.heading_deg.to_radians();
+                    ac.pos[0] -= rad.sin() * 2.4 * dt;
+                    ac.pos[2] += rad.cos() * 2.4 * dt;
+                    if ac.turnaround_timer_s <= 0.0 {
+                        let start_node = nearest_node_id(ap, [ac.pos[0], ac.pos[2]], None);
+                        if ac.needs_deice && !ac.deiced {
+                            if let Some(dn) = ap.deice_nodes().next() {
+                                ac.taxi_route = find_taxi_path(ap, &start_node, dn.id);
+                                ac.taxi_step = 0;
+                                ac.phase = FlightPhase::TaxiToDeIce;
+                                continue;
+                            }
+                        }
+                        let target_node = rw.node_a;
+                        ac.taxi_route = find_taxi_path(ap, &start_node, target_node);
+                        ac.taxi_step = 0;
+                        ac.phase = FlightPhase::TaxiToRunway;
+                    }
+                }
+                FlightPhase::DeIcing => {
+                    ac.turnaround_timer_s -= dt;
+                    if ac.turnaround_timer_s <= 0.0 {
+                        ac.deiced = true;
+                        ac.needs_deice = false;
+                        let start_node = nearest_node_id(ap, [ac.pos[0], ac.pos[2]], None);
+                        ac.taxi_route = find_taxi_path(ap, &start_node, rw.node_a);
+                        ac.taxi_step = 0;
+                        ac.phase = FlightPhase::TaxiToRunway;
+                    }
+                }
+                FlightPhase::HoldShort => {
+                    if ac.cleared_for_takeoff || auto_mode {
+                        ac.phase = FlightPhase::TakeoffRoll;
+                        ac.landing_lights = true;
+                    } else if ac.cleared_line_up {
+                        ac.phase = FlightPhase::LineUpAndWait;
+                    }
+                }
+                FlightPhase::LineUpAndWait => {
+                    ac.heading_deg = lerp_angle_deg(ac.heading_deg, rw.heading_deg, dt * 3.0);
+                    if ac.cleared_for_takeoff || auto_mode {
+                        ac.phase = FlightPhase::TakeoffRoll;
+                        ac.landing_lights = true;
+                    }
+                }
+                FlightPhase::TakeoffRoll => {
+                    ac.heading_deg = lerp_angle_deg(ac.heading_deg, rw.heading_deg, dt * 4.5);
+                    ac.speed_kts += 24.0 * dt;
+                    let speed_mps = ac.speed_kts * 0.5144;
+                    let rad = ac.heading_deg.to_radians();
+                    ac.pos[0] += rad.sin() * speed_mps * dt;
+                    ac.pos[2] -= rad.cos() * speed_mps * dt;
+                    if ac.speed_kts >= 145.0 {
+                        ac.phase = FlightPhase::Climbout;
+                        ac.gear_down = false;
+                        ac.pitch_deg = 13.0;
+                        completed_movements.push((false, ac.radio_callsign.clone(), ac.emergency));
+                    }
+                }
+                FlightPhase::Climbout => {
+                    ac.speed_kts = (ac.speed_kts + 16.0 * dt).min(250.0);
+                    let speed_mps = ac.speed_kts * 0.5144;
+                    let rad = ac.heading_deg.to_radians();
+                    ac.pos[0] += rad.sin() * speed_mps * dt;
+                    ac.pos[2] -= rad.cos() * speed_mps * dt;
+                    ac.pos[1] += 26.0 * dt;
+                    if ac.pos[1] > 1400.0 || dist2d([ac.pos[0], ac.pos[2]], [0.0, 0.0]) > 8500.0 {
+                        ac.phase = FlightPhase::Departed;
+                    }
+                }
+                FlightPhase::GoAround => {
+                    ac.speed_kts = 185.0;
+                    ac.pitch_deg = 11.0;
+                    let speed_mps = ac.speed_kts * 0.5144;
+                    let rad = ac.heading_deg.to_radians();
+                    ac.pos[0] += rad.sin() * speed_mps * dt;
+                    ac.pos[2] -= rad.cos() * speed_mps * dt;
+                    ac.pos[1] += 22.0 * dt;
+                    if ac.pos[1] > 900.0 {
+                        ac.phase = FlightPhase::Departed;
+                    }
+                }
+                FlightPhase::Departed => {}
+            }
+        }
+
+        self.aircraft.retain(|a| a.phase != FlightPhase::Departed);
+
+        if self.state.mode != GameMode::Landing {
+            for (is_landing, cs, emg) in completed_movements {
+                self.state.record_movement(is_landing);
+                if emg != EmergencyKind::None {
+                    self.state.profile.total_emergencies_handled += 1;
+                    self.active_disaster = None;
+                    self.state.push_caption(&cs, "SAFE", CaptionCategory::Emergency, format!("{} safely handled emergency!", cs), 6.0);
+                } else {
+                    self.state.push_caption(
+                        &cs,
+                        if is_landing { "LANDED" } else { "HANDOFF" },
+                        CaptionCategory::Radio,
+                        if is_landing {
+                            format!("{} touched down safely — vacating runway.", cs)
+                        } else {
+                            format!("{} airborne, contacting Departure. Good day!", cs)
+                        },
+                        4.5,
+                    );
+                }
+            }
+        }
+    }
+
+    pub fn ui_snapshot(&self) -> UiSnapshot {
+        let ap = self.current_airport();
+        let ch_title = if self.state.mode == GameMode::Story {
+            crate::state::story::get_chapter(self.state.profile.story_chapter)
+                .map(|c| c.title.to_string())
+        } else {
+            None
+        };
+        let shift_target = if self.state.mode == GameMode::Story {
+            crate::state::story::get_chapter(self.state.profile.story_chapter)
+                .map(|c| c.target_movements)
+        } else {
+            None
+        };
+        let h = self.state.time_of_day_hours as u32 % 24;
+        let m = ((self.state.time_of_day_hours.fract()) * 60.0) as u32;
+
+        let mut unlocked: Vec<String> = self.state.profile.unlocked_airports.iter().cloned().collect();
+        unlocked.sort();
+        let upgrades: Vec<(UpgradeId, u8)> = crate::state::upgrades::UPGRADES
+            .iter()
+            .map(|u| (u.id, self.state.profile.upgrade_level(u.id)))
+            .collect();
+
+        let ac_snaps: Vec<AircraftSnapshot> = self
+            .aircraft
+            .iter()
+            .map(|ac| AircraftSnapshot {
+                id: ac.id,
+                callsign: ac.callsign.clone(),
+                radio_callsign: ac.radio_callsign.clone(),
+                airline_name: ac.airline_name.clone(),
+                aircraft_type: ac.aircraft_type.label().to_string(),
+                is_cargo: ac.is_cargo,
+                phase: ac.phase,
+                x: ac.pos[0],
+                y_ft: (ac.pos[1] * 3.28084) as i32,
+                z: ac.pos[2],
+                heading_deg: ac.heading_deg.round() as i32,
+                speed_kts: ac.speed_kts.round() as i32,
+                runway_name: ap.runways[ac.assigned_runway % ap.runways.len()].name.to_string(),
+                gate_id: ac.assigned_gate_id.clone(),
+                current_taxiway: ac.current_taxiway.clone(),
+                cleared_to_land: ac.cleared_to_land,
+                cleared_for_takeoff: ac.cleared_for_takeoff,
+                cleared_line_up: ac.cleared_line_up,
+                hold_short: ac.hold_short,
+                needs_deice: ac.needs_deice,
+                deiced: ac.deiced,
+                emergency: ac.emergency,
+            })
+            .collect();
+
+        let runways = ap
+            .runways
+            .iter()
+            .enumerate()
+            .map(|(i, r)| (i, r.name.to_string(), r.heading_deg, r.center, r.length_m))
+            .collect();
+
+        UiSnapshot {
+            mode: self.state.mode,
+            airport_icao: ap.icao.to_string(),
+            airport_name: ap.name.to_string(),
+            airport_city: ap.city.to_string(),
+            airport_country: ap.country.to_string(),
+            famous_for: ap.famous_for.to_string(),
+            has_shuttle: ap.has_shuttle(),
+            current_tower_name: ap.towers[self.state.current_tower_idx % ap.towers.len()].name.to_string(),
+            tower_count: ap.towers.len(),
+            current_tower_idx: self.state.current_tower_idx,
+            time_of_day_hours: self.state.time_of_day_hours,
+            time_str: format!("{:02}:{:02}L", h, m),
+            shift_period: self.state.shift_period,
+            shift_movements: self.state.shift_movements,
+            shift_target,
+            story_chapter: self.state.profile.story_chapter,
+            story_title: ch_title,
+            story_completed: self.state.profile.story_completed,
+            story_ending_triggered: self.state.story_ending_triggered,
+            weather: self.state.weather,
+            wind_dir_deg: self.state.wind_dir_deg as i32,
+            wind_speed_kts: self.state.wind_speed_kts as i32,
+            visibility_m: self.state.visibility_m as i32,
+            rank: self.state.profile.rank.clone(),
+            xp: self.state.profile.xp,
+            budget: self.state.profile.budget,
+            reputation: self.state.profile.reputation,
+            alertness: self.state.profile.alertness,
+            unlocked_airports: unlocked,
+            upgrades,
+            focused_prompt: self.tower.focused_interactable.map(|id| id.prompt().to_string()),
+            focused_id: self.tower.focused_interactable,
+            computer_open: self.tower.computer_open,
+            seated_in_chair: self.tower.seated_in_chair,
+            binoculars_zoom: self.tower.binoculars_zoom,
+            light_gun_label: self.tower.light_gun_color.label().to_string(),
+            cutscene: self.tower.cutscene,
+            active_disaster: self.active_disaster.as_ref().map(|d| d.kind.title().to_string()),
+            active_captions: self.state.captions.active.clone(),
+            caption_history: self.state.captions.history.iter().cloned().collect(),
+            aircraft: ac_snaps,
+            runways,
+            total_landings: self.state.profile.total_landings,
+            total_takeoffs: self.state.profile.total_takeoffs,
+            total_emergencies_handled: self.state.profile.total_emergencies_handled,
+            total_bags_rescued: self.state.profile.total_bags_rescued,
+            backend_name: self.backend_name.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn astar_finds_routes_and_sim_runs() {
+        let mut sim = Simulation::new();
+        sim.start_freeform("KSFO", Some(18.0), Some(WeatherType::Clear));
+        assert!(!sim.aircraft.is_empty());
+        let ap = sim.current_airport();
+        let route = find_taxi_path(ap, "G_B12", "RW28R_A");
+        assert!(route.len() >= 3, "Expected valid taxi route at KSFO: {:?}", route);
+
+        for _ in 0..300 {
+            sim.tick(0.05);
+        }
+        assert!(!sim.ground.vehicles.is_empty());
+        let snap = sim.ui_snapshot();
+        assert_eq!(snap.airport_icao, "KSFO");
+    }
+
+    #[test]
+    fn multi_tower_shuttle_switches_tower() {
+        let mut sim = Simulation::new();
+        sim.start_freeform("KATL", Some(14.0), Some(WeatherType::Clear));
+        assert!(sim.current_airport().has_shuttle());
+        assert_eq!(sim.state.current_tower_idx, 0);
+        sim.call_shuttle();
+        assert_eq!(sim.tower.cutscene, CutsceneKind::TowerShuttle);
+        for _ in 0..200 {
+            sim.tick(0.05);
+        }
+        assert_eq!(sim.tower.cutscene, CutsceneKind::None);
+        assert_eq!(sim.state.current_tower_idx, 1);
+    }
+}

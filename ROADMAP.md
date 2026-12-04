@@ -5,7 +5,7 @@
 ---
 
 ## Current Status
-- **Active Phase**: Step 1 — Project Scaffold & Toolchain Setup
+- **Active Phase**: Step 3 — Core Game State, Save System, Story Mode & Captions
 - **Engine**: Rust (`wasm32-unknown-unknown`) + `wgpu` (WebGPU primary, WebGL2 fallback)
 - **Target Output**: `dist/` (ready for Cloudflare Pages)
 
@@ -80,11 +80,11 @@
 - [x] `ROADMAP.md` created
 
 ### Step 2: World Data (28 Airports & 60+ Airlines)
-- [ ] `src/data/airlines.rs` — 60+ passenger & cargo airlines with real callsigns & liveries
-- [ ] `src/data/airports/us.rs` — 11 US airports (`KSFO`, `KLAX`, `KDEN`, `KATL`, `KJFK`, `KIAD`, `KDTW`, `KORD`, `KSEA`, `KLAS`, `KSAN`)
-- [ ] `src/data/airports/europe.rs` — 11 European airports (`EGLL`, `EGKK`, `EGSS`, `EGLC`, `ESSA`, `ESUP`, `LSZH`, `LSGG`, `EDDF`, `EDDM`, `EDDI`)
-- [ ] `src/data/airports/asia.rs` — 6 Asian airports (`VIDP`, `VABB`, `VHHH`, `VHHX`, `ZSPD`, `ZBAA`)
-- [ ] Unit tests validating all 28 airports & airlines
+- [x] `src/data/airlines.rs` — 60+ passenger & cargo airlines with real callsigns & liveries
+- [x] `src/data/airports/us.rs` — 11 US airports (`KSFO`, `KLAX`, `KDEN`, `KATL`, `KJFK`, `KIAD`, `KDTW`, `KORD`, `KSEA`, `KLAS`, `KSAN`)
+- [x] `src/data/airports/europe.rs` — 11 European airports (`EGLL`, `EGKK`, `EGSS`, `EGLC`, `ESSA`, `ESUP`, `LSZH`, `LSGG`, `EDDF`, `EDDM`, `EDDI`)
+- [x] `src/data/airports/asia.rs` — 6 Asian airports (`VIDP`, `VABB`, `VHHH`, `VHHX`, `ZSPD`, `ZBAA`)
+- [x] Unit tests validating all 28 airports & airlines
 
 ### Step 3: State, Story, Upgrades, Save System & Captions
 - [ ] `src/state/mod.rs` — `GameState` & `DFL1:` Base64 Save Code export/import

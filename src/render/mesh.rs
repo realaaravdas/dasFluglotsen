@@ -165,17 +165,25 @@ fn append_loft(verts: &mut Vec<Vertex>, idxs: &mut Vec<u16>, rings: &[(f32, Vec<
             let (p10, n10) = pts0[i1];
             let (p11, n11) = pts1[i1];
             let (p01, n01) = pts1[i];
-            let face_n = (p10 - p00).cross(p11 - p00);
-            let avg_n = n00 + n10 + n11 + n01;
             let base = verts.len() as u16;
             verts.push(Vertex { pos: p00.to_array(), normal: n00.normalize_or_zero().to_array(), uv: [u0, v0] });
             verts.push(Vertex { pos: p10.to_array(), normal: n10.normalize_or_zero().to_array(), uv: [u0, v1] });
             verts.push(Vertex { pos: p11.to_array(), normal: n11.normalize_or_zero().to_array(), uv: [u1, v1] });
             verts.push(Vertex { pos: p01.to_array(), normal: n01.normalize_or_zero().to_array(), uv: [u1, v0] });
-            if face_n.dot(avg_n) >= 0.0 {
-                idxs.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+            // Wind each triangle independently so twisted loft quads never have an inverted half-quad
+            let f1 = (p10 - p00).cross(p11 - p00);
+            let n1 = n00 + n10 + n11;
+            if f1.dot(n1) >= 0.0 {
+                idxs.extend_from_slice(&[base, base + 1, base + 2]);
             } else {
-                idxs.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
+                idxs.extend_from_slice(&[base, base + 2, base + 1]);
+            }
+            let f2 = (p11 - p00).cross(p01 - p00);
+            let n2 = n00 + n11 + n01;
+            if f2.dot(n2) >= 0.0 {
+                idxs.extend_from_slice(&[base, base + 2, base + 3]);
+            } else {
+                idxs.extend_from_slice(&[base, base + 3, base + 2]);
             }
         }
     }
@@ -205,7 +213,7 @@ pub fn build_cylinder(segs: u16) -> MeshData {
         vertices.push(Vertex { pos: [x1, -0.5, z1], normal: n1, uv: [u1, 1.0] });
         vertices.push(Vertex { pos: [x1, 0.5, z1], normal: n1, uv: [u1, 0.0] });
         vertices.push(Vertex { pos: [x0, 0.5, z0], normal: n0, uv: [u0, 0.0] });
-        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        indices.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
     }
     let top_c = vertices.len() as u16;
     vertices.push(Vertex { pos: [0.0, 0.5, 0.0], normal: [0.0, 1.0, 0.0], uv: [0.5, 0.5] });
@@ -245,7 +253,7 @@ pub fn build_cone(segs: u16) -> MeshData {
         vertices.push(Vertex { pos: [a0.cos() * 0.5, -0.5, a0.sin() * 0.5], normal: n0, uv: [u0, 1.0] });
         vertices.push(Vertex { pos: [a1.cos() * 0.5, -0.5, a1.sin() * 0.5], normal: n1, uv: [u1, 1.0] });
         vertices.push(Vertex { pos: [0.0, 0.5, 0.0], normal: nm, uv: [(u0 + u1) * 0.5, 0.0] });
-        indices.extend_from_slice(&[base, base + 1, base + 2]);
+        indices.extend_from_slice(&[base, base + 2, base + 1]);
     }
     let bot_c = vertices.len() as u16;
     vertices.push(Vertex { pos: [0.0, -0.5, 0.0], normal: [0.0, -1.0, 0.0], uv: [0.5, 0.5] });
@@ -432,8 +440,19 @@ pub fn build_dome() -> MeshData {
             vertices.push(Vertex { pos: p10, normal: n10, uv: [u1, v0] });
             vertices.push(Vertex { pos: p11, normal: n11, uv: [u1, v1] });
             vertices.push(Vertex { pos: p01, normal: n01, uv: [u0, v1] });
-            indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+            indices.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
         }
+    }
+    // Flat bottom closure so elevated domes never appear hollow from below
+    let bot_c = vertices.len() as u16;
+    vertices.push(Vertex { pos: [0.0, 0.0, 0.0], normal: [0.0, -1.0, 0.0], uv: [0.5, 0.5] });
+    for s in 0..segs {
+        let a0 = (s as f32 / segs as f32) * std::f32::consts::TAU;
+        let a1 = ((s + 1) as f32 / segs as f32) * std::f32::consts::TAU;
+        let v0 = vertices.len() as u16;
+        vertices.push(Vertex { pos: [a0.cos() * 0.5, 0.0, a0.sin() * 0.5], normal: [0.0, -1.0, 0.0], uv: [0.5 + a0.cos() * 0.5, 0.5 + a0.sin() * 0.5] });
+        vertices.push(Vertex { pos: [a1.cos() * 0.5, 0.0, a1.sin() * 0.5], normal: [0.0, -1.0, 0.0], uv: [0.5 + a1.cos() * 0.5, 0.5 + a1.sin() * 0.5] });
+        indices.extend_from_slice(&[bot_c, v0, v0 + 1]);
     }
     MeshData { vertices, indices }
 }
@@ -522,7 +541,7 @@ pub fn build_chamfer_box() -> MeshData {
             verts.push(Vertex { pos: pt(x1, y1, o), normal: n1, uv: uv(x1, y1) });
             verts.push(Vertex { pos: pt(x2, y2, c), normal: n2, uv: uv(x2, y2) });
             verts.push(Vertex { pos: pt(x3, y3, c), normal: n3, uv: uv(x3, y3) });
-            idxs.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+            idxs.extend_from_slice(&[b, b + 2, b + 1, b, b + 3, b + 2]);
         }
 
         // Corner bevel triangles (inner corner at o -> adjacent chamfer edges -> outer corner at c)
@@ -662,15 +681,15 @@ pub fn build_vehicle_body() -> MeshData {
 
     // Sloped forward cab enclosure (Y: 0.02..0.46, Z: -0.46..+0.02, sloped windshield from Z=-0.46.. -0.28)
     let w = 0.45_f32;
-    // Roof
-    push_quad(&mut verts, &mut idxs, [-w, 0.46, -0.04], [-w, 0.46, -0.28], [w, 0.46, -0.28], [w, 0.46, -0.04], uvs);
-    // Sloped windshield (-Z)
-    push_quad(&mut verts, &mut idxs, [-w, 0.02, -0.46], [w, 0.02, -0.46], [w, 0.46, -0.28], [-w, 0.46, -0.28], uvs);
+    // Roof (+Y normal)
+    push_quad(&mut verts, &mut idxs, [-w, 0.46, -0.04], [w, 0.46, -0.04], [w, 0.46, -0.28], [-w, 0.46, -0.28], uvs);
+    // Sloped windshield (-Z + Y normal)
+    push_quad(&mut verts, &mut idxs, [-w, 0.02, -0.46], [-w, 0.46, -0.28], [w, 0.46, -0.28], [w, 0.02, -0.46], uvs);
     // Cab sides
     push_quad(&mut verts, &mut idxs, [w, 0.02, -0.04], [w, 0.02, -0.46], [w, 0.46, -0.28], [w, 0.46, -0.04], uvs);
     push_quad(&mut verts, &mut idxs, [-w, 0.02, -0.46], [-w, 0.02, -0.04], [-w, 0.46, -0.04], [-w, 0.46, -0.28], uvs);
-    // Cab back
-    push_quad(&mut verts, &mut idxs, [w, 0.02, -0.04], [-w, 0.02, -0.04], [-w, 0.46, -0.04], [w, 0.46, -0.04], uvs);
+    // Cab back (+Z normal)
+    push_quad(&mut verts, &mut idxs, [-w, 0.02, -0.04], [w, 0.02, -0.04], [w, 0.46, -0.04], [-w, 0.46, -0.04], uvs);
 
     MeshData { vertices: verts, indices: idxs }
 }
@@ -705,23 +724,9 @@ pub fn build_terrain_hills() -> MeshData {
             let h = if ri == 0 || ri == rad_segs { -0.015 } else { height_at(r, th) };
             let x = th.cos() * r;
             let z = th.sin() * r;
-
-            // Central-difference normal in model space
-            let dr = 0.012;
-            let dth = 0.04;
-            let hr_p = height_at((r + dr).min(r_outer), th);
-            let hr_m = height_at((r - dr).max(r_inner), th);
-            let ht_p = height_at(r, th + dth);
-            let ht_m = height_at(r, th - dth);
-            let pr = Vec3::new(th.cos() * (dr * 2.0), hr_p - hr_m, th.sin() * (dr * 2.0));
-            let pt = Vec3::new(-th.sin() * r * (dth * 2.0), ht_p - ht_m, th.cos() * r * (dth * 2.0));
-            let mut n = pt.cross(pr).normalize_or_zero();
-            if n.y < 0.0 {
-                n = -n;
-            }
             verts.push(Vertex {
                 pos: [x, h, z],
-                normal: n.to_array(),
+                normal: [0.0, 0.0, 0.0],
                 uv: [u * 12.0, rt * 4.0],
             });
         }
@@ -736,6 +741,26 @@ pub fn build_terrain_hills() -> MeshData {
             let d = c + 1;
             idxs.extend_from_slice(&[a, b, d, a, d, c]);
         }
+    }
+    // Accumulate exact smooth area-weighted vertex normals from actual mesh triangles
+    for tri in idxs.chunks_exact(3) {
+        let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+        let p0 = Vec3::from(verts[i0].pos);
+        let p1 = Vec3::from(verts[i1].pos);
+        let p2 = Vec3::from(verts[i2].pos);
+        let fn_v = (p1 - p0).cross(p2 - p0);
+        for &idx in &[i0, i1, i2] {
+            verts[idx].normal[0] += fn_v.x;
+            verts[idx].normal[1] += fn_v.y;
+            verts[idx].normal[2] += fn_v.z;
+        }
+    }
+    for v in &mut verts {
+        let mut n = Vec3::from(v.normal).normalize_or_zero();
+        if n.y < 0.0 {
+            n = -n;
+        }
+        v.normal = n.to_array();
     }
     MeshData { vertices: verts, indices: idxs }
 }
@@ -832,6 +857,28 @@ mod tests {
             }
             for &i in &m.indices {
                 assert!((i as usize) < m.vertices.len(), "mesh {idx} index {i} out of bounds");
+            }
+            // Verify outward CCW triangle winding aligns with stored vertex normals on all non-degenerate triangles
+            for tri in m.indices.chunks_exact(3) {
+                let p0 = Vec3::from(m.vertices[tri[0] as usize].pos);
+                let p1 = Vec3::from(m.vertices[tri[1] as usize].pos);
+                let p2 = Vec3::from(m.vertices[tri[2] as usize].pos);
+                let fn_dir = (p1 - p0).cross(p2 - p0);
+                if fn_dir.length_squared() < 1e-10 {
+                    continue;
+                }
+                let n_avg = (Vec3::from(m.vertices[tri[0] as usize].normal)
+                    + Vec3::from(m.vertices[tri[1] as usize].normal)
+                    + Vec3::from(m.vertices[tri[2] as usize].normal))
+                .normalize_or_zero();
+                if idx == 13 {
+                    assert!(fn_dir.y > 0.0, "TerrainHills triangle must wind upward (+Y)");
+                } else {
+                    assert!(
+                        fn_dir.normalize().dot(n_avg) > -0.1,
+                        "mesh {idx} inverted triangle winding detected"
+                    );
+                }
             }
         }
     }

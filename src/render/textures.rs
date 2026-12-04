@@ -67,55 +67,60 @@ struct TexelPbr {
 #[inline]
 fn sample_layer_pbr(layer: u32, u: f32, v: f32) -> TexelPbr {
     match layer {
-        // 0: Grooved Runway Asphalt — fine aggregate grit, rubber touchdown skid tracks, drainage grooves, tar cracks
+        // 0: High-Detail Grooved Runway Asphalt — fine aggregate grit, rubber touchdown tracks, drainage grooves, tar cracks
         0 => {
-            let coarse = fbm_tile(u, v, 10, 2, 11);
-            let grit = value_noise_tile(u, v, 64, 19);
-            let streak = fbm_tile(u * 0.5, v * 2.0, 8, 2, 29);
+            let coarse = fbm_tile(u, v, 12, 3, 11);
+            let grit = value_noise_tile(u, v, 96, 19);
+            let streak = fbm_tile(u * 0.5, v * 2.5, 10, 2, 29);
             let rubber_dist = ((u - 0.5).abs() * 2.4).clamp(0.0, 1.0);
             let skid = (1.0 - rubber_dist) * (0.35 + 0.65 * streak);
-            let groove = if (v * 32.0).fract() < 0.14 { 1.0 } else { 0.0 };
-            let crack = if (fbm_tile(u, v, 6, 2, 47) - 0.5).abs() < 0.011 { 1.0 } else { 0.0 };
-            let val = (0.76 + coarse * 0.16 + grit * 0.14 - skid * 0.20 - groove * 0.07 - crack * 0.22).clamp(0.32, 1.0);
+            let groove = if (v * 36.0).fract() < 0.13 { 1.0 } else { 0.0 };
+            let crack = if (fbm_tile(u, v, 6, 3, 47) - 0.5).abs() < 0.010 { 1.0 } else { 0.0 };
+            let val = (0.74 + coarse * 0.15 + grit * 0.16 - skid * 0.18 - groove * 0.08 - crack * 0.24).clamp(0.30, 1.0);
             TexelPbr {
-                albedo: [val, val * 1.01, val * 1.02, 1.0],
-                height: grit * 0.65 + coarse * 0.35 - groove * 0.28 - crack * 0.55,
-                roughness: (0.88 - skid * 0.48 + grit * 0.08).clamp(0.28, 0.96),
-                ao: (1.0 - groove * 0.22 - crack * 0.45).clamp(0.35, 1.0),
+                albedo: [val, val * 1.01, val * 1.03, 1.0],
+                height: grit * 0.68 + coarse * 0.32 - groove * 0.30 - crack * 0.58,
+                roughness: (0.86 - skid * 0.28 + grit * 0.04).clamp(0.58, 0.90),
+                ao: (1.0 - groove * 0.24 - crack * 0.48).clamp(0.32, 1.0),
+                normal_strength: 3.0,
+            }
+        }
+        // 1: Natural Coastal Chaparral, Dry Golden Grass, Meadow & Rock Loam
+        1 => {
+            let su = u + 0.06 * fbm_tile(u, v, 4, 2, 71);
+            let sv = v + 0.05 * fbm_tile(u, v, 6, 2, 83);
+            let macro_n = fbm_tile(su, sv, 6, 3, 101);
+            let ochre = fbm_tile(u * 1.5, v * 1.5, 8, 2, 127);
+            let detail = value_noise_tile(u, v, 64, 137);
+            let strata = (macro_n * 0.68 + detail * 0.32).clamp(0.0, 1.0);
+            let dry = (ochre - 0.45).clamp(0.0, 0.45);
+            let r = (0.68 + strata * 0.34 + dry * 0.32).clamp(0.35, 1.0);
+            let g = (0.72 + strata * 0.32 + dry * 0.14).clamp(0.38, 1.0);
+            let b = (0.62 + strata * 0.28 - dry * 0.08).clamp(0.30, 0.95);
+            TexelPbr {
+                albedo: [r, g, b, 1.0],
+                height: macro_n * 0.68 + detail * 0.32,
+                roughness: (0.94 - strata * 0.14).clamp(0.76, 0.98),
+                ao: (0.74 + strata * 0.26).clamp(0.62, 1.0),
                 normal_strength: 2.8,
             }
         }
-        // 1: Natural Alpine/Coastal Terrain — multi-scale loam, heather, grass blades & sedimentary variation
-        1 => {
-            let su = u + 0.05 * fbm_tile(u, v, 4, 2, 71);
-            let sv = v + 0.04 * fbm_tile(u, v, 6, 2, 83);
-            let macro_n = fbm_tile(su, sv, 6, 3, 101);
-            let detail = value_noise_tile(u, v, 48, 137);
-            let strata = (macro_n * 0.7 + detail * 0.3).clamp(0.0, 1.0);
-            let luma = 0.72 + strata * 0.36;
-            TexelPbr {
-                albedo: [luma * 0.97, luma * 1.01, luma * 0.94, 1.0],
-                height: macro_n * 0.72 + detail * 0.28,
-                roughness: (0.94 - strata * 0.14).clamp(0.75, 0.98),
-                ao: (0.76 + strata * 0.24).clamp(0.65, 1.0),
-                normal_strength: 2.6,
-            }
-        }
-        // 2: Poured Architectural Concrete Slabs — brushed concrete joints, tie holes, weather streaks
+        // 2: Poured Architectural Concrete Slabs — brushed joints, rain weathering streaks, aggregate bump
         2 => {
             let px = (u * 8.0).fract();
             let py = (v * 8.0).fract();
-            let seam = if px < 0.028 || py < 0.028 { 1.0 } else { 0.0 };
-            let chamfer = if px < 0.055 || py < 0.055 { 0.4 } else { 0.0 };
-            let streak = fbm_tile(u * 4.0, v, 6, 2, 211);
-            let stucco = value_noise_tile(u, v, 32, 223);
-            let luma = (0.80 + stucco * 0.11 + streak * 0.09 - seam * 0.26).clamp(0.36, 1.0);
+            let seam = if px < 0.025 || py < 0.025 { 1.0 } else { 0.0 };
+            let chamfer = if px < 0.052 || py < 0.052 { 0.45 } else { 0.0 };
+            let rain_streak = fbm_tile(u * 5.0, v * 0.5, 8, 2, 211);
+            let agg = value_noise_tile(u, v, 64, 223);
+            let stain = ((0.5 - rain_streak).max(0.0) * 0.28).clamp(0.0, 0.18);
+            let luma = (0.83 + agg * 0.10 - stain - seam * 0.28).clamp(0.34, 1.0);
             TexelPbr {
                 albedo: [luma, luma * 0.99, luma * 0.97, 1.0],
-                height: 0.65 + stucco * 0.22 + streak * 0.13 - seam * 0.55 - chamfer * 0.15,
-                roughness: (0.72 + stucco * 0.18 + seam * 0.18).clamp(0.55, 0.95),
-                ao: (1.0 - seam * 0.62 - chamfer * 0.15).clamp(0.28, 1.0),
-                normal_strength: 2.5,
+                height: 0.66 + agg * 0.20 + rain_streak * 0.12 - seam * 0.58 - chamfer * 0.16,
+                roughness: (0.68 + agg * 0.18 + stain * 0.4 + seam * 0.18).clamp(0.54, 0.96),
+                ao: (1.0 - seam * 0.64 - chamfer * 0.16 - stain * 0.4).clamp(0.24, 1.0),
+                normal_strength: 2.7,
             }
         }
         // 3: Dark Mirrored Curtain-Wall Skyscraper Glass & Anodized Mullions (sparse warm/cool lit offices)
@@ -166,22 +171,23 @@ fn sample_layer_pbr(layer: u32, u: f32, v: f32) -> TexelPbr {
                 }
             }
         }
-        // 4: Watchtower Architectural Walnut & Anodized Trim
+        // 4: Satin Rift-Cut Architectural Walnut Planking with Bevel Seams
         4 => {
             let plank = (v * 6.0).fract();
-            let seam = if plank < 0.032 { 1.0 } else { 0.0 };
-            let grain_arg = (v * 42.0) + fbm_tile(u, v * 2.0, 5, 2, 401) * 9.0;
-            let fiber = value_noise_tile(u * 2.0, v, 48, 419);
+            let seam = if plank < 0.026 { 1.0 } else { 0.0 };
+            let bevel = if plank < 0.055 { 0.45 } else { 0.0 };
+            let grain_arg = (v * 48.0) + fbm_tile(u, v * 2.0, 5, 2, 401) * 7.5;
+            let fiber = value_noise_tile(u * 2.0, v, 64, 419);
             let rings = 0.5 + 0.5 * grain_arg.sin();
-            let r = (0.76 + rings * 0.18 + fiber * 0.06 - seam * 0.35).clamp(0.24, 1.0);
-            let g = (0.64 + rings * 0.14 + fiber * 0.05 - seam * 0.30).clamp(0.18, 0.92);
-            let b = (0.50 + rings * 0.10 + fiber * 0.04 - seam * 0.25).clamp(0.14, 0.80);
+            let r = (0.74 + rings * 0.20 + fiber * 0.05 - seam * 0.38).clamp(0.20, 1.0);
+            let g = (0.61 + rings * 0.16 + fiber * 0.04 - seam * 0.34).clamp(0.15, 0.92);
+            let b = (0.46 + rings * 0.11 + fiber * 0.03 - seam * 0.28).clamp(0.11, 0.80);
             TexelPbr {
                 albedo: [r, g, b, 1.0],
-                height: 0.55 + rings * 0.22 + fiber * 0.12 - seam * 0.55,
-                roughness: (0.42 + (1.0 - rings) * 0.16 + seam * 0.30).clamp(0.28, 0.85),
-                ao: (1.0 - seam * 0.65).clamp(0.28, 1.0),
-                normal_strength: 2.2,
+                height: 0.58 + rings * 0.16 + fiber * 0.08 - seam * 0.60 - bevel * 0.18,
+                roughness: (0.28 + (1.0 - rings) * 0.14 + seam * 0.32).clamp(0.24, 0.78),
+                ao: (1.0 - seam * 0.70 - bevel * 0.18).clamp(0.22, 1.0),
+                normal_strength: 2.0,
             }
         }
         // 5: Riveted Aircraft Aluminum Panels & Tinted Oval Cabin Windows

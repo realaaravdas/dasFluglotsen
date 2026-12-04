@@ -68,13 +68,24 @@ fn fs_bloom_blur_v(in: PostOut) -> @location(0) vec4<f32> {
     return gaussian_blur(in.uv, vec2<f32>(0.0, 1.0));
 }
 
-fn aces_filmic(x: vec3<f32>) -> vec3<f32> {
-    let a = 2.51;
-    let b = 0.03;
-    let c = 2.43;
-    let d = 0.59;
-    let e = 0.14;
-    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
+// AgX-inspired Filmic Tone Curve (preserves rich sunset highlights & deep shadow fidelity without chalky clipping)
+fn agx_filmic(x: vec3<f32>) -> vec3<f32> {
+    let inset = mat3x3<f32>(
+        vec3<f32>(0.842479, 0.042328, 0.042375),
+        vec3<f32>(0.078434, 0.878469, 0.078434),
+        vec3<f32>(0.079224, 0.079166, 0.879143)
+    );
+    let v = log2(max(inset * x, vec3<f32>(1e-5)));
+    let x_norm = clamp((v + 12.47393) / 16.5, vec3<f32>(0.0), vec3<f32>(1.0));
+    let x2 = x_norm * x_norm;
+    let x4 = x2 * x2;
+    let mapped = 15.5 * x4 * x2 * x_norm - 40.14 * x4 * x2 + 31.96 * x4 * x_norm - 6.868 * x4 + 0.4298 * x2 * x_norm + 0.1191 * x2 - 0.00232 * x_norm;
+    let outset = mat3x3<f32>(
+        vec3<f32>(1.196879, -0.052897, -0.052972),
+        vec3<f32>(-0.098021, 1.151903, -0.098043),
+        vec3<f32>(-0.099030, -0.098961, 1.151074)
+    );
+    return clamp(outset * mapped, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 fn interleaved_gradient_noise(frag_xy: vec2<f32>) -> f32 {
@@ -97,16 +108,18 @@ fn fs_composite(in: PostOut) -> @location(0) vec4<f32> {
     let sharp = max(c_center + (c_center - avg_nbr) * 0.36, vec3<f32>(0.0));
 
     let bloom = textureSampleLevel(t_bloom, s_linear, in.uv, 0.0).rgb;
-    var col = (sharp + bloom * 0.40) * 1.10;
+    var col = (sharp + bloom * 0.38) * 1.12;
 
     // Subtle cinematic peripheral lens vignette
     let dist_center = length((in.uv - vec2<f32>(0.5)) * vec2<f32>(1.18, 1.0));
     let vig = 1.0 - smoothstep(0.58, 1.40, dist_center) * 0.22;
     col *= vig;
 
-    var ldr = aces_filmic(col);
-    // Subtle cinematic micro-contrast curve + 8-bit gradient dithering
-    ldr = clamp(mix(ldr, ldr * ldr * (3.0 - 2.0 * ldr), 0.18), vec3<f32>(0.0), vec3<f32>(1.0));
+    var ldr = agx_filmic(col);
+    // Warm-golden highlight / cool-slate shadow micro-grade + 8-bit dither
+    let luma = dot(ldr, vec3<f32>(0.2126, 0.7152, 0.0722));
+    ldr = mix(ldr, ldr * mix(vec3<f32>(0.96, 0.99, 1.04), vec3<f32>(1.04, 1.01, 0.96), smoothstep(0.15, 0.85, luma)), 0.35);
+    ldr = clamp(mix(ldr, ldr * ldr * (3.0 - 2.0 * ldr), 0.16), vec3<f32>(0.0), vec3<f32>(1.0));
     let dither = (interleaved_gradient_noise(in.clip_pos.xy) - 0.5) / 255.0;
     ldr = clamp(ldr + vec3<f32>(dither), vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(ldr, 1.0);

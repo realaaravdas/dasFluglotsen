@@ -53,6 +53,18 @@ fn fbm4(p_in: vec2<f32>) -> f32 {
     return val;
 }
 
+fn fbm6(p_in: vec2<f32>) -> f32 {
+    var p = p_in;
+    var val = 0.0;
+    var amp = 0.5;
+    for (var i = 0; i < 6; i = i + 1) {
+        val += amp * noise2d(p);
+        p = p * 2.04 + vec2<f32>(17.3, 31.7);
+        amp *= 0.5;
+    }
+    return val;
+}
+
 fn aces_filmic(x: vec3<f32>) -> vec3<f32> {
     let a = 2.51;
     let b = 0.03;
@@ -165,23 +177,32 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
         }
     }
 
-    // Dual-layer Volumetric-lit Cumulus + Cirrus Clouds with Beer-Lambert Silver Lining
-    if up > 0.015 {
-        let cloud_uv = dir.xz / (up + 0.17) * 1.45 + vec2<f32>(u.env_params.x * 0.009, u.env_params.x * 0.004);
-        let base_c = fbm4(cloud_uv * 1.9);
-        let shade_c = fbm4(cloud_uv * 1.9 + sun_dir.xz * 0.11);
-        let cloud_mask = smoothstep(0.47, 0.82, base_c) * smoothstep(0.015, 0.22, up);
-        let sun_edge = clamp((base_c - shade_c) * 3.8 + 0.52, 0.0, 1.0);
-        let silver_lining = pow(sun_dot, 8.0) * (1.0 - smoothstep(0.47, 0.85, base_c)) * 1.4 * day;
+    // Multi-Layer Volumetric-lit 6-Octave Cumulus + High Cirrus with Henyey-Greenstein Silver Lining
+    if up > 0.012 {
+        let cloud_uv = dir.xz / (up + 0.16) * 1.42 + vec2<f32>(u.env_params.x * 0.009, u.env_params.x * 0.004);
+        let base_c = fbm6(cloud_uv * 1.9);
+        let shade_c = fbm4(cloud_uv * 1.9 + sun_dir.xz * 0.13);
+        let cloud_mask = smoothstep(0.45, 0.80, base_c) * smoothstep(0.012, 0.22, up);
+        let sun_edge = clamp((base_c - shade_c) * 4.2 + 0.54, 0.0, 1.0);
+        // Henyey-Greenstein forward scattering peak around sun
+        let hg = (1.0 - 0.62 * 0.62) / (4.0 * 3.14159 * pow(max(1.0 + 0.62 * 0.62 - 2.0 * 0.62 * sun_dot, 0.05), 1.5));
+        let silver_lining = clamp(hg * 0.55, 0.0, 2.2) * (1.0 - smoothstep(0.45, 0.84, base_c)) * day;
         let cloud_lit = mix(
-            mix(vec3<f32>(1.15, 1.08, 1.02), vec3<f32>(1.65, 0.82, 0.42), twilight),
-            vec3<f32>(0.22, 0.28, 0.40),
+            mix(vec3<f32>(1.18, 1.10, 1.04), vec3<f32>(1.78, 0.84, 0.40), twilight),
+            vec3<f32>(0.20, 0.26, 0.38),
             night
         );
-        let cloud_shadow = mix(vec3<f32>(0.36, 0.46, 0.62), vec3<f32>(0.07, 0.10, 0.18), night);
-        let cloud_col = mix(cloud_shadow, cloud_lit, sun_edge * 0.82 + pow(sun_dot, 3.0) * 0.35)
-            + u.sun_color.xyz * silver_lining;
-        sky = mix(sky, cloud_col, cloud_mask * 0.82);
+        let cloud_shadow = mix(vec3<f32>(0.32, 0.44, 0.62), vec3<f32>(0.06, 0.09, 0.17), night);
+        let cloud_col = mix(cloud_shadow, cloud_lit, sun_edge * 0.84 + pow(sun_dot, 3.0) * 0.34)
+            + u.sun_color.rgb * silver_lining;
+        sky = mix(sky, cloud_col, cloud_mask * 0.84);
+
+        // High-altitude wispy ice cirrus deck
+        let cirrus_uv = dir.xz / (up + 0.34) * 3.1 + vec2<f32>(u.env_params.x * 0.003, -u.env_params.x * 0.002);
+        let cirrus_n = fbm4(cirrus_uv * vec2<f32>(0.8, 2.6));
+        let cirrus_mask = smoothstep(0.56, 0.86, cirrus_n) * smoothstep(0.06, 0.32, up) * 0.36;
+        let cirrus_col = mix(mix(vec3<f32>(0.95, 0.97, 1.0), vec3<f32>(1.35, 0.72, 0.44), twilight), vec3<f32>(0.12, 0.16, 0.28), night);
+        sky = mix(sky, cirrus_col, cirrus_mask * (1.0 - cloud_mask * 0.75));
     }
 
     // Multi-band Aurora Borealis
@@ -377,15 +398,28 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     let raw_ndotl = max(dot(n, l), 0.0);
     let shadow = sample_shadow_pcf(in.world_pos, raw_ndotl);
 
+    // Subtle world-space micro-detail modulation on macro materials so close surfaces never look plastic
+    let micro = noise2d(in.world_pos.xz * 0.42);
+    rough = clamp(rough + (micro - 0.5) * 0.06, 0.03, 0.98);
+
+    // Grounded Contact Ambient Occlusion (darkens exterior base walls, wheels, columns & houses where they meet the ground)
+    let is_vertical_or_elevated = abs(base_n.y) < 0.78 || in.world_pos.y > 0.22;
+    let ground_ao = select(
+        1.0,
+        mix(0.58, 1.0, smoothstep(0.0, 3.8, max(in.world_pos.y, 0.0))),
+        is_vertical_or_elevated && in.world_pos.y < 12.0 && pmode != 4
+    );
+    let total_ao = ao * ground_ao;
+
     var lit_color = albedo;
     if unlit < 0.5 {
-        // Energy-conserving Cook-Torrance PBR + Dual-Lobe Clearcoat + Analytical Sky/Sun IBL
-        let direct_diff = raw_ndotl * mix(0.20, 1.0, shadow);
+        // Energy-conserving Cook-Torrance PBR + Dual-Lobe Clearcoat + Horizon-Mapped Sky/Earth IBL
+        let direct_diff = raw_ndotl * mix(0.18, 1.0, shadow);
 
         let hemi = 0.5 + 0.5 * n.y;
-        let sky_hemi = u.ambient_color.rgb * vec3<f32>(0.90, 1.02, 1.20);
-        let ground_bounce = u.ambient_color.rgb * vec3<f32>(0.54, 0.48, 0.44);
-        let ambient = mix(ground_bounce, sky_hemi, hemi) * ao;
+        let sky_hemi = u.ambient_color.rgb * vec3<f32>(0.84, 0.98, 1.24);
+        let ground_bounce = u.ambient_color.rgb * vec3<f32>(0.50, 0.45, 0.41);
+        let ambient = mix(ground_bounce, sky_hemi, hemi) * total_ao;
 
         let ndoth = max(dot(n, h), 0.0);
         let ndotv = max(dot(n, v), 0.001);
@@ -394,17 +428,19 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         let k_d = (vec3<f32>(1.0) - fresnel) * (1.0 - metal);
 
         let base_spec = ggx_spec(ndoth, ndotv, max(raw_ndotl, 0.001), rough, f0);
-        let clearcoat = select(0.0, 0.42, rough < 0.25);
-        let cc_spec = ggx_spec(ndoth, ndotv, max(raw_ndotl, 0.001), 0.04, vec3<f32>(0.04)) * clearcoat;
+        let clearcoat = select(0.0, 0.46, rough < 0.25);
+        let cc_spec = ggx_spec(ndoth, ndotv, max(raw_ndotl, 0.001), 0.035, vec3<f32>(0.04)) * clearcoat;
         let spec = (base_spec + cc_spec) * raw_ndotl * mix(0.15, 1.0, shadow);
 
-        // Analytical Sky & Sun IBL reflection + crisp golden sun glitter across water & glass
+        // Horizon-mapped IBL: bright atmospheric sky above horizon, rich dark terrain/urban bounce below horizon
         let refl_dir = reflect(-v, n);
         let sky_refl = compute_sky_base(refl_dir, l, u.env_params.y);
-        let sun_refl_pow = mix(180.0, 14.0, rough);
-        let sun_refl = u.sun_color.rgb * pow(max(dot(refl_dir, l), 0.0), sun_refl_pow) * mix(1.45, 0.06, rough);
+        let earth_refl = mix(vec3<f32>(0.05, 0.07, 0.08), vec3<f32>(0.02, 0.03, 0.05), u.env_params.y);
+        let env_refl = mix(earth_refl, sky_refl, smoothstep(-0.18, 0.08, refl_dir.y));
+        let sun_refl_pow = mix(200.0, 14.0, rough);
+        let sun_refl = u.sun_color.rgb * pow(max(dot(refl_dir, l), 0.0), sun_refl_pow) * mix(1.55, 0.06, rough);
         let env_vis = pow(1.0 - rough, 1.8) * mix(0.32, 1.0, shadow * 0.5 + 0.5);
-        let ibl_spec = (sky_refl + sun_refl) * fresnel * env_vis * ao * (0.52 + metal * 0.68);
+        let ibl_spec = (env_refl + sun_refl) * fresnel * env_vis * total_ao * (0.54 + metal * 0.70);
 
         // Warm practical point light inside tower cab
         var local_glow = vec3<f32>(0.0);
@@ -414,7 +450,7 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
             let att = pow(1.0 - cl_dist / max(u.cab_light_pos.w, 1.0), 1.8);
             let cl_dir = cl_vec / max(cl_dist, 0.001);
             let cl_ndotl = max(dot(n, cl_dir), 0.0) * 0.65 + 0.35;
-            local_glow = vec3<f32>(1.0, 0.80, 0.56) * att * cl_ndotl * 0.68 * ao;
+            local_glow = vec3<f32>(1.0, 0.80, 0.56) * att * cl_ndotl * 0.68 * total_ao;
         }
 
         lit_color = k_d * albedo * (ambient + u.sun_color.rgb * direct_diff + local_glow)
@@ -424,7 +460,7 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
 
     lit_color += emissive;
 
-    // Luminous Aerial Perspective (crisp foreground, realistic distant mountain/skyline haze, never fogging cab glass!)
+    // Height-Exponential Atmospheric Rayleigh/Mie Scattering (layered valley/hill depth)
     let night = u.env_params.y;
     let sun_dot = max(dot(-v, l), 0.0);
     let twilight = clamp(1.0 - abs(l.y) * 2.4, 0.0, 1.0);
@@ -434,8 +470,9 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         night
     );
     let fog_tint = mix(clear_haze, u.fog_color_density.rgb, clamp(u.fog_color_density.w * 1200.0, 0.0, 1.0));
-    let fog_factor = 1.0 - exp(-dist * u.fog_color_density.w);
-    let aerial = smoothstep(1400.0, 14000.0, dist) * 0.25;
+    let height_atten = exp(-max(in.world_pos.y, 0.0) * 0.0022);
+    let fog_factor = (1.0 - exp(-dist * u.fog_color_density.w)) * mix(0.45, 1.0, height_atten);
+    let aerial = smoothstep(1400.0, 14000.0, dist) * 0.25 * mix(0.5, 1.0, height_atten);
     var total_fog = clamp(fog_factor + aerial * (1.0 - fog_factor), 0.0, 0.90);
     if dist < 28.0 && in.base_color_alpha.a < 0.5 {
         total_fog = 0.0;

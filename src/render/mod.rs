@@ -899,7 +899,7 @@ mod gpu {
                 ],
                 fog_color_density: [fog_col[0], fog_col[1], fog_col[2], fog_density],
                 env_params: [time_s, night, sim.env.aurora_strength, wet],
-                cab_light_pos: [active_tw.pos[0], active_tw.cab_height_m + 3.0, active_tw.pos[2] - 1.8, 11.5],
+                cab_light_pos: [active_tw.pos[0], active_tw.cab_height_m + 3.0, active_tw.pos[2] - 1.8, (active_tw.cab_radius_m * 1.45).max(12.0)],
             };
             self.queue
                 .write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));

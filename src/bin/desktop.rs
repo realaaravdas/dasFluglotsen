@@ -46,6 +46,7 @@ fn load_from_disk(sim: &mut Simulation, path: &PathBuf) -> Result<(), String> {
 
 struct DesktopApp {
     smoke_test: bool,
+    shoot_frames: Option<u32>,
     save_path: PathBuf,
     window: Option<Arc<Window>>,
     renderer: Option<Renderer>,
@@ -74,12 +75,19 @@ impl DesktopApp {
             desktop_save_path()
         };
         let mut sim = Simulation::new();
-        if smoke_test {
-            sim.start_freeform("KSFO", Some(17.25), None);
+        if smoke_test || (std::env::args().any(|a| a == "--shoot") && std::env::var("DFL_LANDING").is_err()) {
+            let hour = std::env::var("DFL_HOUR").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(17.25);
+            let icao = std::env::var("DFL_ICAO").unwrap_or_else(|_| "KSFO".to_string());
+            let weather = std::env::var("DFL_WEATHER").ok().and_then(|w| {
+                use das_fluglotsen::state::story::WeatherType as W;
+                match w.as_str() { "clear" => Some(W::Clear), "cloudy" => Some(W::Cloudy), "rain" => Some(W::Rain), "fog" => Some(W::Fog), "snow" => Some(W::Snow), "storm" => Some(W::Thunderstorm), "shear" => Some(W::WindShear), _ => None }
+            });
+            sim.start_freeform(&icao, Some(hour), weather);
         }
         let now = Instant::now();
         Self {
             smoke_test,
+            shoot_frames: std::env::args().position(|a| a == "--shoot").and_then(|i| std::env::args().nth(i + 1)).and_then(|v| v.parse().ok()),
             save_path,
             window: None,
             renderer: None,
@@ -173,7 +181,7 @@ impl DesktopApp {
         let full_output = self.egui_ctx.run_ui(raw_input, |ui| {
             let mut save_cb = |s: &Simulation| save_to_disk(s, save_path);
             let mut load_cb = |s: &mut Simulation| load_from_disk(s, save_path);
-            draw_desktop_ui(
+            if std::env::var("DFL_NOUI").is_err() { draw_desktop_ui(
                 ui,
                 sim_ptr,
                 ui_state,
@@ -182,7 +190,7 @@ impl DesktopApp {
                 &mut load_cb,
                 &mut toggle_fs,
                 dt,
-            );
+            ); }
         });
 
         if toggle_fs {
@@ -250,6 +258,18 @@ impl DesktopApp {
             },
         );
 
+        if let Some(n) = self.shoot_frames {
+            self.smoke_frames += 1;
+            if self.smoke_frames == 1 {
+                self.sim.tower.cutscene = CutsceneKind::None;
+                if let Ok(v) = std::env::var("DFL_YAW") { if let Ok(y) = v.parse::<f32>() { self.sim.tower.yaw_deg = y; } }
+                if let Ok(v) = std::env::var("DFL_PITCH") { if let Ok(y) = v.parse::<f32>() { self.sim.tower.pitch_deg = y; } }
+            }
+            if self.smoke_frames >= n {
+                println!("shoot done {} frames", self.smoke_frames);
+                event_loop.exit();
+            }
+        }
         if self.smoke_test {
             self.smoke_frames += 1;
             if self.smoke_frames == 1 {
@@ -280,7 +300,7 @@ impl ApplicationHandler for DesktopApp {
         }
         let attrs = WindowAttributes::default()
             .with_title("dasFluglotsen — Native Desktop Ultra GPU Edition")
-            .with_inner_size(if self.smoke_test {
+            .with_inner_size(if self.smoke_test || self.shoot_frames.is_some() {
                 LogicalSize::new(1280.0, 720.0)
             } else {
                 LogicalSize::new(1440.0, 900.0)

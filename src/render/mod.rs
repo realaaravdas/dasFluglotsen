@@ -90,6 +90,7 @@ mod gpu {
 
         post_bgl: wgpu::BindGroupLayout,
         post_sampler: wgpu::Sampler,
+        post_params_buf: wgpu::Buffer,
         post_targets: PostTargets,
         bloom_extract_pipeline: wgpu::RenderPipeline,
         bloom_blur_h_pipeline: wgpu::RenderPipeline,
@@ -111,6 +112,7 @@ mod gpu {
         instance_buf: wgpu::Buffer,
         batches: SceneBatches,
         staged_instances: Vec<InstanceRaw>,
+        capture_frames: u32,
     }
 
     impl Renderer {
@@ -279,6 +281,10 @@ mod gpu {
                 .ok_or_else(|| "Surface has no compatible configuration".to_string())?;
             config.format = format;
             config.present_mode = wgpu::PresentMode::AutoVsync;
+            #[cfg(not(target_arch = "wasm32"))]
+            if std::env::var("DFL_CAPTURE").is_ok() {
+                config.usage |= wgpu::TextureUsages::COPY_SRC;
+            }
             surface.configure(&device, &config);
 
             let depth_view = create_depth_view(&device, width, height, quality.msaa_samples);
@@ -312,7 +318,23 @@ mod gpu {
                         ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                         count: None,
                     },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
                 ],
+            });
+            let post_params_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("post_params"),
+                size: 64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
             });
             let post_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("post_linear_sampler"),
@@ -328,6 +350,7 @@ mod gpu {
                 &device,
                 &post_bgl,
                 &post_sampler,
+                &post_params_buf,
                 width,
                 height,
                 quality.msaa_samples,
@@ -768,6 +791,7 @@ mod gpu {
                 depth_view,
                 post_bgl,
                 post_sampler,
+                post_params_buf,
                 post_targets,
                 bloom_extract_pipeline,
                 bloom_blur_h_pipeline,
@@ -785,6 +809,7 @@ mod gpu {
                 instance_buf,
                 batches: SceneBatches::new(),
                 staged_instances: Vec::with_capacity(staged_cap),
+                capture_frames: 0,
             })
         }
 
@@ -822,6 +847,7 @@ mod gpu {
                 &self.device,
                 &self.post_bgl,
                 &self.post_sampler,
+                &self.post_params_buf,
                 w,
                 h,
                 self.quality.msaa_samples,
@@ -913,6 +939,32 @@ mod gpu {
             };
             self.queue
                 .write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
+
+            {
+                // Post-process parameters: sun screen position (god rays / glare), exposure, grain clock
+                let sun_world = Vec3::from(cam_pos) + sun_dir * 2000.0;
+                let clip = view_proj * sun_world.extend(1.0);
+                let (su, sv, in_front) = if clip.w > 0.01 {
+                    (clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5, 1.0f32)
+                } else {
+                    (0.5, 0.5, 0.0)
+                };
+                let overcast = match sim.state.weather {
+                    WeatherType::Clear => 0.0f32,
+                    WeatherType::Cloudy => 0.55,
+                    WeatherType::WindShear => 0.6,
+                    _ => 1.0,
+                };
+                let sun_vis = in_front
+                    * ((sun_dir.y + 0.02) / 0.10).clamp(0.0, 1.0)
+                    * (1.0 - overcast * 0.9)
+                    * (1.0 - night);
+                // Eye adaptation curve: brighter exposure at night, slightly lower under high sun
+                let exposure = 1.18 + night * 0.85 - (sun_dir.y.clamp(0.0, 1.0) * 0.12) * (1.0 - night);
+                let post_params: [f32; 8] = [su, sv, sun_vis, aspect, time_s, night, exposure, overcast];
+                self.queue
+                    .write_buffer(&self.post_params_buf, 0, bytemuck::cast_slice(&post_params));
+            }
 
             build_scene(sim, &mut self.batches, time_s);
 
@@ -1126,7 +1178,58 @@ mod gpu {
                 self.config.height,
             );
 
+            #[cfg(not(target_arch = "wasm32"))]
+            let capture_buf = if let Ok(_) = std::env::var("DFL_CAPTURE") {
+                let w = self.config.width;
+                let h = self.config.height;
+                let bpr = (w * 4 + 255) / 256 * 256;
+                let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("capture"),
+                    size: (bpr * h) as u64,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                });
+                encoder.copy_texture_to_buffer(
+                    frame.texture.as_image_copy(),
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &buf,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(bpr),
+                            rows_per_image: Some(h),
+                        },
+                    },
+                    wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                );
+                Some((buf, bpr))
+            } else {
+                None
+            };
+
             self.queue.submit(Some(encoder.finish()));
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some((buf, bpr)) = capture_buf {
+                self.capture_frames += 1;
+                let want: u32 = std::env::var("DFL_CAPTURE_FRAME").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
+                if self.capture_frames == want {
+                    let slice = buf.slice(..);
+                    slice.map_async(wgpu::MapMode::Read, |_| {});
+                    let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+                    let data = slice.get_mapped_range().expect("map");
+                    let (w, h) = (self.config.width as usize, self.config.height as usize);
+                    let bgra = matches!(self.config.format, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb);
+                    let mut out = format!("P6\n{} {}\n255\n", w, h).into_bytes();
+                    for y in 0..h {
+                        for x in 0..w {
+                            let o = y * bpr as usize + x * 4;
+                            if bgra { out.extend_from_slice(&[data[o + 2], data[o + 1], data[o]]); }
+                            else { out.extend_from_slice(&[data[o], data[o + 1], data[o + 2]]); }
+                        }
+                    }
+                    let path = std::env::var("DFL_CAPTURE").unwrap_or_default();
+                    let _ = std::fs::write(path, out);
+                }
+            }
             self.queue.present(frame);
         }
     }
@@ -1158,6 +1261,7 @@ mod gpu {
         device: &wgpu::Device,
         post_bgl: &wgpu::BindGroupLayout,
         sampler: &wgpu::Sampler,
+        params_buf: &wgpu::Buffer,
         width: u32,
         height: u32,
         sample_count: u32,
@@ -1230,6 +1334,10 @@ mod gpu {
                     wgpu::BindGroupEntry {
                         binding: 2,
                         resource: wgpu::BindingResource::Sampler(sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: params_buf.as_entire_binding(),
                     },
                 ],
             })

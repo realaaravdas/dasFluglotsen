@@ -53,6 +53,18 @@ fn fbm4(p_in: vec2<f32>) -> f32 {
     return val;
 }
 
+fn fbm5(p_in: vec2<f32>) -> f32 {
+    var p = p_in;
+    var val = 0.0;
+    var amp = 0.5;
+    for (var i = 0; i < 5; i = i + 1) {
+        val += amp * noise2d(p);
+        p = p * 2.03 + vec2<f32>(11.3, 23.9);
+        amp *= 0.5;
+    }
+    return val / 0.96875;
+}
+
 fn fbm6(p_in: vec2<f32>) -> f32 {
     var p = p_in;
     var val = 0.0;
@@ -74,26 +86,73 @@ fn aces_filmic(x: vec3<f32>) -> vec3<f32> {
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+const PI: f32 = 3.14159265;
+
+fn hash22(p: vec2<f32>) -> vec2<f32> {
+    let q = vec2<f32>(dot(p, vec2<f32>(127.1, 311.7)), dot(p, vec2<f32>(269.5, 183.3)));
+    return fract(sin(q) * 43758.5453123);
+}
+
+// Analytic flat-slab single-scattering Rayleigh + Mie atmosphere (sun-transmittance reddening at low sun,
+// bright mie-hazed horizon, deep zenith). Output is linear HDR radiance.
+fn atmosphere_day(dir: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
+    let tau_r = vec3<f32>(0.062, 0.146, 0.372);
+    let tau_m = vec3<f32>(0.070, 0.074, 0.082);
+    let tau_e = tau_r + tau_m;
+    let cv = max(dir.y, 0.0) + 0.028;
+    let cs = max(sun.y, 0.0) + 0.028;
+    let mu = dot(dir, sun);
+    let ph_r = 0.0596831 * (1.0 + mu * mu);
+    let g = 0.78;
+    let ph_m = (1.0 - g * g) / (4.0 * PI * pow(max(1.0 + g * g - 2.0 * g * mu, 0.02), 1.5));
+    let path = 1.0 / cv + 1.0 / cs;
+    let ext = vec3<f32>(1.0) - exp(-tau_e * path);
+    let scat = (tau_r * ph_r + tau_m * ph_m) / tau_e;
+    // sunlight reaching scattering layers is reddened strongly near the horizon, little at zenith
+    let w = mix(1.0, 0.10, smoothstep(0.0, 0.55, dir.y));
+    let sun_tint = exp(-tau_e * (1.0 / cs - 1.0) * 0.55 * w);
+    var l = scat * ext * (cs / (cs + cv)) * sun_tint * 30.0;
+    // crude multi-scattering fill so the sky never goes black away from the sun
+    l += tau_r * vec3<f32>(0.9, 1.3, 2.4) * 0.35 * mix(1.0, 0.3, smoothstep(0.0, 0.5, dir.y)) * mix(sun_tint, vec3<f32>(1.0), 0.3) * smoothstep(-0.12, 0.25, sun.y);
+    return l * smoothstep(-0.20, 0.05, sun.y + 0.04);
+}
+
 fn compute_sky_base(dir: vec3<f32>, sun_dir: vec3<f32>, night: f32) -> vec3<f32> {
+    let d = normalize(vec3<f32>(dir.x, max(dir.y, 0.0) + 0.0005, dir.z));
+    let day_sky = atmosphere_day(d, sun_dir);
     let up = clamp(dir.y, -0.15, 1.0);
-    let sun_dot = max(dot(dir, sun_dir), 0.0);
-    let twilight = clamp(1.0 - abs(sun_dir.y) * 2.2, 0.0, 1.0);
+    let night_zenith = vec3<f32>(0.007, 0.015, 0.046);
+    let night_horizon = vec3<f32>(0.040, 0.078, 0.165);
+    let night_sky = mix(night_horizon, night_zenith, pow(max(up, 0.0), 0.62));
+    return mix(day_sky, night_sky, night) + night_sky * 0.35 * (1.0 - night);
+}
 
-    let day_zenith = vec3<f32>(0.045, 0.185, 0.56);
-    let day_horizon = mix(vec3<f32>(0.48, 0.72, 0.96), vec3<f32>(1.18, 0.56, 0.28), twilight * 0.85);
-    let night_zenith = vec3<f32>(0.008, 0.018, 0.052);
-    let night_horizon = vec3<f32>(0.045, 0.088, 0.185);
+// ---- Cumulus layer shared by sky and ground cloud-shadows ----
+fn cloud_field(p: vec2<f32>, t: f32) -> f32 {
+    let q = p * 0.00036 + vec2<f32>(t * 0.0042, t * 0.0016);
+    let w = vec2<f32>(noise2d(q * 0.9), noise2d(q * 0.9 + vec2<f32>(7.1, 3.3))) * 0.9;
+    return fbm5(q * 1.7 + w);
+}
 
-    var sky = mix(
-        mix(day_horizon, day_zenith, pow(max(up, 0.0), 0.45)),
-        mix(night_horizon, night_zenith, pow(max(up, 0.0), 0.62)),
-        night
-    );
+fn overcast_amount() -> f32 {
+    return smoothstep(0.00003, 0.00042, u.fog_color_density.w);
+}
 
-    let horizon_band = pow(1.0 - abs(up), 3.1);
-    let mie_glow = pow(sun_dot, 3.2) * horizon_band * (0.45 + 1.35 * twilight) * (1.0 - night * 0.88);
-    sky += vec3<f32>(1.15, 0.52, 0.18) * mie_glow;
-    return sky;
+fn cloud_cover_threshold(overcast: f32) -> f32 {
+    return mix(0.555, 0.26, overcast);
+}
+
+fn cloud_shadow_at(wp: vec3<f32>) -> f32 {
+    let s = normalize(u.sun_dir.xyz);
+    if s.y < 0.03 {
+        return 1.0;
+    }
+    let oc = overcast_amount();
+    let k = (2300.0 - wp.y) / max(s.y, 0.14);
+    let cp = wp.xz + s.xz * k;
+    let thr = cloud_cover_threshold(oc);
+    let m = smoothstep(thr, thr + 0.16, cloud_field(cp, u.env_params.x));
+    return 1.0 - m * mix(0.52, 0.32, oc) * smoothstep(0.03, 0.2, s.y);
 }
 
 // ============================= SHADOW PASS =============================
@@ -153,17 +212,22 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     let twilight = clamp(1.0 - abs(sun_dir.y) * 2.4, 0.0, 1.0);
 
     var sky = compute_sky_base(dir, sun_dir, night);
-    sky = mix(sky, u.fog_color_density.xyz, clamp(u.fog_color_density.w * 280.0, 0.0, 0.76));
+    let oc = overcast_amount();
+    let fog_sky = u.fog_color_density.xyz;
+    sky = mix(sky, fog_sky * (0.55 + 0.45 * smoothstep(-0.1, 0.5, sun_dir.y)), clamp(u.fog_color_density.w * 280.0, 0.0, 0.76));
 
     if sun_dir.y > -0.14 {
-        let sun_disc = smoothstep(0.99945, 0.99990, sun_dot);
-        let sun_halo = pow(sun_dot, 42.0) * 1.15 * day;
-        let sun_bloom = pow(sun_dot, 5.0) * 0.36 * day;
-        sky += u.sun_color.xyz * (sun_disc * 6.5 + sun_halo + sun_bloom);
+        // Sun disc with limb darkening, atmospheric-extinction tinted, tight glare + wide aureole
+        let sun_disc = smoothstep(0.99955, 0.99985, sun_dot);
+        let sun_glare = pow(sun_dot, 180.0) * 2.2 * day;
+        let sun_halo = pow(sun_dot, 38.0) * 0.85 * day;
+        let sun_bloom = pow(sun_dot, 6.0) * 0.30 * day;
+        let sun_vis = (1.0 - oc * 0.92) * smoothstep(-0.05, 0.04, sun_dir.y);
+        sky += u.sun_color.xyz * (sun_disc * 14.0 + sun_glare + sun_halo + sun_bloom) * sun_vis;
     }
 
     if night > 0.45 && up > 0.02 {
-        let star_vis = smoothstep(0.45, 0.85, night);
+        let star_vis = smoothstep(0.45, 0.85, night) * (1.0 - oc * 0.9);
         let moon_dir = normalize(vec3<f32>(-sun_dir.x, max(-sun_dir.y, 0.28), -sun_dir.z));
         let moon_dot = max(dot(dir, moon_dir), 0.0);
         let moon_disc = smoothstep(0.9995, 0.9998, moon_dot);
@@ -171,46 +235,58 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
         sky += vec3<f32>(0.85, 0.91, 1.0) * (moon_disc * 2.6 + moon_halo) * star_vis;
 
         let star_uv = dir.xz / (up + 0.35) * 210.0;
-        let star_val = hash21(floor(star_uv));
+        let star_cell = floor(star_uv);
+        let star_val = hash21(star_cell);
         if star_val > 0.9945 {
+            let sub = fract(star_uv) - vec2<f32>(0.5);
+            let sd = smoothstep(0.34, 0.0, length(sub));
+            let temp = hash21(star_cell + 9.1);
+            let star_col = mix(vec3<f32>(1.0, 0.82, 0.66), vec3<f32>(0.72, 0.84, 1.0), temp);
             let twinkle = 0.55 + 0.45 * sin(u.env_params.x * 2.6 + star_val * 95.0);
-            sky += vec3<f32>(0.90, 0.95, 1.0) * star_vis * twinkle * smoothstep(0.03, 0.24, up) * 1.5;
+            sky += star_col * star_vis * twinkle * sd * smoothstep(0.03, 0.24, up) * 2.2;
         }
+        // faint Milky Way band
+        let mw_c = dot(dir, normalize(vec3<f32>(0.35, 0.55, 0.75)));
+        let mw = exp(-mw_c * mw_c * 28.0) * (0.5 + 0.8 * fbm4(dir.xz * 7.0 / (up + 0.4)));
+        sky += vec3<f32>(0.10, 0.12, 0.20) * mw * star_vis * smoothstep(0.05, 0.3, up) * 0.55;
     }
 
-    // Domain-Warped 6-Octave Cumulus with 3-Sample Directional Beer-Lambert Optical Depth & Silver Lining
-    if up > 0.010 {
-        let c_base_uv = dir.xz / (up + 0.15) * 1.38 + vec2<f32>(u.env_params.x * 0.008, u.env_params.x * 0.003);
-        let warp = vec2<f32>(fbm4(c_base_uv * 0.7), fbm4(c_base_uv * 0.7 + vec2<f32>(5.2, 1.3))) * 0.24;
-        let cloud_uv = c_base_uv + warp;
-        let base_c = fbm6(cloud_uv * 1.85);
-        let s1 = fbm4(cloud_uv * 1.85 + sun_dir.xz * 0.05);
-        let s2 = fbm4(cloud_uv * 1.85 + sun_dir.xz * 0.13);
-        let s3 = fbm4(cloud_uv * 1.85 + sun_dir.xz * 0.24);
-        let opt_depth = max((s1 + s2 + s3) / 3.0 - 0.38, 0.0) * 2.6;
-        let beer = exp(-opt_depth * 2.1);
-        let powder = 1.0 - exp(-opt_depth * 3.8);
-        let direct_trans = clamp(beer * (0.45 + 0.85 * powder), 0.12, 1.0);
+    // Altitude-plane cumulus: true parallax + perspective compression toward the horizon, with sun-side
+    // optical depth, powder darkening, silver lining and aerial-perspective haze fade.
+    if dir.y > 0.004 {
+        let cam_h = max(u.cam_pos.y, 0.0);
+        let t_pl = max(2300.0 - cam_h, 100.0) / dir.y;
+        let cp = u.cam_pos.xz + dir.xz * t_pl;
+        let thr = cloud_cover_threshold(oc);
+        let base_c = cloud_field(cp, u.env_params.x);
+        let sun_step = sun_dir.xz / max(sun_dir.y, 0.16) * 420.0;
+        let d1 = cloud_field(cp + sun_step * 0.35, u.env_params.x);
+        let d2 = cloud_field(cp + sun_step * 0.9, u.env_params.x);
+        let od = (max(d1 - thr, 0.0) + max(d2 - thr, 0.0)) * 3.6;
+        let beer = exp(-od * 2.4);
+        let powder = 1.0 - exp(-od * 5.0);
+        let direct_trans = clamp(beer * (0.55 + 0.7 * powder) + 0.06, 0.0, 1.0);
 
-        let cloud_mask = smoothstep(0.47, 0.78, base_c) * smoothstep(0.010, 0.20, up);
-        let hg = (1.0 - 0.65 * 0.65) / (4.0 * 3.14159 * pow(max(1.0 + 0.65 * 0.65 - 2.0 * 0.65 * sun_dot, 0.04), 1.5));
-        let silver_lining = clamp(hg * 0.62, 0.0, 2.4) * (1.0 - smoothstep(0.47, 0.80, base_c)) * day;
-        let cloud_lit = mix(
-            mix(vec3<f32>(1.45, 1.38, 1.28), vec3<f32>(2.15, 0.96, 0.42), twilight),
-            vec3<f32>(0.18, 0.24, 0.36),
-            night
-        );
-        let cloud_shadow = mix(vec3<f32>(0.24, 0.34, 0.52), vec3<f32>(0.05, 0.08, 0.15), night);
-        let cloud_col = mix(cloud_shadow, cloud_lit, direct_trans)
-            + u.sun_color.rgb * silver_lining * 0.45;
-        sky = mix(sky, cloud_col, cloud_mask * 0.88);
+        let dens = smoothstep(thr, thr + 0.17, base_c);
+        let thick = smoothstep(thr + 0.02, thr + 0.34, base_c);
+        let horizon_fade = smoothstep(0.004, 0.11, dir.y);
+        let hg = (1.0 - 0.58 * 0.58) / (4.0 * PI * pow(max(1.0 + 0.58 * 0.58 - 2.0 * 0.58 * sun_dot, 0.04), 1.5));
+        let silver = clamp(hg * 0.55, 0.0, 3.0) * (1.0 - thick * 0.75) * day * (1.0 - oc * 0.7);
+        let lit = u.sun_color.rgb * 0.52;
+        let shade = u.ambient_color.rgb * vec3<f32>(1.15, 1.18, 1.32) * 1.35 + lit * 0.05;
+        var cloud_col = mix(shade, lit, direct_trans) + u.sun_color.rgb * silver * 0.32;
+        cloud_col = mix(cloud_col, cloud_col * vec3<f32>(0.55, 0.58, 0.64), oc * (0.45 + 0.45 * thick));
+        // aerial perspective: distant cloud decks sink into the horizon haze
+        let haze = compute_sky_base(vec3<f32>(dir.x, 0.02, dir.z), sun_dir, night);
+        cloud_col = mix(cloud_col, haze * 1.05, 1.0 - smoothstep(0.02, 0.32, dir.y));
+        sky = mix(sky, cloud_col, dens * horizon_fade * mix(0.93, 1.0, oc));
 
-        // High-altitude wispy ice cirrus deck
-        let cirrus_uv = dir.xz / (up + 0.32) * 3.0 + vec2<f32>(u.env_params.x * 0.003, -u.env_params.x * 0.002);
-        let cirrus_n = fbm4(cirrus_uv * vec2<f32>(0.8, 2.7));
-        let cirrus_mask = smoothstep(0.55, 0.86, cirrus_n) * smoothstep(0.05, 0.30, up) * 0.38;
-        let cirrus_col = mix(mix(vec3<f32>(1.05, 1.06, 1.12), vec3<f32>(1.55, 0.78, 0.45), twilight), vec3<f32>(0.12, 0.16, 0.26), night);
-        sky = mix(sky, cirrus_col, cirrus_mask * (1.0 - cloud_mask * 0.78));
+        // High-altitude cirrus streaks
+        let cir_p = (u.cam_pos.xz + dir.xz * (9000.0 / max(dir.y, 0.03))) * 0.00022 + vec2<f32>(u.env_params.x * 0.0012, 0.0);
+        let cirrus_n = fbm4(cir_p * vec2<f32>(0.7, 3.2) + vec2<f32>(fbm4(cir_p * 1.3) * 0.8, 0.0));
+        let cirrus_mask = smoothstep(0.52, 0.86, cirrus_n) * smoothstep(0.02, 0.2, dir.y) * 0.42 * (1.0 - oc * 0.8);
+        let cirrus_col = mix(u.sun_color.rgb * 0.46 + shade * 0.3, u.ambient_color.rgb * 0.6, night);
+        sky = mix(sky, cirrus_col, cirrus_mask * (1.0 - dens * 0.8));
     }
 
     // Multi-band Aurora Borealis
@@ -327,6 +403,239 @@ fn ggx_spec(ndoth: f32, ndotv: f32, ndotl: f32, rough: f32, f0: vec3<f32>) -> ve
     return (d * f * gv * gl) / max(4.0 * ndotv * ndotl, 0.001);
 }
 
+// ---------------- Procedural land cover: farmland patchwork, hedgerows, rural roads, forests, mowed airfield ----------------
+struct GroundOut {
+    albedo: vec3<f32>,
+    rough: f32,
+    n: vec3<f32>,
+    ao: f32,
+}
+
+// x = F1 dist, y = (F2 - F1) edge dist, zw = per-cell random pair
+fn voronoi_cell(p: vec2<f32>) -> vec4<f32> {
+    let ip = floor(p);
+    let fp = fract(p);
+    var d1 = 9.0;
+    var d2 = 9.0;
+    var cid = vec2<f32>(0.0);
+    for (var j = -1; j <= 1; j = j + 1) {
+        for (var i = -1; i <= 1; i = i + 1) {
+            let g = vec2<f32>(f32(i), f32(j));
+            let o = hash22(ip + g);
+            let r = g + (0.15 + 0.7 * o) - fp;
+            let d = dot(r, r);
+            if d < d1 {
+                d2 = d1;
+                d1 = d;
+                cid = ip + g;
+            } else if d < d2 {
+                d2 = d;
+            }
+        }
+    }
+    let rr = hash22(cid * 1.7 + vec2<f32>(3.1, 8.7));
+    return vec4<f32>(sqrt(d1), sqrt(d2) - sqrt(d1), rr.x, rr.y);
+}
+
+fn tuft_height(p: vec2<f32>) -> f32 {
+    return noise2d(p * 2.3) * 0.5 + noise2d(p * 7.1) * 0.32 + noise2d(p * 19.0) * 0.18;
+}
+
+fn shade_ground(wp: vec3<f32>, dist: f32, base: vec3<f32>, n_in: vec3<f32>, wet: f32) -> GroundOut {
+    var o: GroundOut;
+    let p = wp.xz;
+    let lum = dot(base, vec3<f32>(0.3, 0.55, 0.15));
+    let is_snow = lum > 0.62;
+    let is_desert = base.r > base.g * 1.18 && !is_snow;
+    let radius = length(p);
+
+    let macro_n = fbm4(p * 0.0021 + vec2<f32>(4.0, 9.0));
+    let meso_n = fbm4(p * 0.0113);
+    let micro_n = noise2d(p * 0.9);
+
+    // Land use masks
+    let field_w = smoothstep(1000.0, 1900.0, radius) * (1.0 - smoothstep(35.0, 130.0, wp.y));
+    let vor = voronoi_cell(p / 235.0 + vec2<f32>(3.7, 1.9));
+    let crop = vor.z;
+    let rowdir_a = vor.w * 6.2831;
+    let rowdir = vec2<f32>(cos(rowdir_a), sin(rowdir_a));
+    let row_phase = dot(p, rowdir);
+    let detail_fade = 1.0 - smoothstep(90.0, 700.0, dist);
+    let fine_fade = 1.0 - smoothstep(25.0, 260.0, dist);
+
+    var col = base;
+    var rough = 0.9;
+    var relief = tuft_height(p) * fine_fade;
+    var relief_amp = 0.55;
+    var ao = 1.0;
+
+    if is_desert {
+        let sand = vec3<f32>(0.62, 0.50, 0.35);
+        let dust = vec3<f32>(0.70, 0.56, 0.38);
+        let rock = vec3<f32>(0.42, 0.33, 0.26);
+        col = mix(sand, dust, macro_n);
+        col = mix(col, rock, smoothstep(0.55, 0.78, meso_n));
+        let wash = abs(sin((p.x * 0.7 + p.y * 0.35) * 0.004 + macro_n * 9.0));
+        col *= 1.0 - 0.22 * smoothstep(0.0, 0.18, 1.0 - wash);
+        let scrub = smoothstep(0.62, 0.78, fbm4(p * 0.011 + 3.0)) * detail_fade;
+        col = mix(col, vec3<f32>(0.24, 0.26, 0.15), scrub * (0.35 + 0.65 * noise2d(p * 1.3)));
+        col *= 0.88 + micro_n * 0.24;
+        rough = 0.93;
+        relief_amp = 0.7;
+    } else {
+        // Airfield mowed grass with ride-on-mower stripes
+        let stripe = 0.5 + 0.5 * sin(dot(p, vec2<f32>(0.9, 0.43)) * 0.42);
+        let mowed = vec3<f32>(0.21, 0.35, 0.13) * (0.90 + 0.17 * smoothstep(0.35, 0.65, stripe));
+        var airfield = mix(mowed, vec3<f32>(0.26, 0.37, 0.15), macro_n * 0.8);
+        airfield *= 0.92 + meso_n * 0.18 + micro_n * 0.06;
+
+        // Farmland: 6 crop families with row structure
+        var f_col = vec3<f32>(0.19, 0.31, 0.11);
+        let kind = i32(floor(crop * 6.0));
+        var row_amp = 0.0;
+        var row_freq = 2.0;
+        if kind == 0 { f_col = vec3<f32>(0.20, 0.33, 0.12); row_amp = 0.06; row_freq = 3.2; }
+        else if kind == 1 { f_col = vec3<f32>(0.64, 0.54, 0.24); row_amp = 0.12; row_freq = 2.6; }
+        else if kind == 2 { f_col = vec3<f32>(0.33, 0.23, 0.15); row_amp = 0.26; row_freq = 1.6; rough = 0.97; }
+        else if kind == 3 { f_col = vec3<f32>(0.27, 0.43, 0.13); row_amp = 0.12; row_freq = 2.9; }
+        else if kind == 4 { f_col = vec3<f32>(0.36, 0.38, 0.17); row_amp = 0.05; row_freq = 3.6; }
+        else { f_col = vec3<f32>(0.14, 0.25, 0.09); row_amp = 0.10; row_freq = 2.2; }
+        let rows = 0.5 + 0.5 * sin(row_phase * 6.2831 / row_freq);
+        let row_vis = detail_fade * (1.0 - smoothstep(0.15, 0.45, abs(dot(vec2<f32>(0.0), p))));
+        f_col *= 1.0 - row_amp * rows * row_vis;
+        f_col *= 0.84 + macro_n * 0.32 + (fract(vor.z * 31.0) - 0.5) * 0.18;
+        f_col *= 0.94 + micro_n * 0.12 * fine_fade;
+        f_col = mix(f_col, f_col * vec3<f32>(1.08, 1.04, 0.92), meso_n);
+
+        // Hedgerows / tree lines / farm tracks on cell borders
+        let edge_w = vor.y;
+        let border_kind = fract(vor.z * 17.0 + vor.w * 5.0);
+        let hedge = (1.0 - smoothstep(0.012, 0.030, edge_w)) * step(0.40, border_kind) * detail_fade;
+        let track = (1.0 - smoothstep(0.010, 0.017, edge_w)) * step(border_kind, 0.14) * (1.0 - smoothstep(300.0, 1500.0, dist));
+        let hedge_tex = 0.5 + 0.5 * noise2d(p * 1.4);
+        f_col = mix(f_col, mix(vec3<f32>(0.07, 0.15, 0.05), vec3<f32>(0.14, 0.25, 0.08), hedge_tex), hedge);
+        f_col = mix(f_col, vec3<f32>(0.36, 0.31, 0.24), track);
+        relief += hedge * (0.9 + hedge_tex);
+        ao *= 1.0 - 0.25 * hedge;
+
+        col = mix(airfield, f_col, field_w);
+        rough = mix(0.88, rough, field_w);
+
+        // Forest canopy: wooded hills and scattered woodlots
+        let forest_noise = fbm4(p * 0.0012 + vec2<f32>(17.0, 5.0));
+        let slope = clamp(1.0 - n_in.y, 0.0, 1.0);
+        let tree_line = 1.0 - smoothstep(170.0, 280.0, wp.y);
+        let woodland = smoothstep(0.54, 0.64, forest_noise + slope * 0.35 + 0.12 * smoothstep(20.0, 140.0, wp.y))
+            * tree_line * smoothstep(850.0, 1500.0, radius);
+        let speck = noise2d(p * 0.45) * 0.55 + noise2d(p * 1.55) * 0.3 + noise2d(p * 5.2) * 0.15;
+        let conifer = smoothstep(0.35, 0.65, noise2d(p * 0.0042 + 40.0));
+        let canopy_lo = mix(vec3<f32>(0.055, 0.115, 0.045), vec3<f32>(0.035, 0.085, 0.045), conifer);
+        let canopy_hi = mix(vec3<f32>(0.17, 0.27, 0.085), vec3<f32>(0.10, 0.18, 0.07), conifer);
+        let canopy = mix(canopy_lo, canopy_hi, smoothstep(0.25, 0.8, speck));
+        col = mix(col, canopy, woodland);
+        rough = mix(rough, 0.96, woodland);
+        relief = mix(relief, speck * (0.55 + 0.45 * fine_fade) * 1.9, woodland * detail_fade);
+        relief_amp = mix(relief_amp, 1.7, woodland);
+        ao *= mix(1.0, 0.50 + 0.50 * smoothstep(0.2, 0.8, speck), woodland);
+
+        // Alpine meadow / scree above tree line
+        let alpine = smoothstep(150.0, 260.0, wp.y);
+        col = mix(col, vec3<f32>(0.30, 0.34, 0.21) * (0.9 + meso_n * 0.3), alpine * 0.6 * (1.0 - woodland));
+    }
+
+    // Exposed rock on steep slopes
+    let steep = clamp(1.0 - n_in.y, 0.0, 1.0);
+    let rock_mask = smoothstep(0.22, 0.50, steep + (macro_n - 0.5) * 0.18) * step(8.0, wp.y);
+    let rock_col = mix(vec3<f32>(0.34, 0.32, 0.30), vec3<f32>(0.46, 0.43, 0.39), noise2d(p * 0.07 + wp.y * 0.05));
+    col = mix(col, rock_col, rock_mask);
+    rough = mix(rough, 0.88, rock_mask);
+
+    if is_snow {
+        let dusted = vec3<f32>(0.34, 0.37, 0.34);
+        let tree_mask = smoothstep(0.55, 0.66, fbm4(p * 0.0012 + vec2<f32>(17.0, 5.0))) * 0.55 * smoothstep(850.0, 1500.0, radius);
+        col = mix(vec3<f32>(0.86, 0.90, 0.96), vec3<f32>(0.78, 0.84, 0.93), meso_n);
+        col = mix(col, dusted, tree_mask * 0.7);
+        col = mix(col, rock_col * 1.1, rock_mask * 0.6);
+        rough = 0.62;
+        relief_amp = 0.4;
+    }
+
+    // Normal from analytic-finite-difference relief (grass tufts, furrows, canopy bumps)
+    let e = 0.35;
+    let hx = tuft_height(p + vec2<f32>(e, 0.0)) * fine_fade;
+    let hz = tuft_height(p + vec2<f32>(0.0, e)) * fine_fade;
+    let h0 = tuft_height(p) * fine_fade;
+    var nn = n_in;
+    nn = normalize(vec3<f32>(n_in.x - (hx - h0) / e * 0.22 * relief_amp, max(n_in.y, 0.3), n_in.z - (hz - h0) / e * 0.22 * relief_amp));
+    // broad terrain undulation for gently rolling light response
+    let eps = 14.0;
+    let g0 = fbm4(p * 0.0045) + noise2d(p * 0.028) * 0.22;
+    let gx = fbm4((p + vec2<f32>(eps, 0.0)) * 0.0045) + noise2d((p + vec2<f32>(eps, 0.0)) * 0.028) * 0.22;
+    let gz = fbm4((p + vec2<f32>(0.0, eps)) * 0.0045) + noise2d((p + vec2<f32>(0.0, eps)) * 0.028) * 0.22;
+    nn = normalize(vec3<f32>(nn.x - (gx - g0) * 1.1, nn.y, nn.z - (gz - g0) * 1.1));
+
+    // Wet ground darkens and gets glossy
+    let puddle = smoothstep(0.56, 0.74, fbm4(p * 0.019 + vec2<f32>(8.0, 2.0)) + (1.0 - fine_fade) * 0.0) * wet * (1.0 - smoothstep(400.0, 2500.0, dist));
+    col *= 1.0 - 0.30 * wet - 0.25 * puddle;
+    rough = mix(rough * (1.0 - 0.25 * wet), 0.05, puddle);
+
+    o.albedo = col * (0.94 + relief * 0.14 * fine_fade);
+    o.rough = rough;
+    o.n = nn;
+    o.ao = ao * (0.88 + 0.12 * clamp(relief, 0.0, 1.0));
+    return o;
+}
+
+// Weathered airfield pavement: tar-snake cracks, repair patches, oil drips, tire rubber at touchdown zones
+fn shade_pavement(wp: vec3<f32>, uv: vec2<f32>, dist: f32, is_runway: bool, layer: f32, albedo_in: vec3<f32>, wet: f32) -> vec4<f32> {
+    let p = wp.xz;
+    var col = albedo_in;
+    var rough = 0.0;
+    let g = fbm4(p * 0.045);
+    col *= 0.86 + g * 0.30 + noise2d(p * 0.85) * 0.07;
+    // panel joints / slab seams
+    let slab = vec2<f32>(7.6, 5.4);
+    let sp = fract(p / slab);
+    let sd = min(min(sp.x, 1.0 - sp.x) * slab.x, min(sp.y, 1.0 - sp.y) * slab.y);
+    let is_conc = abs(layer - 2.0) < 0.5;
+    let seam = (1.0 - smoothstep(0.0, 0.05 + dist * 0.00012, sd)) * select(0.0, 1.0, is_conc);
+    let slab_id = floor(p / slab);
+    let hf = 1.0 - smoothstep(120.0, 700.0, dist);
+    col *= 1.0 + (hash21(slab_id) - 0.5) * 0.05 * hf;
+    col *= 1.0 - seam * 0.10 * (1.0 - smoothstep(60.0, 420.0, dist));
+    // random cracks
+    let crk = voronoi_cell(p / 5.5 + vec2<f32>(11.0, 4.0));
+    let crack = 1.0 - smoothstep(0.0, 0.035, crk.y);
+    col *= 1.0 - crack * 0.30 * (1.0 - smoothstep(30.0, 180.0, dist)) * step(0.55, crk.z);
+    // repair patches
+    let patch_id = floor(p / 23.0);
+    let patch_r = hash21(patch_id);
+    let pp = fract(p / 23.0);
+    let patch_in = step(0.93, patch_r) * step(0.2, pp.x) * step(pp.x, 0.75) * step(0.3, pp.y) * step(pp.y, 0.82);
+    col = mix(col, col * 0.70, patch_in * hf);
+    // oil stains
+    let oil = smoothstep(0.66, 0.86, fbm4(p * 0.35 + vec2<f32>(5.0, 2.0)));
+    col *= 1.0 - oil * 0.38 * (0.4 + 0.6 * hf);
+    var oil_gloss = oil;
+    // tire rubber near runway ends
+    var rubber = 0.0;
+    if is_runway {
+        let along = uv.y;
+        let across = uv.x;
+        let end_d = min(along, 1.0 - along);
+        let zone = 1.0 - smoothstep(0.04, 0.15, end_d);
+        let tracks = exp(-pow((across - 0.5 - 0.11) * 13.0, 2.0)) + exp(-pow((across - 0.5 + 0.11) * 13.0, 2.0));
+        let smear = smoothstep(0.35, 0.85, fbm4(vec2<f32>(across * 45.0, along * 900.0)));
+        let wide = exp(-pow((across - 0.5) * 3.6, 2.0));
+        rubber = clamp(zone * (tracks * smear * 0.95 + wide * 0.35 * smear), 0.0, 1.0);
+        col *= 1.0 - rubber * 0.55;
+    }
+    rough = 0.80 - oil_gloss * 0.30 - rubber * 0.06;
+    rough = mix(rough, 0.12, wet * 0.8 * (1.0 - rubber * 0.5));
+    col *= 1.0 - 0.32 * wet;
+    return vec4<f32>(col, rough);
+}
+
 @fragment
 fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     let base_n = normalize(in.world_normal);
@@ -350,7 +659,7 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     var albedo = in.base_color_alpha.rgb * mix(vec3<f32>(1.0), tex_sample.rgb, tex_blend);
     var emissive = in.emissive_rgb_str.rgb * in.emissive_rgb_str.a;
     var rough = mix(clamp(in.material_params.x, 0.04, 1.0), clamp(pbr_sample.b, 0.04, 0.98), tex_blend * 0.72);
-    let ao = mix(1.0, clamp(pbr_sample.a, 0.25, 1.0), tex_blend * 0.85);
+    var ao = mix(1.0, clamp(pbr_sample.a, 0.25, 1.0), tex_blend * 0.85);
     var metal = in.material_params.y;
     let pmode = i32(in.material_params.z + 0.5);
     let unlit = in.material_params.w;
@@ -377,28 +686,17 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         rough = 0.05;
     }
 
-    // World-space macro detail + analytical procedural terrain normals (pmode == 2)
+    // World-space procedural materials: weathered pavement (pmode 1), land-cover terrain (pmode 2), ocean (pmode 4)
     if pmode == 1 {
-        let g = fbm4(in.world_pos.xz * 0.045);
-        let micro_asph = noise2d(in.world_pos.xz * 0.85);
-        albedo *= (0.84 + g * 0.26 + micro_asph * 0.08);
-        rough = mix(rough, 0.07, u.env_params.w * 0.88);
+        let pv = shade_pavement(in.world_pos, in.uv, dist, in.tex_params.y > 2.0, in.tex_params.x, albedo, u.env_params.w);
+        albedo = pv.rgb;
+        rough = mix(rough, pv.a, 0.85);
     } else if pmode == 2 {
-        let eps = 8.0;
-        let p = in.world_pos.xz;
-        let h0 = fbm4(p * 0.0045) + noise2d(p * 0.028) * 0.22;
-        let hx = fbm4((p + vec2<f32>(eps, 0.0)) * 0.0045) + noise2d((p + vec2<f32>(eps, 0.0)) * 0.028) * 0.22;
-        let hz = fbm4((p + vec2<f32>(0.0, eps)) * 0.0045) + noise2d((p + vec2<f32>(0.0, eps)) * 0.028) * 0.22;
-        let dhx = (hx - h0) * 1.45;
-        let dhz = (hz - h0) * 1.45;
-        n = normalize(vec3<f32>(n.x - dhx, max(n.y, 0.35), n.z - dhz));
-        let slope_rock = clamp(1.0 - n.y, 0.0, 1.0);
-        let elev_band = smoothstep(8.0, 110.0, in.world_pos.y);
-        let meadow_col = albedo * (0.72 + h0 * 0.45);
-        let ridge_gold = meadow_col * vec3<f32>(1.18, 1.02, 0.78);
-        let granite = vec3<f32>(0.36, 0.35, 0.33);
-        albedo = mix(meadow_col, ridge_gold, elev_band * 0.65);
-        albedo = mix(albedo, granite, smoothstep(0.16, 0.46, slope_rock));
+        let gr = shade_ground(in.world_pos, dist, albedo, n, u.env_params.w);
+        albedo = gr.albedo;
+        rough = gr.rough;
+        n = gr.n;
+        ao *= gr.ao;
     } else if pmode == 4 {
         // 5-octave directional Gerstner-inspired ocean swell + capillary shimmer
         let t = u.env_params.x;
@@ -411,9 +709,14 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
             + sin((p.x + p.y) * 0.08 - t * 1.7) * 0.045
             + cos(p.y * 0.46 + t * 2.5) * 0.024
             + sin((p.x - p.y) * 0.88 + t * 3.1) * 0.014;
-        n = normalize(vec3<f32>(wx, 1.0, wz));
-        albedo = vec3<f32>(0.025, 0.145, 0.265);
-        rough = 0.032;
+        let chop = noise2d(p * 0.9 + vec2<f32>(t * 0.7, -t * 0.4)) - 0.5;
+        let chop2 = noise2d(p * 2.6 + vec2<f32>(-t * 1.1, t * 0.9)) - 0.5;
+        let amp = 1.0 - smoothstep(150.0, 1800.0, dist) * 0.8;
+        let wfade = 1.0 - smoothstep(250.0, 2500.0, dist) * 0.92;
+        n = normalize(vec3<f32>(wx * wfade + chop * 0.05 * amp, 1.0, wz * wfade + chop2 * 0.04 * amp));
+        let depth_mix = smoothstep(0.35, 0.7, fbm4(p * 0.0035 + vec2<f32>(2.0, 6.0)));
+        albedo = mix(vec3<f32>(0.020, 0.115, 0.215), vec3<f32>(0.055, 0.215, 0.26), depth_mix * 0.7);
+        rough = mix(0.035, 0.16, smoothstep(300.0, 3500.0, dist));
     }
 
     // True sRGB-to-Linear Albedo Decode so AgX Filmic Tone Mapping receives accurate physical reflectance
@@ -443,14 +746,16 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         is_inside_cab
     );
     let total_ao = ao * ground_ao * cab_contact_ao;
+    let cloud_sh = select(cloud_shadow_at(in.world_pos), 1.0, is_inside_cab || unlit > 0.5);
 
     var lit_color = albedo;
     if unlit < 0.5 {
         // Energy-conserving Cook-Torrance PBR + Dual-Lobe Clearcoat + Horizon-Mapped Sky/Earth IBL
-        let direct_diff = raw_ndotl * mix(0.14, 1.0, shadow);
+        let direct_diff = raw_ndotl * mix(0.14, 1.0, shadow) * cloud_sh;
 
         let hemi = 0.5 + 0.5 * n.y;
-        let sky_hemi = u.ambient_color.rgb * vec3<f32>(0.88, 1.02, 1.28);
+        let amb_atmo = compute_sky_base(normalize(vec3<f32>(n.x, max(n.y, 0.0) * 0.8 + 0.35, n.z)), l, u.env_params.y);
+        let sky_hemi = mix(u.ambient_color.rgb * vec3<f32>(0.88, 1.02, 1.28), amb_atmo * 0.50, 0.55);
         let ground_bounce = u.ambient_color.rgb * vec3<f32>(0.42, 0.38, 0.34);
         let ambient = mix(ground_bounce, sky_hemi, hemi) * total_ao;
 
@@ -463,7 +768,7 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         let base_spec = ggx_spec(ndoth, ndotv, max(raw_ndotl, 0.001), rough, f0);
         let clearcoat = select(0.0, 0.48, rough < 0.25);
         let cc_spec = ggx_spec(ndoth, ndotv, max(raw_ndotl, 0.001), 0.035, vec3<f32>(0.04)) * clearcoat;
-        let spec = (base_spec + cc_spec) * raw_ndotl * mix(0.12, 1.0, shadow);
+        let spec = (base_spec + cc_spec) * raw_ndotl * mix(0.12, 1.0, shadow) * cloud_sh;
 
         // Horizon-mapped IBL: bright atmospheric sky above horizon, rich terrain/apron bounce below
         let refl_dir = reflect(-v, n);
@@ -515,25 +820,22 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
 
     lit_color += emissive;
 
-    // Height-Exponential Atmospheric Rayleigh/Mie Scattering (layered valley/hill depth)
+    // Aerial perspective: wavelength-dependent extinction toward the *same* atmosphere model used by the sky,
+    // so distant terrain, buildings and the horizon always match. Weather fog layered on top.
     let night = u.env_params.y;
-    let sun_dot = max(dot(-v, l), 0.0);
-    let twilight = clamp(1.0 - abs(l.y) * 2.2, 0.0, 1.0);
-    let clear_haze = mix(
-        mix(vec3<f32>(0.42, 0.64, 0.88), vec3<f32>(0.98, 0.58, 0.34), pow(sun_dot, 3.0) * twilight),
-        vec3<f32>(0.04, 0.07, 0.14),
-        night
-    );
-    let fog_tint = mix(clear_haze, u.fog_color_density.rgb, clamp(u.fog_color_density.w * 1200.0, 0.0, 1.0));
-    let height_atten = exp(-max(in.world_pos.y, 0.0) * 0.0020);
-    let fog_factor = (1.0 - exp(-dist * u.fog_color_density.w)) * mix(0.45, 1.0, height_atten);
-    let aerial = smoothstep(950.0, 12500.0, dist) * 0.28 * mix(0.5, 1.0, height_atten);
-    var total_fog = clamp(fog_factor + aerial * (1.0 - fog_factor), 0.0, 0.90);
+    let view_dir = -v;
+    let height_atten = exp(-max(in.world_pos.y, 0.0) * 0.00055);
+    let haze_dir = normalize(vec3<f32>(view_dir.x, clamp(view_dir.y, 0.0, 0.6) * 0.30 + 0.02, view_dir.z));
+    let haze_col = compute_sky_base(haze_dir, l, night);
+    let beta = (vec3<f32>(0.000015, 0.000034, 0.000082) * 1.05 + vec3<f32>(0.000014)) * mix(0.55, 1.0, height_atten);
+    let t_atm = exp(-beta * dist);
+    let t_fog = exp(-u.fog_color_density.w * dist * mix(0.45, 1.0, exp(-max(in.world_pos.y, 0.0) * 0.0020)));
+    var lit_fogged = lit_color * t_atm + haze_col * (vec3<f32>(1.0) - t_atm);
+    var out_rgb = mix(u.fog_color_density.rgb, lit_fogged, t_fog);
     if dist < 28.0 && in.base_color_alpha.a < 0.5 {
-        total_fog = 0.0;
+        out_rgb = lit_color;
     }
 
-    let out_rgb = mix(lit_color, fog_tint, total_fog);
     // Linear HDR radiance (bloomed + ACES tone-mapped in post.wgsl)
     return vec4<f32>(max(out_rgb, vec3<f32>(0.0)), in.base_color_alpha.a);
 }

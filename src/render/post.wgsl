@@ -10,6 +10,13 @@ var t_bloom: texture_2d<f32>;
 @group(0) @binding(2)
 var s_linear: sampler;
 
+struct PostParams {
+    sun: vec4<f32>,   // xy = sun screen uv, z = visibility, w = aspect
+    misc: vec4<f32>,  // x = time, y = night, z = exposure, w = overcast
+};
+@group(0) @binding(3)
+var<uniform> pp: PostParams;
+
 @vertex
 fn vs_post(@builtin(vertex_index) vid: u32) -> PostOut {
     var pos = array<vec2<f32>, 3>(
@@ -93,34 +100,84 @@ fn interleaved_gradient_noise(frag_xy: vec2<f32>) -> f32 {
     return fract(magic.z * fract(dot(frag_xy, magic.xy)));
 }
 
+fn hash12(p: vec2<f32>) -> f32 {
+    return fract(sin(dot(p, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+}
+
 @fragment
 fn fs_composite(in: PostOut) -> @location(0) vec4<f32> {
     let dims = vec2<f32>(textureDimensions(t_hdr));
     let px = 1.0 / max(dims, vec2<f32>(1.0));
+    let centered = in.uv - vec2<f32>(0.5);
+    let r2 = dot(centered * vec2<f32>(pp.sun.w, 1.0), centered * vec2<f32>(pp.sun.w, 1.0));
 
-    let c_center = textureSampleLevel(t_hdr, s_linear, in.uv, 0.0).rgb;
+    // Lens: radial chromatic aberration (sub-pixel at centre, ~1.5px at corners)
+    let ca = centered * (r2 * 2.2 + 0.0) * px * 1.8;
+    let c_center = vec3<f32>(
+        textureSampleLevel(t_hdr, s_linear, in.uv + ca, 0.0).r,
+        textureSampleLevel(t_hdr, s_linear, in.uv, 0.0).g,
+        textureSampleLevel(t_hdr, s_linear, in.uv - ca, 0.0).b
+    );
     let c_n = textureSampleLevel(t_hdr, s_linear, in.uv + vec2<f32>(0.0, -px.y), 0.0).rgb;
     let c_s = textureSampleLevel(t_hdr, s_linear, in.uv + vec2<f32>(0.0,  px.y), 0.0).rgb;
     let c_w = textureSampleLevel(t_hdr, s_linear, in.uv + vec2<f32>(-px.x, 0.0), 0.0).rgb;
     let c_e = textureSampleLevel(t_hdr, s_linear, in.uv + vec2<f32>( px.x, 0.0), 0.0).rgb;
-    // 5-tap Contrast Adaptive Sharpening (CAS-lite) before tone mapping
+    // 5-tap Contrast Adaptive Sharpening (CAS-lite) before tone mapping, luminance-limited to avoid HDR halos
     let avg_nbr = (c_n + c_s + c_w + c_e) * 0.25;
-    let sharp = max(c_center + (c_center - avg_nbr) * 0.42, vec3<f32>(0.0));
+    let sharp = clamp(c_center + (c_center - avg_nbr) * 0.35, c_center * 0.6, c_center * 1.6 + vec3<f32>(0.02));
 
-    let bloom = textureSampleLevel(t_bloom, s_linear, in.uv, 0.0).rgb;
-    var col = (sharp + bloom * 0.42) * 1.06;
+    // Wide physically-motivated glare: 3-radius bloom pyramid (tight core + mid + broad veil)
+    let b0 = textureSampleLevel(t_bloom, s_linear, in.uv, 0.0).rgb;
+    var b1 = vec3<f32>(0.0);
+    var b2 = vec3<f32>(0.0);
+    let taps = array<vec2<f32>, 8>(
+        vec2<f32>( 1.0,  0.0), vec2<f32>(-1.0,  0.0), vec2<f32>( 0.0,  1.0), vec2<f32>( 0.0, -1.0),
+        vec2<f32>( 0.7,  0.7), vec2<f32>(-0.7,  0.7), vec2<f32>( 0.7, -0.7), vec2<f32>(-0.7, -0.7),
+    );
+    for (var i = 0; i < 8; i = i + 1) {
+        b1 += textureSampleLevel(t_bloom, s_linear, in.uv + taps[i] * px * 14.0, 0.0).rgb;
+        b2 += textureSampleLevel(t_bloom, s_linear, in.uv + taps[i] * px * 42.0, 0.0).rgb;
+    }
+    let bloom = b0 * 0.55 + b1 * 0.10 + b2 * 0.05;
 
-    // Subtle cinematic peripheral lens vignette
-    let dist_center = length((in.uv - vec2<f32>(0.5)) * vec2<f32>(1.15, 1.0));
-    let vig = 1.0 - smoothstep(0.62, 1.44, dist_center) * 0.16;
+    var col = sharp + bloom * 0.46;
+
+    // Sun glare + crepuscular rays marched through the (already blurred) bright-pass: occluders cast shafts
+    if pp.sun.z > 0.01 {
+        let to_sun = pp.sun.xy - in.uv;
+        var ray = vec3<f32>(0.0);
+        var wgt = 1.0;
+        var p = in.uv;
+        let step_v = to_sun / 28.0;
+        for (var i = 0; i < 28; i = i + 1) {
+            p += step_v;
+            ray += textureSampleLevel(t_bloom, s_linear, clamp(p, vec2<f32>(0.001), vec2<f32>(0.999)), 0.0).rgb * wgt;
+            wgt *= 0.955;
+        }
+        let sd = length(to_sun * vec2<f32>(pp.sun.w, 1.0));
+        let falloff = exp(-sd * 1.7);
+        col += ray * (1.0 / 28.0) * 0.55 * falloff * pp.sun.z;
+        // soft veiling glare around the sun and faint anamorphic streak
+        let streak = exp(-abs(to_sun.y) * 38.0) * exp(-abs(to_sun.x) * 2.4) * 0.05;
+        col += vec3<f32>(1.0, 0.82, 0.62) * (exp(-sd * 5.5) * 0.10 + streak) * pp.sun.z;
+    }
+
+    col *= pp.misc.z;
+
+    // Cinematic peripheral lens vignette (natural cos^4 style)
+    let vig = 1.0 - smoothstep(0.10, 0.95, r2) * 0.30;
     col *= vig;
 
     var ldr = agx_filmic(col);
-    // Rich filmic saturation lift + warm-golden highlight / cool-slate shadow micro-grade + 8-bit dither
+    // Filmic grade: gentle S-curve contrast, colour-rich mids, warm highlights / cool shadows
     let luma = dot(ldr, vec3<f32>(0.2126, 0.7152, 0.0722));
-    ldr = clamp(mix(vec3<f32>(luma), ldr, 1.16), vec3<f32>(0.0), vec3<f32>(1.0));
-    ldr = mix(ldr, ldr * mix(vec3<f32>(0.96, 0.99, 1.05), vec3<f32>(1.05, 1.01, 0.95), smoothstep(0.16, 0.86, luma)), 0.36);
-    ldr = clamp(mix(ldr, ldr * ldr * (3.0 - 2.0 * ldr), 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+    ldr = clamp(mix(vec3<f32>(luma), ldr, 1.10), vec3<f32>(0.0), vec3<f32>(1.0));
+    ldr = mix(ldr, ldr * mix(vec3<f32>(0.95, 0.99, 1.06), vec3<f32>(1.05, 1.01, 0.95), smoothstep(0.14, 0.86, luma)), 0.34);
+    ldr = clamp(mix(ldr, ldr * ldr * (3.0 - 2.0 * ldr), 0.30), vec3<f32>(0.0), vec3<f32>(1.0));
+
+    // Fine film grain (luma-weighted, strongest in shadows / night) + 8-bit dither
+    let grain = (hash12(in.clip_pos.xy + vec2<f32>(fract(pp.misc.x * 7.31) * 311.0, fract(pp.misc.x * 3.17) * 173.0)) - 0.5);
+    ldr += vec3<f32>(grain) * (0.022 + 0.018 * pp.misc.y) * (1.0 - luma * 0.7);
     let dither = (interleaved_gradient_noise(in.clip_pos.xy) - 0.5) / 255.0;
     ldr = clamp(ldr + vec3<f32>(dither), vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(ldr, 1.0);

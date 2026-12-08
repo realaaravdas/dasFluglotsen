@@ -16,6 +16,19 @@ pub enum GroundVehicleKind {
     FireTruck,
     Ambulance,
     AirportShuttle,
+    CrewBuggy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum VehJob {
+    #[default]
+    Idle,
+    Going,
+    Working,
+    Coupling,
+    Pushing,
+    Releasing,
+    Returning,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +55,13 @@ pub struct GroundVehicle {
     pub dropped_bag_pos: Option<[f32; 3]>,
     pub state_timer_s: f32,
     pub patrol_idx: usize,
+    pub job: VehJob,
+    pub route: Vec<[f32; 2]>,
+    pub work_pos: [f32; 2],
+    pub work_hdg: f32,
+    pub bags: u32,
+    /// Trailing baggage carts: [x, z, heading]
+    pub carts: [[f32; 3]; 3],
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -60,6 +80,8 @@ pub enum PersonRole {
     RampMarshal,
     ParkJogger,
     KiteFlyer,
+    PushbackCrew,
+    Fueler,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,6 +94,9 @@ pub struct GroundPerson {
     pub walk_phase: f32,
     pub shirt_rgb: [f32; 3],
     pub active: bool,
+    pub owner: u32,
+    pub carrying: bool,
+    pub slot: u8,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -81,6 +106,7 @@ pub struct GroundOps {
     pub people: Vec<GroundPerson>,
     pub pending_bag_captions: Vec<String>,
     pub bags_rescued_delta: u32,
+    pub pushback_done: std::collections::HashSet<u32>,
 }
 
 impl GroundOps {
@@ -90,6 +116,7 @@ impl GroundOps {
         self.people.clear();
         self.pending_bag_captions.clear();
         self.bags_rescued_delta = 0;
+        self.pushback_done.clear();
 
         let mut vid = 1u32;
         let gates: Vec<_> = ap.gate_nodes().collect();
@@ -109,48 +136,80 @@ impl GroundOps {
             }
         }
 
-        let base = gates.first().map(|g| g.pos).unwrap_or([0.0, 0.0]);
-        let kinds = [
-            GroundVehicleKind::PushbackTug,
-            GroundVehicleKind::PushbackTug,
-            GroundVehicleKind::BaggageTractor,
-            GroundVehicleKind::BaggageTractor,
-            GroundVehicleKind::FuelTruck,
-            GroundVehicleKind::CargoLoader,
-            GroundVehicleKind::ToiletTruck,
-            GroundVehicleKind::StairTruck,
-            GroundVehicleKind::PaxBus,
-            GroundVehicleKind::DeIceTruck,
-            GroundVehicleKind::FireTruck,
-            GroundVehicleKind::Ambulance,
-        ];
+        let n_gates = gates.len().max(1);
+        let scale = |div: usize, lo: usize, hi: usize| (n_gates / div).clamp(lo, hi);
+        let mut fleet: Vec<GroundVehicleKind> = Vec::new();
+        for _ in 0..scale(8, 2, 8) { fleet.push(GroundVehicleKind::PushbackTug); }
+        for _ in 0..scale(6, 2, 10) { fleet.push(GroundVehicleKind::BaggageTractor); fleet.push(GroundVehicleKind::CargoLoader); }
+        for _ in 0..scale(10, 1, 5) { fleet.push(GroundVehicleKind::FuelTruck); }
+        fleet.extend([GroundVehicleKind::ToiletTruck, GroundVehicleKind::ToiletTruck, GroundVehicleKind::StairTruck, GroundVehicleKind::PaxBus, GroundVehicleKind::PaxBus]);
+        for _ in 0..scale(10, 2, 6) { fleet.push(GroundVehicleKind::CrewBuggy); }
+        fleet.extend([GroundVehicleKind::DeIceTruck, GroundVehicleKind::FireTruck, GroundVehicleKind::Ambulance]);
 
-        for (i, kind) in kinds.iter().enumerate() {
-            let offset_x = ((i as f32 % 4.0) - 1.5) * 42.0;
-            let offset_z = ((i as f32 / 4.0).floor() - 1.0) * 38.0;
-            let hp = [base[0] + offset_x, base[1] + offset_z];
+        let mut pid = 1u32;
+        let mut hand_slots: Vec<(u32, usize)> = Vec::new();
+        for (i, kind) in fleet.iter().enumerate() {
+            // depots are spread over the apron: each vehicle parks behind a different stand
+            let g = gates.get((i * 7 + i / 3) * n_gates / (fleet.len() * 7 / 2 + 1) % n_gates).copied();
+            let (gp, gh) = g.map(|g| (g.pos, g.heading_deg)).unwrap_or(([0.0, 0.0], 0.0));
+            let hr = gh.to_radians();
+            let slot = (i % 5) as f32 - 2.0;
+            let hp = [
+                gp[0] - hr.sin() * 62.0 + hr.cos() * slot * 5.5,
+                gp[1] + hr.cos() * 62.0 + hr.sin() * slot * 5.5,
+            ];
             self.vehicles.push(GroundVehicle {
                 id: vid,
                 kind: *kind,
                 pos: [hp[0], 0.0, hp[1]],
-                heading_deg: rng.gen_range(0.0..360.0),
+                heading_deg: (gh + 180.0 + rng.gen_range(-6.0..6.0)) % 360.0,
                 speed_mps: 0.0,
                 target_pos: hp,
                 home_pos: hp,
                 assigned_aircraft_id: None,
                 lift_height_m: 0.0,
-                beacon_on: matches!(kind, GroundVehicleKind::BaggageTractor | GroundVehicleKind::DeIceTruck),
+                beacon_on: false,
                 active_spray: false,
                 baggage_state: BaggageState::Patrolling,
                 dropped_bag_pos: None,
-                state_timer_s: rng.gen_range(4.0..18.0),
-                patrol_idx: i % gates.len().max(1),
+                state_timer_s: rng.gen_range(2.0..9.0),
+                patrol_idx: i % n_gates,
+                job: VehJob::Idle,
+                route: Vec::new(),
+                work_pos: hp,
+                work_hdg: 0.0,
+                bags: 0,
+                carts: [[hp[0], hp[1], 0.0]; 3],
             });
+            if *kind == GroundVehicleKind::BaggageTractor {
+                hand_slots.push((vid, 2));
+            }
+            if *kind == GroundVehicleKind::PushbackTug {
+                hand_slots.push((vid, 1));
+            }
             vid += 1;
+        }
+        for (owner, n) in hand_slots {
+            let is_tug = self.vehicles.iter().find(|v| v.id == owner).map(|v| v.kind == GroundVehicleKind::PushbackTug).unwrap_or(false);
+            for k in 0..n {
+                self.people.push(GroundPerson {
+                    id: pid,
+                    role: if is_tug { PersonRole::PushbackCrew } else { PersonRole::BaggageHandler },
+                    pos: [0.0, 0.0, 0.0],
+                    target: [0.0, 0.0],
+                    heading_deg: 0.0,
+                    walk_phase: k as f32 * 3.5,
+                    shirt_rgb: if is_tug { [0.95, 0.45, 0.08] } else { [0.96, 0.82, 0.12] },
+                    active: false,
+                    owner,
+                    carrying: false,
+                    slot: k as u8,
+                });
+                pid += 1;
+            }
         }
 
         // Airport Ramp Marshals & Passengers
-        let mut pid = 1u32;
         for (i, g) in gates.iter().enumerate() {
             self.people.push(GroundPerson {
                 id: pid,
@@ -160,7 +219,10 @@ impl GroundOps {
                 heading_deg: g.heading_deg,
                 walk_phase: i as f32 * 0.9,
                 shirt_rgb: [0.95, 0.85, 0.10],
-                active: true,
+                active: false,
+                owner: i as u32 + 1,
+                carrying: false,
+                slot: 0,
             });
             pid += 1;
 
@@ -175,6 +237,9 @@ impl GroundOps {
                         walk_phase: j as f32,
                         shirt_rgb: [0.22 + (j as f32 * 0.15), 0.35, 0.72],
                         active: false,
+                        owner: 0,
+                        carrying: false,
+                        slot: 0,
                     });
                     pid += 1;
                 }
@@ -200,6 +265,9 @@ impl GroundOps {
                     walk_phase: i as f32,
                     shirt_rgb: [0.92, 0.32, 0.24],
                     active: true,
+                    owner: 0,
+                    carrying: false,
+                    slot: 0,
                 });
                 pid += 1;
             }
@@ -239,10 +307,6 @@ impl GroundOps {
             .iter()
             .filter(|a| matches!(a.phase, FlightPhase::AtGateTurnaround))
             .collect();
-        let pushing_ac: Vec<&Aircraft> = aircraft
-            .iter()
-            .filter(|a| matches!(a.phase, FlightPhase::Pushback))
-            .collect();
         let deicing_ac: Vec<&Aircraft> = aircraft
             .iter()
             .filter(|a| matches!(a.phase, FlightPhase::DeIcing))
@@ -251,22 +315,77 @@ impl GroundOps {
             .iter()
             .find(|a| a.emergency != crate::sim::aircraft::EmergencyKind::None && a.pos[1] < 60.0);
 
+        // ---- Dispatch: release crews of departed aircraft, assign idle vehicles to parked aircraft ----
+        let crew_v = 9.0 * crew_speed_mult;
         for v in &mut self.vehicles {
-            v.active_spray = false;
-            match v.kind {
-                GroundVehicleKind::PushbackTug => {
-                    if let Some(ac) = pushing_ac.first() {
-                        let rad = ac.heading_deg.to_radians();
-                        let nose = [ac.pos[0] + rad.sin() * 19.0, ac.pos[2] - rad.cos() * 19.0];
-                        v.target_pos = nose;
-                        v.beacon_on = true;
-                        drive_vehicle_towards(v, 9.5 * crew_speed_mult, dt);
-                    } else {
-                        v.target_pos = v.home_pos;
-                        v.beacon_on = false;
-                        drive_vehicle_towards(v, 7.0, dt);
+            if let Some(id) = v.assigned_aircraft_id {
+                let ac = aircraft.iter().find(|a| a.id == id);
+                let keep = match (v.kind, ac) {
+                    (_, None) => false,
+                    (GroundVehicleKind::PushbackTug, Some(a)) => {
+                        matches!(a.phase, FlightPhase::Pushback) || (matches!(a.phase, FlightPhase::AtGateTurnaround) && a.turnaround_timer_s < 34.0)
+                    }
+                    (_, Some(a)) => matches!(a.phase, FlightPhase::AtGateTurnaround),
+                };
+                let tug_busy = matches!(v.job, VehJob::Coupling | VehJob::Pushing | VehJob::Releasing);
+                if !keep && !tug_busy {
+                    v.assigned_aircraft_id = None;
+                    v.job = VehJob::Returning;
+                    v.route = plan_route(ap, [v.pos[0], v.pos[2]], v.home_pos);
+                    v.bags = 0;
+                }
+            }
+        }
+        for ac in aircraft {
+            let at_gate = matches!(ac.phase, FlightPhase::AtGateTurnaround);
+            let pushing = matches!(ac.phase, FlightPhase::Pushback);
+            if !at_gate && !pushing {
+                continue;
+            }
+            let remote = ap.taxi_nodes.iter().any(|n| n.id == ac.assigned_gate_id && n.kind == TaxiNodeKind::RemoteStand);
+            let mut needs: Vec<GroundVehicleKind> = Vec::new();
+            if at_gate {
+                needs.extend([GroundVehicleKind::BaggageTractor, GroundVehicleKind::CargoLoader, GroundVehicleKind::FuelTruck]);
+                if ac.turnaround_timer_s > 14.0 {
+                    needs.push(GroundVehicleKind::ToiletTruck);
+                }
+                if remote {
+                    needs.extend([GroundVehicleKind::StairTruck, GroundVehicleKind::PaxBus]);
+                }
+            }
+            if pushing || (at_gate && ac.turnaround_timer_s < 30.0) {
+                needs.push(GroundVehicleKind::PushbackTug);
+            }
+            for kind in needs {
+                if self.vehicles.iter().any(|v| v.kind == kind && v.assigned_aircraft_id == Some(ac.id)) {
+                    continue;
+                }
+                let (spot, hdg) = work_spot(ac, kind);
+                let best = self
+                    .vehicles
+                    .iter_mut()
+                    .filter(|v| v.kind == kind && v.assigned_aircraft_id.is_none() && matches!(v.job, VehJob::Idle | VehJob::Returning))
+                    .min_by(|a, b| dist2d([a.pos[0], a.pos[2]], spot).partial_cmp(&dist2d([b.pos[0], b.pos[2]], spot)).unwrap_or(std::cmp::Ordering::Equal));
+                if let Some(v) = best {
+                    v.assigned_aircraft_id = Some(ac.id);
+                    v.work_pos = spot;
+                    v.work_hdg = hdg;
+                    v.route = plan_route(ap, [v.pos[0], v.pos[2]], spot);
+                    v.job = VehJob::Going;
+                    v.beacon_on = true;
+                    v.state_timer_s = 0.0;
+                    if kind == GroundVehicleKind::BaggageTractor {
+                        v.bags = if ac.aircraft_type.length_m() > 55.0 { 36 } else { 22 };
                     }
                 }
+            }
+        }
+        self.pushback_done.retain(|id| aircraft.iter().any(|a| a.id == *id));
+
+        for v in &mut self.vehicles {
+            v.active_spray = false;
+            let asg = v.assigned_aircraft_id.and_then(|id| aircraft.iter().find(|a| a.id == id));
+            match v.kind {
                 GroundVehicleKind::DeIceTruck => {
                     if let Some(ac) = deicing_ac.first() {
                         v.target_pos = [ac.pos[0] + 18.0, ac.pos[2] + 12.0];
@@ -297,88 +416,228 @@ impl GroundOps {
                         drive_vehicle_towards(v, 10.0, dt);
                     }
                 }
-                GroundVehicleKind::BaggageTractor => {
-                    match v.baggage_state {
-                        BaggageState::Patrolling => {
-                            if !gates.is_empty() {
-                                let tgt = gates[v.patrol_idx % gates.len()].pos;
-                                v.target_pos = [tgt[0] - 20.0, tgt[1] + 16.0];
-                                drive_vehicle_towards(v, 9.0 * crew_speed_mult, dt);
-                                if dist2d([v.pos[0], v.pos[2]], v.target_pos) < 8.0 {
-                                    v.patrol_idx = (v.patrol_idx + 1) % gates.len();
-                                }
-                            }
-                            v.state_timer_s -= dt;
-                            if v.state_timer_s <= 0.0 {
-                                if rng.gen_bool(0.38) {
-                                    // Drop a suitcase behind the cart!
-                                    let rad = v.heading_deg.to_radians();
-                                    v.dropped_bag_pos = Some([
-                                        v.pos[0] - rad.sin() * 9.5,
-                                        0.35,
-                                        v.pos[2] + rad.cos() * 9.5,
-                                    ]);
-                                    v.baggage_state = BaggageState::StoppedForDroppedBag;
-                                    v.state_timer_s = 2.0;
-                                    self.pending_bag_captions.push(
-                                        "Ramp Baggage #2: Whoa, hold up! Suitcase bounced off the cart — hopping out to grab it!".to_string(),
-                                    );
-                                } else {
-                                    v.state_timer_s = rng.gen_range(12.0..24.0);
-                                }
-                            }
-                        }
-                        BaggageState::StoppedForDroppedBag => {
-                            v.speed_mps = 0.0;
-                            v.state_timer_s -= dt;
-                            if v.state_timer_s <= 0.0 {
-                                v.baggage_state = BaggageState::WorkerRetrieving;
-                                v.state_timer_s = 4.2;
-                            }
-                        }
-                        BaggageState::WorkerRetrieving => {
-                            v.speed_mps = 0.0;
-                            v.state_timer_s -= dt;
-                            if v.state_timer_s <= 0.0 {
-                                v.dropped_bag_pos = None;
-                                v.baggage_state = BaggageState::Patrolling;
-                                v.state_timer_s = rng.gen_range(18.0..32.0);
-                                self.bags_rescued_delta += 1;
-                                self.pending_bag_captions.push(
-                                    "Ramp Baggage #2: Dropped bag secured back on the cart! Rolling again.".to_string(),
-                                );
-                            }
-                        }
-                    }
-                }
-                GroundVehicleKind::FuelTruck
-                | GroundVehicleKind::CargoLoader
-                | GroundVehicleKind::ToiletTruck
-                | GroundVehicleKind::StairTruck
-                | GroundVehicleKind::PaxBus => {
-                    if let Some(ac) = parked_ac.first() {
-                        let offset = match v.kind {
-                            GroundVehicleKind::FuelTruck => [-18.0, -14.0],
-                            GroundVehicleKind::CargoLoader => [16.0, 14.0],
-                            GroundVehicleKind::ToiletTruck => [-12.0, 22.0],
-                            GroundVehicleKind::StairTruck => [-14.0, -4.0],
-                            GroundVehicleKind::PaxBus => [-28.0, 6.0],
-                            _ => [15.0, 15.0],
-                        };
-                        v.target_pos = [ac.pos[0] + offset[0], ac.pos[2] + offset[1]];
-                        drive_vehicle_towards(v, 9.5 * crew_speed_mult, dt);
-                        if matches!(v.kind, GroundVehicleKind::CargoLoader | GroundVehicleKind::StairTruck)
-                            && dist2d([v.pos[0], v.pos[2]], v.target_pos) < 8.0
-                        {
-                            v.lift_height_m = (v.lift_height_m + 1.8 * dt).min(3.8);
-                        }
-                    } else {
-                        v.lift_height_m = (v.lift_height_m - 2.0 * dt).max(0.0);
-                        v.target_pos = v.home_pos;
-                        drive_vehicle_towards(v, 7.5, dt);
-                    }
-                }
                 GroundVehicleKind::AirportShuttle => {}
+                GroundVehicleKind::CrewBuggy => {
+                    match v.job {
+                        VehJob::Idle | VehJob::Returning => {
+                            v.state_timer_s -= dt;
+                            v.speed_mps = 0.0;
+                            if v.state_timer_s <= 0.0 && !gates.is_empty() {
+                                let g = gates[rng.gen_range(0..gates.len())];
+                                let hr = g.heading_deg.to_radians();
+                                let tgt = [g.pos[0] - hr.sin() * 26.0 + hr.cos() * 9.0, g.pos[1] + hr.cos() * 26.0 + hr.sin() * 9.0];
+                                v.route = plan_route(ap, [v.pos[0], v.pos[2]], tgt);
+                                v.work_pos = tgt;
+                                v.job = VehJob::Going;
+                                v.beacon_on = false;
+                            }
+                        }
+                        VehJob::Going => {
+                            if follow_route(v, 6.5 * crew_speed_mult, dt) {
+                                v.job = VehJob::Working;
+                                v.state_timer_s = rng.gen_range(5.0..13.0);
+                            }
+                        }
+                        _ => {
+                            v.speed_mps = 0.0;
+                            v.state_timer_s -= dt;
+                            if v.state_timer_s <= 0.0 {
+                                v.job = VehJob::Idle;
+                                v.state_timer_s = rng.gen_range(0.5..4.0);
+                            }
+                        }
+                    }
+                }
+                GroundVehicleKind::PushbackTug => {
+                    let nose_of = |a: &Aircraft| {
+                        let f = unit_fwd(a.heading_deg);
+                        let d = a.aircraft_type.length_m() * 0.5 + 3.6;
+                        [a.pos[0] + f[0] * d, a.pos[2] + f[1] * d]
+                    };
+                    match (v.job, asg) {
+                        (VehJob::Going, Some(a)) => {
+                            v.work_pos = nose_of(a);
+                            v.work_hdg = (a.heading_deg + 180.0) % 360.0;
+                            if follow_route(v, crew_v, dt) {
+                                v.job = VehJob::Working;
+                            }
+                        }
+                        (VehJob::Working, Some(a)) => {
+                            v.heading_deg = lerp_angle_deg(v.heading_deg, v.work_hdg, dt * 3.0);
+                            v.speed_mps = 0.0;
+                            if matches!(a.phase, FlightPhase::Pushback) && dist2d([v.pos[0], v.pos[2]], nose_of(a)) < 5.0 {
+                                v.job = VehJob::Coupling;
+                                v.state_timer_s = 4.0;
+                            }
+                        }
+                        (VehJob::Coupling, Some(a)) => {
+                            // creep up to the nose gear and connect the tow bar
+                            let n = nose_of(a);
+                            v.pos[0] += (n[0] - v.pos[0]) * (dt * 1.5).min(1.0);
+                            v.pos[2] += (n[1] - v.pos[2]) * (dt * 1.5).min(1.0);
+                            v.heading_deg = lerp_angle_deg(v.heading_deg, (a.heading_deg + 180.0) % 360.0, dt * 4.0);
+                            v.state_timer_s -= dt * crew_speed_mult;
+                            if v.state_timer_s <= 0.0 {
+                                v.job = VehJob::Pushing;
+                                v.work_pos = [a.pos[0], a.pos[2]];
+                            }
+                        }
+                        (VehJob::Pushing, Some(a)) => {
+                            let n = nose_of(a);
+                            v.pos[0] = n[0];
+                            v.pos[2] = n[1];
+                            v.heading_deg = (a.heading_deg + 180.0) % 360.0;
+                            let d = dist2d([a.pos[0], a.pos[2]], v.work_pos);
+                            v.speed_mps = push_speed(d);
+                            if d >= PUSH_DISTANCE_M {
+                                v.job = VehJob::Releasing;
+                                v.state_timer_s = 3.5;
+                                v.speed_mps = 0.0;
+                            }
+                        }
+                        (VehJob::Releasing, _) => {
+                            v.speed_mps = 0.0;
+                            v.state_timer_s -= dt * crew_speed_mult;
+                            if v.state_timer_s <= 0.0 {
+                                if let Some(id) = v.assigned_aircraft_id {
+                                    self.pushback_done.insert(id);
+                                }
+                                v.assigned_aircraft_id = None;
+                                v.job = VehJob::Returning;
+                                v.route = plan_route(ap, [v.pos[0], v.pos[2]], v.home_pos);
+                            }
+                        }
+                        (VehJob::Returning, _) => {
+                            if follow_route(v, 8.5, dt) {
+                                v.job = VehJob::Idle;
+                                v.beacon_on = false;
+                            }
+                        }
+                        (VehJob::Going | VehJob::Working | VehJob::Coupling | VehJob::Pushing, None) => {
+                            v.job = VehJob::Returning;
+                            v.assigned_aircraft_id = None;
+                            v.route = plan_route(ap, [v.pos[0], v.pos[2]], v.home_pos);
+                        }
+                        _ => {
+                            v.speed_mps = 0.0;
+                        }
+                    }
+                }
+                // Ramp service fleet: drive the real taxi graph to the aircraft, dock, work, then drive home
+                _ => {
+                    match v.job {
+                        VehJob::Going => {
+                            if follow_route(v, crew_v, dt) {
+                                v.job = VehJob::Working;
+                            }
+                        }
+                        VehJob::Working => {
+                            v.speed_mps = 0.0;
+                            v.heading_deg = lerp_angle_deg(v.heading_deg, v.work_hdg, dt * 2.5);
+                            if matches!(v.kind, GroundVehicleKind::CargoLoader | GroundVehicleKind::StairTruck) {
+                                let max = if v.kind == GroundVehicleKind::CargoLoader { 2.9 } else { 3.2 };
+                                v.lift_height_m = (v.lift_height_m + 1.4 * dt).min(max);
+                            }
+                            if v.kind == GroundVehicleKind::BaggageTractor && v.bags == 0 {
+                                v.state_timer_s += dt;
+                            }
+                        }
+                        VehJob::Returning => {
+                            v.lift_height_m = (v.lift_height_m - 1.6 * dt).max(0.0);
+                            if follow_route(v, 7.5, dt) {
+                                v.job = VehJob::Idle;
+                                v.beacon_on = false;
+                            }
+                        }
+                        _ => {
+                            v.speed_mps = 0.0;
+                            v.lift_height_m = (v.lift_height_m - 1.6 * dt).max(0.0);
+                        }
+                    }
+                    if v.kind == GroundVehicleKind::BaggageTractor {
+                        // trailing carts articulate behind the tractor
+                        let mut lead = [v.pos[0], v.pos[2]];
+                        for c in v.carts.iter_mut() {
+                            let dx = lead[0] - c[0];
+                            let dz = lead[1] - c[1];
+                            let d = (dx * dx + dz * dz).sqrt().max(0.001);
+                            let hitch = 3.9;
+                            c[0] = lead[0] - dx / d * hitch;
+                            c[1] = lead[1] - dz / d * hitch;
+                            c[2] = dx.atan2(-dz).to_degrees();
+                            lead = [c[0], c[1]];
+                        }
+                    }
+                }
+            }
+        }
+
+        // Baggage handlers shuttle suitcases from the cart train onto the loader belt; pushback crew walk beside the tug
+        let snapshot: Vec<GroundVehicle> = self.vehicles.clone();
+        for p in &mut self.people {
+            match p.role {
+                PersonRole::BaggageHandler => {
+                    let Some(tr) = snapshot.iter().find(|v| v.id == p.owner) else { continue };
+                    let loader = tr
+                        .assigned_aircraft_id
+                        .and_then(|id| snapshot.iter().find(|v| v.kind == GroundVehicleKind::CargoLoader && v.assigned_aircraft_id == Some(id) && v.job == VehJob::Working));
+                    let working = tr.job == VehJob::Working && tr.bags > 0 && loader.is_some();
+                    p.active = working;
+                    if !working {
+                        p.carrying = false;
+                        continue;
+                    }
+                    let l = loader.unwrap();
+                    let cyc = 8.0;
+                    p.walk_phase += dt * crew_speed_mult;
+                    let u = ((p.walk_phase / cyc) + p.slot as f32 * 0.5).fract();
+                    let lr = l.heading_deg.to_radians();
+                    let foot = [l.pos[0] - lr.sin() * 2.6 + lr.cos() * 0.0, l.pos[2] + lr.cos() * 2.6];
+                    let cart = &tr.carts[0];
+                    let cart_pt = [cart[0] + (unit_rgt(tr.heading_deg)[0]) * -1.6, cart[1] + unit_rgt(tr.heading_deg)[1] * -1.6];
+                    let (from, to, s) = if u < 0.12 {
+                        (cart_pt, cart_pt, 0.0)
+                    } else if u < 0.52 {
+                        (cart_pt, foot, (u - 0.12) / 0.40)
+                    } else if u < 0.62 {
+                        (foot, foot, 1.0)
+                    } else {
+                        (foot, cart_pt, (u - 0.62) / 0.38)
+                    };
+                    let se = s * s * (3.0 - 2.0 * s);
+                    p.pos[0] = from[0] + (to[0] - from[0]) * se;
+                    p.pos[2] = from[1] + (to[1] - from[1]) * se;
+                    p.carrying = u >= 0.12 && u < 0.58;
+                    let moving = (u >= 0.12 && u < 0.52) || u >= 0.62;
+                    if moving {
+                        p.heading_deg = heading_to([from[0], from[1]], [to[0], to[1]]);
+                    } else {
+                        p.heading_deg = heading_to([p.pos[0], p.pos[2]], [l.pos[0], l.pos[2]]);
+                    }
+                    if !moving {
+                        // keep the walk cycle still
+                    }
+                    p.target = to;
+                    if u > 0.58 && u < 0.58 + dt / cyc * 1.5 + 0.0001 {
+                        if let Some(tv) = self.vehicles.iter_mut().find(|v| v.id == p.owner) {
+                            tv.bags = tv.bags.saturating_sub(1);
+                        }
+                    }
+                }
+                PersonRole::PushbackCrew => {
+                    let Some(tug) = snapshot.iter().find(|v| v.id == p.owner) else { continue };
+                    let on = matches!(tug.job, VehJob::Coupling | VehJob::Pushing | VehJob::Releasing);
+                    p.active = on;
+                    if on {
+                        let r = unit_rgt(tug.heading_deg);
+                        let f = unit_fwd(tug.heading_deg);
+                        p.pos[0] = tug.pos[0] + r[0] * 3.4 + f[0] * 1.5;
+                        p.pos[2] = tug.pos[2] + r[1] * 3.4 + f[1] * 1.5;
+                        p.heading_deg = tug.heading_deg;
+                        p.walk_phase += tug.speed_mps.max(0.3) * dt * 2.8;
+                    }
+                }
+                _ => {}
             }
         }
 
@@ -397,6 +656,8 @@ impl GroundOps {
                     }
                 }
                 PersonRole::RampMarshal => {
+                    let gid = gates.get((p.owner as usize).saturating_sub(1)).map(|g| g.id);
+                    p.active = gid.map(|id| parked_ac.iter().any(|a| a.assigned_gate_id == id)).unwrap_or(false);
                     p.walk_phase += dt * 4.5;
                 }
                 PersonRole::ParkJogger | PersonRole::KiteFlyer => {
@@ -417,7 +678,7 @@ impl GroundOps {
                         ];
                     }
                 }
-                PersonRole::BaggageHandler => {}
+                _ => {}
             }
         }
     }
@@ -455,4 +716,101 @@ fn step_person<R: Rng>(p: &mut GroundPerson, speed: f32, dt: f32, rng: &mut R) {
     p.pos[0] += rad.sin() * speed * dt;
     p.pos[2] -= rad.cos() * speed * dt;
     p.walk_phase += dt * speed * 2.8;
+}
+
+pub const PUSH_DISTANCE_M: f32 = 30.0;
+
+pub fn push_speed(d: f32) -> f32 {
+    (0.45 + d * 0.32).min((PUSH_DISTANCE_M - d) * 0.6 + 0.35).clamp(0.35, 2.7)
+}
+
+pub fn unit_fwd(h: f32) -> [f32; 2] {
+    let r = h.to_radians();
+    [r.sin(), -r.cos()]
+}
+
+pub fn unit_rgt(h: f32) -> [f32; 2] {
+    let r = h.to_radians();
+    [r.cos(), r.sin()]
+}
+
+/// Where a service vehicle parks relative to a stationary aircraft (world x/z + heading).
+fn work_spot(ac: &Aircraft, kind: GroundVehicleKind) -> ([f32; 2], f32) {
+    let f = unit_fwd(ac.heading_deg);
+    let r = unit_rgt(ac.heading_deg);
+    let l = ac.aircraft_type.length_m();
+    let span = ac.aircraft_type.wingspan_m();
+    let h = ac.heading_deg;
+    let at = |along: f32, side: f32| [ac.pos[0] + f[0] * along + r[0] * side, ac.pos[2] + f[1] * along + r[1] * side];
+    match kind {
+        GroundVehicleKind::CargoLoader => (at(-l * 0.16, l * 0.048 + 5.4), (h + 270.0) % 360.0),
+        GroundVehicleKind::BaggageTractor => (at(-l * 0.16 + 9.5, l * 0.048 + 12.5), h),
+        GroundVehicleKind::FuelTruck => (at(-l * 0.02, (span * 0.21).max(9.0) + 4.0), (h + 180.0) % 360.0),
+        GroundVehicleKind::ToiletTruck => (at(-l * 0.36, -(l * 0.05 + 4.8)), (h + 90.0) % 360.0),
+        GroundVehicleKind::StairTruck => (at(l * 0.2, -(l * 0.048 + 3.6)), (h + 90.0) % 360.0),
+        GroundVehicleKind::PaxBus => (at(l * 0.04, -(l * 0.05 + 12.0)), h),
+        _ => (at(l * 0.5 + 3.6, 0.0), (h + 180.0) % 360.0),
+    }
+}
+
+/// Route along the real taxi graph from `from` to `to`, finishing with a straight leg to the exact spot.
+pub fn plan_route(ap: &AirportDef, from: [f32; 2], to: [f32; 2]) -> Vec<[f32; 2]> {
+    use crate::sim::aircraft::{find_taxi_path, nearest_node_id};
+    if dist2d(from, to) < 60.0 {
+        return vec![to];
+    }
+    let a = nearest_node_id(ap, from, None);
+    let b = nearest_node_id(ap, to, None);
+    let path = find_taxi_path(ap, &a, &b);
+    let mut out: Vec<[f32; 2]> = Vec::with_capacity(path.len() + 1);
+    for id in &path {
+        if let Some(n) = ap.taxi_nodes.iter().find(|n| n.id == id.as_str()) {
+            let p = n.pos;
+            if out.last().map(|l| dist2d(*l, p) > 10.0).unwrap_or(true) {
+                out.push(p);
+            }
+        }
+    }
+    // never double back to a node behind the start
+    while out.len() > 1 && dist2d(from, out[1]) < dist2d(out[0], out[1]) {
+        out.remove(0);
+    }
+    if out.len() > 80 {
+        out.drain(..out.len() - 80);
+    }
+    out.push(to);
+    out
+}
+
+/// Advance along the planned route; returns true on arrival at the final point.
+fn follow_route(v: &mut GroundVehicle, max_speed: f32, dt: f32) -> bool {
+    let cur = [v.pos[0], v.pos[2]];
+    let Some(&wp) = v.route.first() else {
+        v.speed_mps = 0.0;
+        return true;
+    };
+    let last = v.route.len() == 1;
+    let d = dist2d(cur, wp);
+    if (last && d < 0.8) || (!last && d < 7.0) {
+        if last {
+            v.route.clear();
+            v.speed_mps = 0.0;
+            return true;
+        }
+        v.route.remove(0);
+        return false;
+    }
+    let desired = heading_to(cur, wp);
+    let diff = ((desired - v.heading_deg + 540.0) % 360.0 - 180.0).abs();
+    v.heading_deg = lerp_angle_deg(v.heading_deg, desired, dt * 3.2);
+    let mut spd = max_speed;
+    if last {
+        spd = spd.min(0.8 + d * 0.9);
+    }
+    spd *= (1.0 - diff / 140.0).clamp(0.25, 1.0);
+    v.speed_mps = spd;
+    let r = v.heading_deg.to_radians();
+    v.pos[0] += r.sin() * spd * dt;
+    v.pos[2] -= r.cos() * spd * dt;
+    false
 }

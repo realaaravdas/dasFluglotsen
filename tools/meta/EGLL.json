@@ -1,0 +1,36 @@
+{
+  "city": "London",
+  "country": "United Kingdom",
+  "description": "Europe's busiest dual-runway powerhouse with Terminal 5's undulating wave roof, central Terminals 2 & 3, and continuous heavy widebody waves.",
+  "difficulty": 5,
+  "elevation_ft": 83,
+  "famous_for": "Dual parallel runways 27L/R + Terminal 5 & 87m Central Tower",
+  "iata": "LHR",
+  "latitude_deg": 51.470001220703125,
+  "legacy_runways": [
+    {
+      "curved": false,
+      "ils": true,
+      "name": "27R/09L",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "27L/09R",
+      "steep": 3.0
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 87.0,
+      "name": "Heathrow Visual Control Room",
+      "x": 80.0,
+      "z": -30.0
+    }
+  ],
+  "name": "London Heathrow Airport",
+  "region": "UK",
+  "special_feature": "SimultaneousParallel",
+  "unlock_cost": 1900
+}

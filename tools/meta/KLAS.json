@@ -1,0 +1,42 @@
+{
+  "city": "Las Vegas, NV",
+  "country": "United States",
+  "description": "Desert oasis right beside the Las Vegas Strip. Crossing parallel runway pairs with hot-and-high density-altitude departures.",
+  "difficulty": 3,
+  "elevation_ft": 2181,
+  "famous_for": "Las Vegas Strip skyline right off Runway 26L/R",
+  "iata": "LAS",
+  "latitude_deg": 36.08399963378906,
+  "legacy_runways": [
+    {
+      "curved": false,
+      "ils": true,
+      "name": "26L/08R",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "26R/08L",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "19R/01L",
+      "steep": 3.0
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 107.0,
+      "name": "Las Vegas Tower",
+      "x": 20.0,
+      "z": -240.0
+    }
+  ],
+  "name": "Harry Reid International Airport",
+  "region": "US",
+  "special_feature": "IntersectingRunways",
+  "unlock_cost": 700
+}

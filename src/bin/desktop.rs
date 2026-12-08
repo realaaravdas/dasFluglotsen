@@ -84,6 +84,19 @@ impl DesktopApp {
             });
             sim.start_freeform(&icao, Some(hour), weather);
         }
+        let mut ui_state = DesktopUiState::default();
+        if let Ok(g) = std::env::var("DFL_GLOBE") {
+            let v: Vec<f32> = g.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            if v.len() >= 3 {
+                ui_state.globe.lat = v[0];
+                ui_state.globe.lon = v[1];
+                ui_state.globe.dist = v[2];
+            }
+            if let Ok(i) = std::env::var("DFL_SELECT") {
+                ui_state.globe.selected = i.parse().ok();
+                ui_state.landing_tab = das_fluglotsen::desktop_ui::LandingTab::Freeform;
+            }
+        }
         let now = Instant::now();
         Self {
             smoke_test,
@@ -95,7 +108,7 @@ impl DesktopApp {
             egui_state: None,
             egui_renderer: None,
             sim,
-            ui_state: DesktopUiState::default(),
+            ui_state,
             keys: HashSet::new(),
             dragging: false,
             last_cursor: None,
@@ -209,10 +222,8 @@ impl DesktopApp {
         let textures_delta = full_output.textures_delta;
         let elapsed = (now - self.start_time).as_secs_f32();
 
-        renderer.render_with_overlay(
-            &self.sim,
-            elapsed,
-            |device, queue, encoder, target_view, _format, width, height| {
+        let use_globe = self.sim.state.mode == GameMode::Landing || self.ui_state.globe_open;
+        let overlay = |device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, target_view: &wgpu::TextureView, _format: wgpu::TextureFormat, width: u32, height: u32| {
                 let screen_desc = egui_wgpu::ScreenDescriptor {
                     size_in_pixels: [width.max(1), height.max(1)],
                     pixels_per_point: full_output.pixels_per_point,
@@ -255,8 +266,20 @@ impl DesktopApp {
                 for id in &textures_delta.free {
                     egui_renderer.free_texture(id);
                 }
-            },
-        );
+        };
+        if use_globe {
+            let pins: Vec<([f32; 3], bool)> = das_fluglotsen::data::airports::all_airports()
+                .iter()
+                .map(|a| {
+                    let (la, lo) = das_fluglotsen::render::globe::latlon_of(a.icao).unwrap_or((0.0, 0.0));
+                    let d = das_fluglotsen::render::globe::dir_of(la, lo);
+                    ([d.x, d.y, d.z], self.sim.state.profile.unlocked_airports.contains(a.icao) && self.sim.state.mode != GameMode::Landing)
+                })
+                .collect();
+            renderer.render_globe(&self.ui_state.globe, &pins, elapsed, overlay);
+        } else {
+            renderer.render_with_overlay(&self.sim, elapsed, overlay);
+        }
 
         if let Some(n) = self.shoot_frames {
             self.smoke_frames += 1;

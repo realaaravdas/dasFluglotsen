@@ -1,0 +1,42 @@
+{
+  "city": "Stockholm",
+  "country": "Sweden",
+  "description": "Sweden's premier Nordic gateway featuring three runways, SkyCity arch, and intense winter de-icing operations.",
+  "difficulty": 3,
+  "elevation_ft": 137,
+  "famous_for": "Nordic de-icing ops & 83m sculpted Arlanda Control Tower",
+  "iata": "ARN",
+  "latitude_deg": 59.64979934692383,
+  "legacy_runways": [
+    {
+      "curved": false,
+      "ils": true,
+      "name": "01L/19R",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "01R/19L",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "08/26",
+      "steep": 3.0
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 83.0,
+      "name": "Arlanda Sculpted Tower",
+      "x": 160.0,
+      "z": -20.0
+    }
+  ],
+  "name": "Stockholm Arlanda Airport",
+  "region": "Sweden",
+  "special_feature": "SuperHub",
+  "unlock_cost": 850
+}

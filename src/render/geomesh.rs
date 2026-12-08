@@ -207,6 +207,129 @@ fn extrude(walls: &mut Acc, roof: &mut Acc, pts: &[[f32; 2]], y0: f32, y1: f32, 
     fan_flat(roof, pts, y1, 0.08);
 }
 
+fn hash2(x: f32, z: f32) -> f32 {
+    ((x * 12.9898 + z * 78.233).sin() * 43758.5453).fract().abs()
+}
+
+fn add_box(acc: &mut Acc, c: [f32; 3], sx: f32, sy: f32, sz: f32, yaw_deg: f32) {
+    let (s, co) = yaw_deg.to_radians().sin_cos();
+    let rot = |x: f32, z: f32| [c[0] + x * co - z * s, c[2] + x * s + z * co];
+    let (hx, hz) = (sx * 0.5, sz * 0.5);
+    let (y0, y1) = (c[1], c[1] + sy);
+    let corners = [rot(-hx, -hz), rot(hx, -hz), rot(hx, hz), rot(-hx, hz)];
+    for i in 0..4 {
+        let (a, b) = (corners[i], corners[(i + 1) % 4]);
+        let n = Vec3::new(b[1] - a[1], 0.0, -(b[0] - a[0])).normalize_or_zero();
+        acc.quad([[a[0], y0, a[1]], [b[0], y0, b[1]], [b[0], y1, b[1]], [a[0], y1, a[1]]], [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]], n);
+    }
+    acc.quad([[corners[0][0], y1, corners[0][1]], [corners[1][0], y1, corners[1][1]], [corners[2][0], y1, corners[2][1]], [corners[3][0], y1, corners[3][1]]], [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], Vec3::Y);
+}
+
+/// Low-poly canopy: apex, two rings, bottom apex with smooth radial normals.
+fn add_blob(acc: &mut Acc, c: [f32; 3], rx: f32, ry: f32, seed: f32) {
+    const SEG: usize = 7;
+    let rot = seed * std::f32::consts::TAU;
+    let ring = |y: f32, r: f32, k: usize| -> [f32; 3] {
+        let a = rot + k as f32 / SEG as f32 * std::f32::consts::TAU;
+        [c[0] + a.cos() * r, y, c[2] + a.sin() * r]
+    };
+    let top = [c[0], c[1] + ry, c[2]];
+    let bot = [c[0], c[1] - ry * 0.55, c[2]];
+    let vtx = |p: [f32; 3]| {
+        let n = Vec3::new(p[0] - c[0], (p[1] - c[1]) * 0.8, p[2] - c[2]).normalize_or_zero();
+        Vertex { pos: p, normal: n.to_array(), uv: [p[0] * 0.3, p[2] * 0.3] }
+    };
+    for k in 0..SEG {
+        let k2 = (k + 1) % SEG;
+        let (a1, b1) = (ring(c[1] + ry * 0.35, rx * 0.85, k), ring(c[1] + ry * 0.35, rx * 0.85, k2));
+        let (a2, b2) = (ring(c[1] - ry * 0.15, rx, k), ring(c[1] - ry * 0.15, rx, k2));
+        acc.tri(vtx(top), vtx(a1), vtx(b1), Vec3::new(a1[0] - c[0], 1.0, a1[2] - c[2]));
+        acc.tri(vtx(a1), vtx(a2), vtx(b2), Vec3::new(a1[0] - c[0], 0.2, a1[2] - c[2]));
+        acc.tri(vtx(a1), vtx(b2), vtx(b1), Vec3::new(a1[0] - c[0], 0.2, a1[2] - c[2]));
+        acc.tri(vtx(bot), vtx(b2), vtx(a2), Vec3::new(a2[0] - c[0], -1.0, a2[2] - c[2]));
+    }
+}
+
+fn add_cone(acc: &mut Acc, c: [f32; 3], r: f32, h: f32, yaw_deg: f32) {
+    const SEG: usize = 8;
+    let apex = [c[0], c[1] + h, c[2]];
+    for k in 0..SEG {
+        let a0 = yaw_deg.to_radians() + k as f32 / SEG as f32 * std::f32::consts::TAU;
+        let a1 = yaw_deg.to_radians() + (k + 1) as f32 / SEG as f32 * std::f32::consts::TAU;
+        let p0 = [c[0] + a0.cos() * r, c[1], c[2] + a0.sin() * r];
+        let p1 = [c[0] + a1.cos() * r, c[1], c[2] + a1.sin() * r];
+        let n = Vec3::new((a0.cos() + a1.cos()) * 0.5, 0.45, (a0.sin() + a1.sin()) * 0.5).normalize();
+        let v = |p: [f32; 3]| Vertex { pos: p, normal: n.to_array(), uv: [0.0, 0.0] };
+        acc.tri(v(p0), v(p1), v(apex), n);
+    }
+}
+
+fn dist_to_seg(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> (f32, [f32; 2]) {
+    let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+    let l2 = (dx * dx + dz * dz).max(1e-6);
+    let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / l2).clamp(0.0, 1.0);
+    let q = [a[0] + dx * t, a[1] + dz * t];
+    (((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt(), [dx / l2.sqrt(), dz / l2.sqrt()])
+}
+
+/// Walk a polyline emitting a point every `step` metres (with the local unit direction).
+fn walk(pts: &[[f32; 2]], step: f32, mut f: impl FnMut([f32; 2], [f32; 2])) {
+    let mut carry = step * 0.5;
+    for w in pts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+        let len = (dx * dx + dz * dz).sqrt();
+        if len < 1e-4 {
+            continue;
+        }
+        let d = [dx / len, dz / len];
+        let mut t = carry;
+        while t < len {
+            f([a[0] + d[0] * t, a[1] + d[1] * t], d);
+            t += step;
+        }
+        carry = t - len;
+    }
+}
+
+/// Facade with horizontal glazing bands (curtain-wall look): solid spandrels + recessed glass strips per floor.
+fn extrude_banded(solid: &mut Acc, glass: &mut Acc, roof: &mut Acc, pts: &[[f32; 2]], y0: f32, y1: f32, floor_h: f32) {
+    let ccw = poly_area(pts) > 0.0;
+    let n = pts.len();
+    let floors = (((y1 - y0) / floor_h).floor() as i32).max(1);
+    let fh = (y1 - y0) / floors as f32;
+    let mut u = 0.0f32;
+    for i in 0..n {
+        let a = pts[i];
+        let b = pts[(i + 1) % n];
+        let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+        let len = (dx * dx + dz * dz).sqrt();
+        if len < 0.05 {
+            continue;
+        }
+        let nrm = if ccw { Vec3::new(dz, 0.0, -dx) } else { Vec3::new(-dz, 0.0, dx) }.normalize_or_zero();
+        let (u0, u1) = (u / 8.0, (u + len) / 8.0);
+        u += len;
+        let q = |acc: &mut Acc, ya: f32, yb: f32, inset: f32| {
+            let o = nrm * inset;
+            acc.quad(
+                [[a[0] + o.x, ya, a[1] + o.z], [b[0] + o.x, ya, b[1] + o.z], [b[0] + o.x, yb, b[1] + o.z], [a[0] + o.x, yb, a[1] + o.z]],
+                [[u0, ya / 8.0], [u1, ya / 8.0], [u1, yb / 8.0], [u0, yb / 8.0]],
+                nrm,
+            );
+        };
+        for f in 0..floors {
+            let base = y0 + f as f32 * fh;
+            q(solid, base, base + fh * 0.2, 0.0);
+            q(glass, base + fh * 0.2, base + fh * 0.88, -0.18);
+            q(solid, base + fh * 0.88, base + fh, 0.0);
+            // reveal sills so the glass reads as recessed
+            q(solid, base + fh * 0.2, base + fh * 0.2 + 0.001, -0.09);
+        }
+    }
+    fan_flat(roof, pts, y1, 0.08);
+}
+
 pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
     let geo = load_geo(icao)?;
     let elev_m = elev_ft as f32 * 0.3048;
@@ -262,7 +385,7 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
     // ---------------- Pavements ----------------
     let mut apron = Acc::default();
     for p in geo.polys.iter().filter(|p| p.kind == P_APRON) {
-        fan_flat(&mut apron, &p.pts, 0.02, 1.0 / 16.0);
+        fan_flat(&mut apron, &p.pts, 0.02, 1.0 / 5.0);
     }
     let mut taxi = Acc::default();
     let mut center = Acc::default();
@@ -362,18 +485,35 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
             }
         };
         let _ = (kind_key, area);
-        let wacc = walls.entry(wall_slot).or_default();
-        let racc = roofs.entry(roof_slot).or_default();
-        extrude(wacc, racc, &p.pts, gmin - 0.4, gmin + p.height.max(2.5), if p.height > 14.0 { 14.0 } else { 6.0 });
+        let top = gmin + p.height.max(2.5);
+        let banded = matches!(p.kind, P_TERMINAL) || (p.kind == P_BUILDING && p.height > 14.0);
+        if banded {
+            let floor_h = if p.kind == P_TERMINAL { 5.0 } else { 3.8 };
+            let mut solid = walls.remove(&wall_slot).unwrap_or_default();
+            let mut glass = walls.remove(&(wall_slot + 20)).unwrap_or_default();
+            let racc = roofs.entry(roof_slot).or_default();
+            extrude_banded(&mut solid, &mut glass, racc, &p.pts, gmin - 0.4, top, floor_h);
+            walls.insert(wall_slot, solid);
+            walls.insert(wall_slot + 20, glass);
+        } else {
+            let wacc = walls.entry(wall_slot).or_default();
+            let racc = roofs.entry(roof_slot).or_default();
+            extrude(wacc, racc, &p.pts, gmin - 0.4, top, if p.height > 14.0 { 14.0 } else { 6.0 });
+        }
     }
     for (slot, acc) in walls {
         let mat = match slot {
-            100 => identity_mat([0.84, 0.88, 0.92], 0.35, 0.1, 0.0, 3, 1.0, 0.95, ([0.0; 3], 0.0)),
+            100 => identity_mat([0.80, 0.80, 0.77], 0.82, 0.0, 0.0, 2, 0.35, 0.55, ([0.0; 3], 0.0)),
+            120 => identity_mat([0.30, 0.40, 0.50], 0.07, 0.65, 0.0, 0, 1.0, 0.0, ([0.0; 3], 0.0)),
+            123..=125 => {
+                let tints = [[0.22, 0.34, 0.46], [0.28, 0.40, 0.42], [0.20, 0.28, 0.40]];
+                identity_mat(tints[slot - 123], 0.06, 0.7, 0.0, 0, 1.0, 0.0, ([0.0; 3], 0.0))
+            }
             101 => identity_mat([0.70, 0.72, 0.75], 0.55, 0.45, 0.0, 7, 1.0, 0.5, ([0.0; 3], 0.0)),
             102 => identity_mat([0.58, 0.58, 0.58], 0.9, 0.0, 0.0, 2, 1.0, 0.9, ([0.0; 3], 0.0)),
             103..=105 => {
-                let tints = [[0.62, 0.74, 0.86], [0.70, 0.78, 0.80], [0.55, 0.62, 0.72]];
-                identity_mat(tints[slot - 103], 0.3, 0.2, 0.0, 3, 1.0, 0.95, ([0.0; 3], 0.0))
+                let tints = [[0.78, 0.80, 0.82], [0.82, 0.80, 0.74], [0.70, 0.73, 0.78]];
+                identity_mat(tints[slot - 103], 0.7, 0.05, 0.0, 2, 0.3, 0.5, ([0.0; 3], 0.0))
             }
             s => identity_mat(WALL_PALETTE[s % 8], 0.9, 0.0, 0.0, 2, 0.5, 0.45, ([0.0; 3], 0.0)),
         };
@@ -387,6 +527,146 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
             s => identity_mat(ROOF_PALETTE[(s - 204) % 4], 0.85, 0.0, 0.0, 9, 1.0, 0.7, ([0.0; 3], 0.0)),
         };
         push(acc, mat, true);
+    }
+
+    // ---------------- Airfield detail: lights, markings, windsocks, lamps, trees ----------------
+    {
+        let lit_blue = ([0.18, 0.34, 1.0], 6.0);
+        let lit_white = ([1.0, 0.96, 0.85], 7.0);
+        let lit_warm = ([1.0, 0.78, 0.45], 5.0);
+        let mut edge = Acc::default();
+        let mut rw_lights = Acc::default();
+        let mut holds = Acc::default();
+        let mut taxi_segs: Vec<([f32; 2], [f32; 2], f32)> = Vec::new();
+        let mut edge_count = 0usize;
+        for l in &geo.lines {
+            match l.kind {
+                L_TAXIWAY | L_TAXILANE => {
+                    for w in l.pts.windows(2) {
+                        taxi_segs.push((w[0], w[1], l.width));
+                    }
+                    if l.kind == L_TAXIWAY && edge_count < 9000 {
+                        let hw = l.width * 0.5 + 0.7;
+                        walk(&l.pts, 30.0, |p, d| {
+                            for sg in [-1.0f32, 1.0] {
+                                edge_count += 1;
+                                add_box(&mut edge, [p[0] - d[1] * hw * sg, 0.03, p[1] + d[0] * hw * sg], 0.22, 0.26, 0.22, 0.0);
+                            }
+                        });
+                    }
+                }
+                L_RUNWAY => {
+                    let hw = l.width * 0.5 + 1.6;
+                    walk(&l.pts, 60.0, |p, d| {
+                        for sg in [-1.0f32, 1.0] {
+                            add_box(&mut rw_lights, [p[0] - d[1] * hw * sg, 0.03, p[1] + d[0] * hw * sg], 0.26, 0.3, 0.26, 0.0);
+                        }
+                    });
+                }
+                _ => {}
+            }
+        }
+        // hold-short markings: two solid + two dashed yellow bars across the taxiway at every mapped hold position
+        for pt in geo.points.iter().filter(|p| p.kind == PT_HOLD) {
+            let mut best: Option<(f32, [f32; 2], f32)> = None;
+            for (a, b, w) in &taxi_segs {
+                let (d, dir) = dist_to_seg([pt.x, pt.z], *a, *b);
+                if best.map(|b| d < b.0).unwrap_or(true) {
+                    best = Some((d, dir, *w));
+                }
+            }
+            if let Some((d, dir, w)) = best {
+                if d > 25.0 {
+                    continue;
+                }
+                let yaw = dir[1].atan2(dir[0]).to_degrees();
+                let wide = w.clamp(14.0, 40.0);
+                for (off, thick) in [(-0.45f32, 0.16f32), (0.45, 0.16), (1.1, 0.16), (1.75, 0.16)] {
+                    add_box(&mut holds, [pt.x + dir[0] * off, 0.06, pt.z + dir[1] * off], thick, 0.008, wide, yaw);
+                }
+            }
+        }
+        let mut lamps = Acc::default();
+        let mut lamp_heads = Acc::default();
+        let mut poles = Acc::default();
+        let mut socks = Acc::default();
+        let mut sock_pole = Acc::default();
+        let mut trees: [Acc; 3] = [Acc::default(), Acc::default(), Acc::default()];
+        let mut n_lamps = 0;
+        let mut n_trees = 0;
+        for pt in &geo.points {
+            let g = ter.ground(pt.x, pt.z);
+            match pt.kind {
+                PT_LAMP if n_lamps < 2600 => {
+                    n_lamps += 1;
+                    add_box(&mut poles, [pt.x, g, pt.z], 0.16, 7.5, 0.16, 0.0);
+                    add_box(&mut lamp_heads, [pt.x, g + 7.4, pt.z], 0.9, 0.14, 0.4, hash2(pt.x, pt.z) * 180.0);
+                }
+                PT_WINDSOCK => {
+                    add_box(&mut sock_pole, [pt.x, g, pt.z], 0.14, 9.0, 0.14, 0.0);
+                    add_cone(&mut socks, [pt.x, g + 8.2, pt.z], 0.55, 3.2, 0.0);
+                }
+                PT_TREE if n_trees < 9000 => {
+                    n_trees += 1;
+                    let h = hash2(pt.x, pt.z);
+                    add_blob(&mut trees[(h * 3.0) as usize % 3], [pt.x, g + 5.0 + h * 2.0, pt.z], 3.0 + h * 2.2, 4.4 + h * 2.4, h);
+                }
+                _ => {}
+            }
+        }
+        // procedural woodland where the land-cover raster says forest, kept clear of runways/aprons
+        if ter.lc.is_some() {
+            let runways: Vec<([f32; 2], [f32; 2])> = geo.lines.iter().filter(|l| l.kind == L_RUNWAY).flat_map(|l| l.pts.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>()).collect();
+            let step = 21.0f32;
+            let reach = 2600.0f32;
+            let mut ix = -reach;
+            while ix < reach && n_trees < 16000 {
+                let mut iz = -reach;
+                while iz < reach && n_trees < 16000 {
+                    let h = hash2(ix * 0.37, iz * 0.91);
+                    let (x, z) = (ix + (h - 0.5) * step * 0.9, iz + (hash2(iz, ix) - 0.5) * step * 0.9);
+                    iz += step;
+                    if let Some(c) = ter.lc_at(x, z) {
+                        if c[0] < 140 || c[1] > 100 || c[2] > 160 {
+                            continue;
+                        }
+                    } else {
+                        continue;
+                    }
+                    if runways.iter().any(|(a, b)| dist_to_seg([x, z], *a, *b).0 < 160.0) {
+                        continue;
+                    }
+                    if taxi_segs.iter().any(|(a, b, _)| dist_to_seg([x, z], *a, *b).0 < 60.0) {
+                        continue;
+                    }
+                    // thin out beyond the dense near-field
+                    let r = (x * x + z * z).sqrt();
+                    if r > 1500.0 && hash2(x, z) > 0.5 {
+                        continue;
+                    }
+                    let g = ter.ground(x, z);
+                    if g <= ter.sea_y() + 0.6 {
+                        continue;
+                    }
+                    n_trees += 1;
+                    let hh = hash2(x * 1.7, z * 2.3);
+                    add_blob(&mut trees[(hh * 3.0) as usize % 3], [x, g + 6.0 + hh * 3.0, z], 3.4 + hh * 2.6, 5.4 + hh * 3.2, hh);
+                }
+                ix += step;
+            }
+        }
+        let _ = lamps.verts.len();
+        push(edge, identity_mat([0.1, 0.2, 0.7], 0.4, 0.0, 0.0, 0, 1.0, 0.0, lit_blue), false);
+        push(rw_lights, identity_mat([0.9, 0.9, 0.85], 0.4, 0.0, 0.0, 0, 1.0, 0.0, lit_white), false);
+        push(holds, identity_mat([0.95, 0.78, 0.1], 0.6, 0.0, 0.0, 0, 1.0, 0.0, ([0.0; 3], 0.0)), false);
+        push(poles, identity_mat([0.40, 0.42, 0.45], 0.5, 0.6, 0.0, 7, 1.0, 0.3, ([0.0; 3], 0.0)), true);
+        push(lamp_heads, identity_mat([0.9, 0.85, 0.7], 0.4, 0.0, 0.0, 0, 1.0, 0.0, lit_warm), false);
+        push(sock_pole, identity_mat([0.85, 0.85, 0.88], 0.5, 0.3, 0.0, 7, 1.0, 0.2, ([0.0; 3], 0.0)), false);
+        push(socks, identity_mat([1.0, 0.45, 0.08], 0.8, 0.0, 0.0, 0, 1.0, 0.0, ([0.0; 3], 0.0)), false);
+        let tcol = [[0.13, 0.24, 0.10], [0.19, 0.29, 0.12], [0.10, 0.20, 0.13]];
+        for (i, t) in trees.into_iter().enumerate() {
+            push(t, identity_mat(tcol[i], 0.95, 0.0, 0.0, 1, 0.5, 0.55, ([0.0; 3], 0.0)), true);
+        }
     }
 
     let sea_y = ter.sea_y();

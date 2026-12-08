@@ -1,0 +1,54 @@
+{
+  "city": "Shanghai",
+  "country": "China / Hong Kong",
+  "description": "Coastal megahub featuring parallel runway pairs, twin gull-wing Terminals 1 & 2, the 430 km/h Shanghai Maglev line, and East/West towers.",
+  "difficulty": 4,
+  "elevation_ft": 13,
+  "famous_for": "430 km/h Shanghai Maglev train corridor & gull-wing terminals",
+  "iata": "PVG",
+  "latitude_deg": 31.14430046081543,
+  "legacy_runways": [
+    {
+      "curved": false,
+      "ils": true,
+      "name": "17L/35R",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "17R/35L",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "16R/34L",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "16L/34R",
+      "steep": 3.0
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 88.0,
+      "name": "Pudong West Tower",
+      "x": 0.0,
+      "z": -180.0
+    },
+    {
+      "h": 95.0,
+      "name": "Pudong East Tower",
+      "x": 240.0,
+      "z": 40.0
+    }
+  ],
+  "name": "Shanghai Pudong International Airport",
+  "region": "ChinaHK",
+  "special_feature": "MaglevCorridor",
+  "unlock_cost": 1700
+}

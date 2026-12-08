@@ -1,0 +1,48 @@
+{
+  "city": "Denver, CO",
+  "country": "United States",
+  "description": "Vast high-altitude prairie hub with pinwheel runways, peaked fiberglass Jeppesen tent terminal, and heavy winter snowstorms.",
+  "difficulty": 3,
+  "elevation_ft": 5431,
+  "famous_for": "Iconic white peaked Jeppesen tent roof & pinwheel runways",
+  "iata": "DEN",
+  "latitude_deg": 39.85609817504883,
+  "legacy_runways": [
+    {
+      "curved": false,
+      "ils": true,
+      "name": "16R/34L",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "16L/34R",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "17R/35L",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "08/26",
+      "steep": 3.0
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 99.0,
+      "name": "DEN Concourse C Tower",
+      "x": 20.0,
+      "z": -170.0
+    }
+  ],
+  "name": "Denver International Airport",
+  "region": "US",
+  "special_feature": "SuperHub",
+  "unlock_cost": 900
+}

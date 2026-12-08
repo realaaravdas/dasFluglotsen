@@ -1,0 +1,36 @@
+{
+  "city": "Munich",
+  "country": "Germany",
+  "description": "Clean, symmetrical dual-parallel Bavarian hub with the glass-roofed MAC Forum and snow-capped Alps in the southern distance.",
+  "difficulty": 3,
+  "elevation_ft": 1487,
+  "famous_for": "Dual independent 4,000m parallel runways & iconic MAC Forum",
+  "iata": "MUC",
+  "latitude_deg": 48.35380172729492,
+  "legacy_runways": [
+    {
+      "curved": false,
+      "ils": true,
+      "name": "08L/26R",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "08R/26L",
+      "steep": 3.0
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 78.0,
+      "name": "Munich Control Tower",
+      "x": 20.0,
+      "z": -40.0
+    }
+  ],
+  "name": "Munich Airport",
+  "region": "Germany",
+  "special_feature": "SimultaneousParallel",
+  "unlock_cost": 1000
+}

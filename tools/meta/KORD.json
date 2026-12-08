@@ -1,0 +1,60 @@
+{
+  "city": "Chicago, IL",
+  "country": "United States",
+  "description": "Midwest mega-hub with six parallel E-W runways plus diagonals, sprawling alpha/bravo taxiway maze, and North & South Control Towers.",
+  "difficulty": 5,
+  "elevation_ft": 680,
+  "famous_for": "Parallel runway super-grid & North/South Tower Shuttle",
+  "iata": "ORD",
+  "latitude_deg": 41.97420120239258,
+  "legacy_runways": [
+    {
+      "curved": false,
+      "ils": true,
+      "name": "09L/27R",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "09C/27C",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "10L/28R",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "10C/28C",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "04R/22L",
+      "steep": 3.0
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 91.0,
+      "name": "ORD Central Control Tower",
+      "x": 30.0,
+      "z": 20.0
+    },
+    {
+      "h": 66.0,
+      "name": "ORD North Satellite Tower",
+      "x": -180.0,
+      "z": -450.0
+    }
+  ],
+  "name": "Chicago O'Hare International Airport",
+  "region": "US",
+  "special_feature": "MultiTowerShuttle",
+  "unlock_cost": 2000
+}

@@ -1,0 +1,48 @@
+{
+  "city": "Dulles, VA",
+  "country": "United States",
+  "description": "Eero Saarinen's sweeping modernist main terminal paired with four long-haul runways and midfield concourses.",
+  "difficulty": 3,
+  "elevation_ft": 312,
+  "famous_for": "Saarinen swooping concrete roof & three parallel N-S runways",
+  "iata": "IAD",
+  "latitude_deg": 38.95309829711914,
+  "legacy_runways": [
+    {
+      "curved": false,
+      "ils": true,
+      "name": "01L/19R",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "01C/19C",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "01R/19L",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "12/30",
+      "steep": 3.0
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 99.0,
+      "name": "Dulles Saarinen Tower",
+      "x": 130.0,
+      "z": -120.0
+    }
+  ],
+  "name": "Washington Dulles International Airport",
+  "region": "US",
+  "special_feature": "SimultaneousParallel",
+  "unlock_cost": 800
+}

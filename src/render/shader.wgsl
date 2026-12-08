@@ -644,11 +644,11 @@ fn shade_pavement(wp: vec3<f32>, uv: vec2<f32>, dist: f32, is_runway: bool, laye
     let slab_id = floor(p / slab);
     let hf = 1.0 - smoothstep(120.0, 700.0, dist);
     col *= 1.0 + (hash21(slab_id) - 0.5) * 0.05 * hf;
-    col *= 1.0 - seam * 0.10 * (1.0 - smoothstep(60.0, 420.0, dist));
+    col *= 1.0 - seam * 0.24 * (1.0 - smoothstep(80.0, 520.0, dist));
     // random cracks
     let crk = voronoi_cell(p / 5.5 + vec2<f32>(11.0, 4.0));
     let crack = 1.0 - smoothstep(0.0, 0.035, crk.y);
-    col *= 1.0 - crack * 0.30 * (1.0 - smoothstep(30.0, 180.0, dist)) * step(0.55, crk.z);
+    col *= 1.0 - crack * 0.12 * (1.0 - smoothstep(20.0, 120.0, dist)) * step(0.85, crk.z);
     // repair patches
     let patch_id = floor(p / 23.0);
     let patch_r = hash21(patch_id);

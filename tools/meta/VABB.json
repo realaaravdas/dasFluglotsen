@@ -1,0 +1,36 @@
+{
+  "city": "Mumbai",
+  "country": "India",
+  "description": "The world's busiest single-active crossing-runway operation (09/27 & 14/32), framed by the Lotus-inspired Terminal 2 and dense city neighborhoods.",
+  "difficulty": 5,
+  "elevation_ft": 39,
+  "famous_for": "Crossing runways 09/27 & 14/32 + Lotus T2 terminal & Arabian Sea",
+  "iata": "BOM",
+  "latitude_deg": 19.089599609375,
+  "legacy_runways": [
+    {
+      "curved": false,
+      "ils": true,
+      "name": "09/27",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "14/32",
+      "steep": 3.0
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 84.0,
+      "name": "Mumbai Iconic Sculpted Tower",
+      "x": -40.0,
+      "z": -220.0
+    }
+  ],
+  "name": "Chhatrapati Shivaji Maharaj International",
+  "region": "India",
+  "special_feature": "IntersectingRunways",
+  "unlock_cost": 1650
+}

@@ -1,0 +1,30 @@
+{
+  "city": "London Docklands",
+  "country": "United Kingdom",
+  "description": "Tight docklands STOL strip surrounded by Royal Docks water and Canary Wharf skyscrapers requiring a steep 5.5° glideslope.",
+  "difficulty": 4,
+  "elevation_ft": 19,
+  "famous_for": "Steep 5.5° glideslope beside Canary Wharf & Royal Docks",
+  "iata": "LCY",
+  "latitude_deg": 51.504798889160156,
+  "legacy_runways": [
+    {
+      "curved": false,
+      "ils": true,
+      "name": "27/09",
+      "steep": 5.5
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 44.0,
+      "name": "London City Digital Tower",
+      "x": 140.0,
+      "z": -200.0
+    }
+  ],
+  "name": "London City Airport",
+  "region": "UK",
+  "special_feature": "SteepGlideslope",
+  "unlock_cost": 1300
+}

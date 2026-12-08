@@ -1242,7 +1242,7 @@ impl Simulation {
                         match ac.phase {
                             FlightPhase::TaxiToGate => {
                                 ac.phase = FlightPhase::AtGateTurnaround;
-                                ac.turnaround_timer_s = 22.0;
+                                ac.turnaround_timer_s = 70.0;
                             }
                             FlightPhase::TaxiToDeIce => {
                                 ac.phase = FlightPhase::DeIcing;
@@ -1266,15 +1266,27 @@ impl Simulation {
                     ac.turnaround_timer_s -= dt * crew_mult;
                     if ac.turnaround_timer_s <= 0.0 {
                         ac.phase = FlightPhase::Pushback;
-                        ac.turnaround_timer_s = 7.5;
+                        // fallback timeout: if no tug can reach the stand the crew eventually pushes with a spare unit
+                        ac.turnaround_timer_s = 70.0;
                     }
                 }
                 FlightPhase::Pushback => {
-                    ac.turnaround_timer_s -= dt * crew_mult;
-                    let rad = ac.heading_deg.to_radians();
-                    ac.pos[0] -= rad.sin() * 2.4 * dt;
-                    ac.pos[2] += rad.cos() * 2.4 * dt;
-                    if ac.turnaround_timer_s <= 0.0 {
+                    ac.turnaround_timer_s -= dt;
+                    let stage_pushing = self.ground.vehicles.iter().any(|v| v.assigned_aircraft_id == Some(ac.id) && v.job == ground::VehJob::Pushing);
+                    let done = self.ground.pushback_done.contains(&ac.id) || ac.turnaround_timer_s <= 0.0;
+                    if stage_pushing {
+                        let d = self
+                            .ground
+                            .vehicles
+                            .iter()
+                            .find(|v| v.assigned_aircraft_id == Some(ac.id) && v.job == ground::VehJob::Pushing)
+                            .map(|v| v.speed_mps)
+                            .unwrap_or(1.5);
+                        let rad = ac.heading_deg.to_radians();
+                        ac.pos[0] -= rad.sin() * d * dt;
+                        ac.pos[2] += rad.cos() * d * dt;
+                    }
+                    if done {
                         let start_node = nearest_node_id(ap, [ac.pos[0], ac.pos[2]], None);
                         if ac.needs_deice && !ac.deiced {
                             if let Some(dn) = ap.deice_nodes().next() {
@@ -1603,6 +1615,30 @@ mod tests {
         assert!(!sim.ground.vehicles.is_empty());
         let snap = sim.ui_snapshot();
         assert_eq!(snap.airport_icao, "KSFO");
+    }
+
+    #[test]
+    fn tug_pushes_back_and_crews_load_bags() {
+        let mut sim = Simulation::new();
+        sim.start_freeform("KSFO", Some(14.0), Some(WeatherType::Clear));
+        let (mut pushed, mut loaded, mut max_bags_moved) = (false, false, 0u32);
+        for _ in 0..24_000 {
+            sim.tick(0.1);
+            for v in &sim.ground.vehicles {
+                if v.job == ground::VehJob::Pushing {
+                    pushed = true;
+                }
+                if v.kind == GroundVehicleKind::BaggageTractor && v.job == ground::VehJob::Working && v.bags > 0 {
+                    loaded = true;
+                    max_bags_moved = max_bags_moved.max(v.bags);
+                }
+            }
+            if pushed && loaded {
+                break;
+            }
+        }
+        assert!(loaded, "baggage crews never worked an aircraft");
+        assert!(pushed, "tug never pushed an aircraft back");
     }
 
     #[test]

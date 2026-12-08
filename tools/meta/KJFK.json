@@ -1,0 +1,48 @@
+{
+  "city": "New York, NY",
+  "country": "United States",
+  "description": "Transatlantic gateway on Jamaica Bay with dual diagonal runway pairs, complex Alpha/Bravo loop taxiways, and the winged TWA Flight Center.",
+  "difficulty": 5,
+  "elevation_ft": 13,
+  "famous_for": "TWA Wing Terminal, Jamaica Bay approach & complex taxiway loops",
+  "iata": "JFK",
+  "latitude_deg": 40.641300201416016,
+  "legacy_runways": [
+    {
+      "curved": false,
+      "ils": true,
+      "name": "13R/31L",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "13L/31R",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "04R/22L",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "04L/22R",
+      "steep": 3.0
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 98.0,
+      "name": "JFK Central Tower",
+      "x": 35.0,
+      "z": 20.0
+    }
+  ],
+  "name": "John F. Kennedy International Airport",
+  "region": "US",
+  "special_feature": "IntersectingRunways",
+  "unlock_cost": 1800
+}

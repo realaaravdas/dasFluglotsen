@@ -1,0 +1,30 @@
+{
+  "city": "Pajala, Lapland",
+  "country": "Sweden",
+  "description": "Quiet Arctic Circle airfield surrounded by birch forests and snowfields beneath the Aurora Borealis. Perfect for mastering fundamentals.",
+  "difficulty": 1,
+  "elevation_ft": 542,
+  "famous_for": "Arctic Circle Aurora Borealis sky & cozy Lapland timber tower",
+  "iata": "PJA",
+  "latitude_deg": 67.24559783935547,
+  "legacy_runways": [
+    {
+      "curved": false,
+      "ils": true,
+      "name": "11/29",
+      "steep": 3.0
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 32.0,
+      "name": "Pajala Lapland Tower",
+      "x": 100.0,
+      "z": -190.0
+    }
+  ],
+  "name": "Pajala Airport",
+  "region": "Sweden",
+  "special_feature": "ArcticAurora",
+  "unlock_cost": 0
+}

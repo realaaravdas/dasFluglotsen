@@ -1,0 +1,42 @@
+{
+  "city": "Seattle, WA",
+  "country": "United States",
+  "description": "Three parallel north-south runways overlooking Puget Sound and Mount Rainier, wrapped in Pacific Northwest mist.",
+  "difficulty": 3,
+  "elevation_ft": 433,
+  "famous_for": "Three parallel N-S runways (16L/C/R) with Mount Rainier backdrop",
+  "iata": "SEA",
+  "latitude_deg": 47.450199127197266,
+  "legacy_runways": [
+    {
+      "curved": false,
+      "ils": true,
+      "name": "16L/34R",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "16C/34C",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "16R/34L",
+      "steep": 3.0
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 82.0,
+      "name": "Sea-Tac Tower",
+      "x": 430.0,
+      "z": -80.0
+    }
+  ],
+  "name": "Seattle-Tacoma International Airport",
+  "region": "US",
+  "special_feature": "SimultaneousParallel",
+  "unlock_cost": 750
+}

@@ -1,0 +1,30 @@
+{
+  "city": "London / Essex",
+  "country": "United Kingdom",
+  "description": "Norman Foster's tree-canopy glass terminal serving European low-cost carriers and heavy overnight freighters.",
+  "difficulty": 2,
+  "elevation_ft": 348,
+  "famous_for": "Norman Foster glass canopy terminal & major cargo apron",
+  "iata": "STN",
+  "latitude_deg": 51.88600158691406,
+  "legacy_runways": [
+    {
+      "curved": false,
+      "ils": true,
+      "name": "22/04",
+      "steep": 3.0
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 56.0,
+      "name": "Stansted Tower",
+      "x": -40.0,
+      "z": -180.0
+    }
+  ],
+  "name": "London Stansted Airport",
+  "region": "UK",
+  "special_feature": "SuperHub",
+  "unlock_cost": 650
+}

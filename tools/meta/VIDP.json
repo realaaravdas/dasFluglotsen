@@ -1,0 +1,48 @@
+{
+  "city": "New Delhi",
+  "country": "India",
+  "description": "India's mega-gateway with four parallel east-west runways, massive Terminal 3 piers, and dense winter fog CAT-III ops.",
+  "difficulty": 4,
+  "elevation_ft": 777,
+  "famous_for": "Four parallel runways & iconic 102m Delhi ATC Tower",
+  "iata": "DEL",
+  "latitude_deg": 28.55620002746582,
+  "legacy_runways": [
+    {
+      "curved": false,
+      "ils": true,
+      "name": "11R/29L",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "11L/29R",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "10/28",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "09/27",
+      "steep": 3.0
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 102.0,
+      "name": "Delhi 102m Iconic Tower",
+      "x": 40.0,
+      "z": -140.0
+    }
+  ],
+  "name": "Indira Gandhi International Airport",
+  "region": "India",
+  "special_feature": "SimultaneousParallel",
+  "unlock_cost": 1300
+}

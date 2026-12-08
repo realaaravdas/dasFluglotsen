@@ -1,0 +1,42 @@
+{
+  "city": "Zurich",
+  "country": "Switzerland",
+  "description": "Swiss precision hub with three crossing runways (14/32, 16/34, 10/28), Dock E midfield terminal, and snow-dusted Alps on the horizon.",
+  "difficulty": 4,
+  "elevation_ft": 1416,
+  "famous_for": "Crossing runways 16/34 & 10/28 + Dock E & Swiss Alps horizon",
+  "iata": "ZRH",
+  "latitude_deg": 47.45819854736328,
+  "legacy_runways": [
+    {
+      "curved": false,
+      "ils": true,
+      "name": "16/34",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "14/32",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "10/28",
+      "steep": 3.0
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 54.0,
+      "name": "Zurich Tower",
+      "x": -60.0,
+      "z": 360.0
+    }
+  ],
+  "name": "Zurich Airport",
+  "region": "Switzerland",
+  "special_feature": "IntersectingRunways",
+  "unlock_cost": 1350
+}

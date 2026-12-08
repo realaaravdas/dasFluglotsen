@@ -335,3 +335,33 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod dump_meta {
+    /// `cargo test --release --lib dump_meta_json -- --ignored` writes tools/meta/<ICAO>.json for the baker.
+    #[test]
+    #[ignore]
+    fn dump_meta_json() {
+        for ap in super::all_airports() {
+            let path = format!("{}/tools/meta/{}.json", env!("CARGO_MANIFEST_DIR"), ap.icao);
+            if std::path::Path::new(&path).exists() {
+                continue;
+            }
+            let rws: Vec<_> = ap
+                .runways
+                .iter()
+                .map(|r| serde_json::json!({"name": r.name, "steep": r.steep_approach_deg, "curved": r.curved_approach, "ils": r.has_ils}))
+                .collect();
+            let tw: Vec<_> = ap.towers.iter().map(|t| serde_json::json!({"name": t.name, "x": t.pos[0], "z": t.pos[2], "h": t.cab_height_m})).collect();
+            let v = serde_json::json!({
+                "iata": ap.iata, "name": ap.name, "city": ap.city, "country": ap.country,
+                "region": format!("{:?}", ap.region), "difficulty": ap.difficulty, "unlock_cost": ap.unlock_cost,
+                "special_feature": format!("{:?}", ap.special_feature),
+                "description": ap.description, "famous_for": ap.famous_for,
+                "legacy_runways": rws, "legacy_towers": tw,
+                "latitude_deg": ap.latitude_deg, "elevation_ft": ap.elevation_ft,
+            });
+            std::fs::write(path, serde_json::to_string_pretty(&v).unwrap()).unwrap();
+        }
+    }
+}

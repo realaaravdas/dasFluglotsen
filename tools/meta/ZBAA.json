@@ -1,0 +1,48 @@
+{
+  "city": "Beijing",
+  "country": "China / Hong Kong",
+  "description": "Monumental northern capital hub with three parallel N-S runways, Norman Foster's crimson-and-gold Dragon Terminal 3, and dual control towers.",
+  "difficulty": 5,
+  "elevation_ft": 116,
+  "famous_for": "Dragon-shaped Terminal 3 & triple parallel N-S runways",
+  "iata": "PEK",
+  "latitude_deg": 40.079898834228516,
+  "legacy_runways": [
+    {
+      "curved": false,
+      "ils": true,
+      "name": "18R/36L",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "18L/36R",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "01/19",
+      "steep": 3.0
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 98.5,
+      "name": "Beijing T3 East Tower",
+      "x": 420.0,
+      "z": 20.0
+    },
+    {
+      "h": 68.0,
+      "name": "Beijing West Tower",
+      "x": -210.0,
+      "z": 120.0
+    }
+  ],
+  "name": "Beijing Capital International Airport",
+  "region": "ChinaHK",
+  "special_feature": "MultiTowerShuttle",
+  "unlock_cost": 2100
+}

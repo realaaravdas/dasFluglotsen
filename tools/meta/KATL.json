@@ -1,0 +1,60 @@
+{
+  "city": "Atlanta, GA",
+  "country": "United States",
+  "description": "The world's busiest airport: five parallel east-west runways, seven midfield concourses, and North & South Control Towers connected by an airside shuttle.",
+  "difficulty": 5,
+  "elevation_ft": 1026,
+  "famous_for": "Five parallel runways & North/South Tower Shuttle",
+  "iata": "ATL",
+  "latitude_deg": 33.64070129394531,
+  "legacy_runways": [
+    {
+      "curved": false,
+      "ils": true,
+      "name": "08L/26R",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "08R/26L",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "09L/27R",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "09R/27L",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "10/28",
+      "steep": 3.0
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 121.0,
+      "name": "ATL Central Cab (121m)",
+      "x": -260.0,
+      "z": 120.0
+    },
+    {
+      "h": 62.0,
+      "name": "ATL South Runway 10 Tower",
+      "x": 180.0,
+      "z": 740.0
+    }
+  ],
+  "name": "Hartsfield-Jackson Atlanta International",
+  "region": "US",
+  "special_feature": "MultiTowerShuttle",
+  "unlock_cost": 2200
+}

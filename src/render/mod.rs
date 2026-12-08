@@ -1,4 +1,6 @@
 pub mod geomesh;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod globe;
 pub mod iconic;
 pub mod mesh;
 pub mod scene;
@@ -120,7 +122,10 @@ mod gpu {
         geo_icao: String,
         geo_gpu: Vec<GpuGeo>,
         geo_inst_buf: Option<wgpu::Buffer>,
+        geo_insts: Vec<InstanceRaw>,
         geo_params: [f32; 4],
+        globe: Option<crate::render::globe::GlobeGpu>,
+        globe_tried: bool,
 
         sky_pipeline: wgpu::RenderPipeline,
         world_opaque_pipeline: wgpu::RenderPipeline,
@@ -866,7 +871,10 @@ mod gpu {
                 geo_icao: String::new(),
                 geo_gpu: Vec::new(),
                 geo_inst_buf: None,
+                geo_insts: Vec::new(),
                 geo_params: [0.0, 0.0, 0.0, 0.0],
+                globe: None,
+                globe_tried: false,
                 sky_pipeline,
                 world_opaque_pipeline,
                 world_trans_pipeline,
@@ -886,6 +894,7 @@ mod gpu {
             self.geo_icao = icao.to_string();
             self.geo_gpu.clear();
             self.geo_inst_buf = None;
+            self.geo_insts.clear();
             self.geo_params = [0.0; 4];
             let mut lc_size = 1u32;
             let mut lc_bytes: Vec<u8> = vec![0, 0, 0, 0];
@@ -908,8 +917,9 @@ mod gpu {
                 self.geo_inst_buf = Some(self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("geo_instances"),
                     contents: bytemuck::cast_slice(&insts),
-                    usage: wgpu::BufferUsages::VERTEX,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 }));
+                self.geo_insts = insts;
                 self.geo_params = [0.0, world.sea_y, 1.0, 0.0];
                 if let Some(lc) = world.landcover {
                     lc_size = lc.size;
@@ -1016,6 +1026,10 @@ mod gpu {
                 sim.tower.camera_world_pose(ap, sim.state.current_tower_idx)
             };
 
+            let (cam_pos, look_at) = match std::env::var("DFL_CAM").ok().map(|v| v.split(',').filter_map(|x| x.trim().parse::<f32>().ok()).collect::<Vec<_>>()) {
+                Some(v) if v.len() >= 6 => ([v[0], v[1], v[2]], [v[3], v[4], v[5]]),
+                _ => (cam_pos, look_at),
+            };
             let aspect = (self.config.width as f32 / self.config.height.max(1) as f32).max(0.1);
             let proj = Mat4::perspective_rh(fov_deg.to_radians(), aspect, 0.25, 18000.0);
             let fwd = (Vec3::from(look_at) - Vec3::from(cam_pos)).normalize_or_zero();
@@ -1135,6 +1149,21 @@ mod gpu {
                 );
             }
 
+            // airfield / street lights burn only after dusk
+            if let Some(ib) = &self.geo_inst_buf {
+                if self.geo_insts.iter().any(|i| i.emissive_rgb_str[3] > 0.0) {
+                    let lit: Vec<InstanceRaw> = self
+                        .geo_insts
+                        .iter()
+                        .map(|i| {
+                            let mut m = *i;
+                            m.emissive_rgb_str[3] *= (night * 1.25).clamp(0.0, 1.0);
+                            m
+                        })
+                        .collect();
+                    self.queue.write_buffer(ib, 0, bytemuck::cast_slice(&lit));
+                }
+            }
             let frame = match self.surface.get_current_texture() {
                 wgpu::CurrentSurfaceTexture::Success(f)
                 | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
@@ -1338,6 +1367,10 @@ mod gpu {
                 self.config.height,
             );
 
+            self.submit_and_present(encoder, frame);
+        }
+
+        fn submit_and_present(&mut self, mut encoder: wgpu::CommandEncoder, frame: wgpu::SurfaceTexture) {
             #[cfg(not(target_arch = "wasm32"))]
             let capture_buf = if let Ok(_) = std::env::var("DFL_CAPTURE") {
                 let w = self.config.width;
@@ -1391,6 +1424,32 @@ mod gpu {
                 }
             }
             self.queue.present(frame);
+        }
+
+        /// Full-screen interactive Earth (startup / airport picker). `overlay_fn` draws egui on top.
+        pub fn render_globe<F>(&mut self, view: &crate::render::globe::GlobeView, pins: &[([f32; 3], bool)], time_s: f32, overlay_fn: F)
+        where
+            F: FnOnce(&wgpu::Device, &wgpu::Queue, &mut wgpu::CommandEncoder, &wgpu::TextureView, wgpu::TextureFormat, u32, u32),
+        {
+            if self.globe.is_none() && !self.globe_tried {
+                self.globe_tried = true;
+                self.globe = crate::render::globe::GlobeGpu::new(&self.device, &self.queue, self.config.format);
+            }
+            let frame = match self.surface.get_current_texture() {
+                wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
+                wgpu::CurrentSurfaceTexture::Outdated => {
+                    self.surface.configure(&self.device, &self.config);
+                    return;
+                }
+                _ => return,
+            };
+            let tview = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("globe_enc") });
+            if let Some(g) = &self.globe {
+                g.draw(&self.queue, &mut encoder, &tview, view, time_s, self.config.width, self.config.height, pins);
+            }
+            overlay_fn(&self.device, &self.queue, &mut encoder, &tview, self.config.format, self.config.width, self.config.height);
+            self.submit_and_present(encoder, frame);
         }
     }
 

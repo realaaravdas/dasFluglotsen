@@ -1,0 +1,54 @@
+{
+  "city": "Frankfurt am Main",
+  "country": "Germany",
+  "description": "Germany's colossal Lufthansa hub with four runways (including Runway West 18 & Northwest 07L/25R) and CargoCity South.",
+  "difficulty": 5,
+  "elevation_ft": 364,
+  "famous_for": "Runway 18 West takeoff bridge, Autobahn bridge & Lufthansa super-hub",
+  "iata": "FRA",
+  "latitude_deg": 50.037899017333984,
+  "legacy_runways": [
+    {
+      "curved": false,
+      "ils": true,
+      "name": "07C/25C",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "07R/25L",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "07L/25R",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": false,
+      "name": "18/36",
+      "steep": 3.0
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 70.0,
+      "name": "Frankfurt DFS Main Tower",
+      "x": 60.0,
+      "z": -280.0
+    },
+    {
+      "h": 52.0,
+      "name": "Frankfurt Apron West Tower",
+      "x": -680.0,
+      "z": -160.0
+    }
+  ],
+  "name": "Frankfurt Airport",
+  "region": "Germany",
+  "special_feature": "MultiTowerShuttle",
+  "unlock_cost": 1900
+}

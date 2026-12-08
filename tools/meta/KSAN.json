@@ -1,0 +1,30 @@
+{
+  "city": "San Diego, CA",
+  "country": "United States",
+  "description": "The busiest single-runway commercial airport in the US, tucked tightly between San Diego Bay and downtown high-rises.",
+  "difficulty": 2,
+  "elevation_ft": 17,
+  "famous_for": "Busiest single-runway US airport & downtown parking-garage approach",
+  "iata": "SAN",
+  "latitude_deg": 32.73379898071289,
+  "legacy_runways": [
+    {
+      "curved": false,
+      "ils": true,
+      "name": "27/09",
+      "steep": 3.5
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 48.0,
+      "name": "Lindbergh Field Tower",
+      "x": -90.0,
+      "z": 200.0
+    }
+  ],
+  "name": "San Diego International Airport",
+  "region": "US",
+  "special_feature": "SteepGlideslope",
+  "unlock_cost": 300
+}

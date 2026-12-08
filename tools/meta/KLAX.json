@@ -1,0 +1,48 @@
+{
+  "city": "Los Angeles, CA",
+  "country": "United States",
+  "description": "Four parallel east-west runways flanking the horseshoe terminals and Space-Age Theme Building, bordering the Pacific Ocean.",
+  "difficulty": 4,
+  "elevation_ft": 125,
+  "famous_for": "Four parallel runways (24L/R, 25L/R) & iconic Theme Building arches",
+  "iata": "LAX",
+  "latitude_deg": 33.94160079956055,
+  "legacy_runways": [
+    {
+      "curved": false,
+      "ils": true,
+      "name": "24R/06L",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "24L/06R",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "25R/07L",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "25L/07R",
+      "steep": 3.0
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 84.0,
+      "name": "LAX Central Control Tower",
+      "x": -160.0,
+      "z": 10.0
+    }
+  ],
+  "name": "Los Angeles International Airport",
+  "region": "US",
+  "special_feature": "SimultaneousParallel",
+  "unlock_cost": 1400
+}

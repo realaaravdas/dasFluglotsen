@@ -440,11 +440,44 @@ def main():
             if pts:
                 cx = sum(p[0] for p in pts) / len(pts); cz = sum(p[1] for p in pts) / len(pts)
                 towers.append(dict(pos=(cx, cz), h=height_of(tags, 0), name=tags.get("name", "")))
-    print("towers:", towers)
+    print("towers:", len(towers))
+    # rank: genuine ATC towers first (named tower / ATC, not concourse ramp or historic), taller first; drop near-duplicates
+    def tscore(t):
+        n = t["name"].lower()
+        sc = 0
+        if "tower" in n or "atc" in n or "control" in n or "air traffic" in n: sc += 2
+        if any(b in n for b in ("concourse", "ramp", "vorfeld", "historic", "alter", "old ", "apron")): sc -= 4
+        return (sc, t["h"])
+    towers.sort(key=tscore, reverse=True)
+    uniq = []
+    for t in towers:
+        if all(math.hypot(t["pos"][0] - u["pos"][0], t["pos"][1] - u["pos"][1]) > 120 for u in uniq):
+            uniq.append(t)
+    towers = [t for t in uniq if tscore(t)[0] > -2][:2] or uniq[:1]
+    leg_t = meta.get("legacy_towers", [])
+    if len(leg_t) < 2:
+        towers = towers[:1]
     if meta.get("tower"):
         towers = [dict(pos=proj.fwd(*meta["tower"]["latlon"]), h=meta["tower"].get("h", 0), name=meta["tower"].get("name", ""))]
     if not towers:
-        towers = [dict(pos=(0.0, 0.0), h=0, name="")]
+        # no tower mapped: place it beside the terminal closest to the runway field centre
+        cx = sum(r["center"][0] for r in rws_c) / len(rws_c) if (rws_c := [g for g in game_rw]) else 0.0
+        cz = sum(r["center"][1] for r in rws_c) / len(rws_c) if rws_c else 0.0
+        best = None
+        for t in terminals:
+            d = math.hypot(t["c"][0] - cx, t["c"][1] - cz)
+            if best is None or d < best[0]:
+                best = (d, t)
+        if best:
+            t = best[1]
+            ang = math.radians(t["yaw"])
+            off = t["d"] * 0.5 + 70.0
+            towers = [dict(pos=(t["c"][0] + math.cos(ang) * off, t["c"][1] + math.sin(ang) * off), h=0, name="")]
+        else:
+            towers = [dict(pos=(cx, cz + 250.0), h=0, name="")]
+    if len(leg_t) >= 2 and len(towers) < 2 and terminals:
+        far = max(terminals, key=lambda t: math.hypot(t["c"][0] - towers[0]["pos"][0], t["c"][1] - towers[0]["pos"][1]))
+        towers.append(dict(pos=(far["c"][0], far["c"][1] + far["d"] * 0.5 + 70.0), h=0, name=leg_t[1].get("name", "")))
     towers = towers[:2]
 
     # ---------------- emit .geo ----------------
@@ -518,110 +551,60 @@ def main():
         paint("water", ring)
     for pts, wl in lc_polys.get("waterline", []):
         ImageDraw.Draw(layers["water"]).line([px(p) for p in pts], fill=255, width=max(1, int(wl / span * LC)))
-    # --- sea from coastline: close open chains along bbox with water on the right ---
+    # --- sea from coastline: rasterise the coastline as a barrier, flood-label the rest, and classify each region
+    # by which side of the coast it lies on (OSM convention: land on the left, water on the right) ---
+    from scipy import ndimage
     coast = [nds for wid, (nds, tags) in osm.ways.items() if tags.get("natural") == "coastline"]
-    chains = []
-    segs = [list(c) for c in coast]
-    # join chains
-    joined = True
-    while joined:
-        joined = False
-        for i in range(len(segs)):
-            for j in range(len(segs)):
-                if i != j and segs[i] and segs[j] and segs[i][-1] == segs[j][0]:
-                    segs[i] += segs[j][1:]; segs[j] = []; joined = True
-        segs = [s for s in segs if s]
-    for s in segs:
-        pts = [proj.fwd(*osm.nodes[n]) for n in s if n in osm.nodes]
+    coast_pts = []
+    for nds in coast:
+        pts = [proj.fwd(*osm.nodes[n]) for n in nds if n in osm.nodes]
         if len(pts) >= 2:
-            chains.append(pts)
-    def clip_chain(pts):
-        # keep contiguous run inside [-R,R]^2 (longest), extend to the boundary
-        inside = [(abs(p[0]) <= R and abs(p[1]) <= R) for p in pts]
-        best, cur = [], []
-        for p, ins in zip(pts, inside):
-            if ins:
-                cur.append(p)
-            else:
-                if len(cur) > len(best):
-                    best = cur
-                cur = []
-        if len(cur) > len(best):
-            best = cur
-        return best
-    def to_boundary(p, q):
-        # extend ray p->q (q beyond) to bbox boundary: use original outside point
-        dx, dz = q[0] - p[0], q[1] - p[1]
-        ts = []
-        for edge, d, o in ((R, dx, p[0]), (-R, dx, p[0]), (R, dz, p[1]), (-R, dz, p[1])):
-            pass
-        tmax = 1e9
-        if dx > 0: tmax = min(tmax, (R - p[0]) / dx)
-        if dx < 0: tmax = min(tmax, (-R - p[0]) / dx)
-        if dz > 0: tmax = min(tmax, (R - p[1]) / dz)
-        if dz < 0: tmax = min(tmax, (-R - p[1]) / dz)
-        return (p[0] + dx * tmax, p[1] + dz * tmax)
-    def perim(p):
-        # position along bbox perimeter, clockwise starting at top-left in (x east, z south) coordinates:
-        x, z = p
-        eps = 1e-3 * R
-        if abs(z + R) < eps: return (x + R)                    # top edge (north), going east
-        if abs(x - R) < eps: return 2 * R + (z + R)            # right edge (east), going south
-        if abs(z - R) < eps: return 4 * R + (R - x)            # bottom edge, going west
-        return 6 * R + (R - z)                                 # left edge, going north
+            coast_pts.append(pts)
     water_rings = []
-    open_chains = []
-    for pts in chains:
-        ins = [(abs(p[0]) <= R and abs(p[1]) <= R) for p in pts]
-        if all(ins):
-            if ring_area(pts) != 0 and pts[0] == pts[-1]:
-                pass
-            continue
-        # find entry/exit
-        c = clip_chain(pts)
-        if len(c) < 2:
-            continue
-        i0 = pts.index(c[0]); i1 = pts.index(c[-1])
-        start = to_boundary(c[0], pts[i0 - 1]) if i0 > 0 else c[0]
-        end = to_boundary(c[-1], pts[i1 + 1]) if i1 + 1 < len(pts) else c[-1]
-        open_chains.append([start] + c + [end])
-    if open_chains:
-        # screen coords have z south (down), so "right of travel" in map orientation is clockwise on screen.
-        # Build water polygons: from chain end walk the perimeter in increasing perimeter order (clockwise on map) to the next chain start.
-        starts = sorted([(perim(ch[0]), i) for i, ch in enumerate(open_chains)])
-        used = set()
-        for i0, ch in enumerate(open_chains):
-            if i0 in used:
-                continue
-            ring = list(ch); used.add(i0)
-            cur = i0
-            for _ in range(8):
-                e = perim(open_chains[cur][-1])
-                nxt = None
-                cand = sorted([(((ps - e) % (8 * R)), i) for ps, i in starts])
-                for dlt, i in cand:
-                    nxt = i; break
-                # corners between e and start
-                ps = perim(open_chains[nxt][0])
-                corners = [(0.0, (-R, -R)), (2 * R, (R, -R)), (4 * R, (R, R)), (6 * R, (-R, R))]
-                dist = (ps - e) % (8 * R)
-                for cpos, cpt in corners:
-                    if 0 < ((cpos - e) % (8 * R)) < dist:
-                        ring.append(cpt)
-                if nxt == i0:
-                    break
-                ring += open_chains[nxt]; used.add(nxt); cur = nxt
-            water_rings.append(ring)
-    for ring in water_rings:
-        if os.environ.get("DFL_DEBUG"):
-            print("water ring", len(ring), [tuple(int(v) for v in p) for p in ring[:3]], "...", [tuple(int(v) for v in p) for p in ring[-3:]], "area", ring_area(ring))
-        paint("water", ring)
+    open_chains = coast_pts
+    if coast_pts:
+        barrier = Image.new("L", (LC, LC), 0)
+        bd = ImageDraw.Draw(barrier)
+        for pts in coast_pts:
+            bd.line([px(p) for p in pts], fill=255, width=3)
+        free = np.array(barrier) == 0
+        labels, nlab = ndimage.label(free)
+        votes = np.zeros(nlab + 1, np.int64)
+        off = 9.0   # metres either side of the coast
+        def pix(p):
+            x, y = px(p)
+            return int(x), int(y)
+        for pts in coast_pts:
+            for p, q in zip(pts, pts[1:]):
+                dx, dz = q[0] - p[0], q[1] - p[1]
+                L_ = math.hypot(dx, dz)
+                if L_ < 1e-6:
+                    continue
+                n_s = max(1, int(L_ // 120))
+                for k in range(n_s):
+                    t = (k + 0.5) / n_s
+                    mx, mz = p[0] + dx * t, p[1] + dz * t
+                    rx, rz = -dz / L_, dx / L_      # right of travel in (east, south) coordinates
+                    for sgn, wgt in ((1, 1), (-1, -1)):
+                        sx, sz = pix((mx + rx * off * sgn, mz + rz * off * sgn))
+                        if 0 <= sx < LC and 0 <= sz < LC:
+                            lb = labels[sz, sx]
+                            if lb > 0:
+                                votes[lb] += wgt
+        water_lab = votes > 0
+        water_lab[0] = False
+        sea = water_lab[labels]
+        # the barrier pixels themselves belong to whichever side is water-adjacent: dilate by one pixel
+        sea = ndimage.binary_dilation(sea, iterations=2) & (np.array(barrier) > 0) | sea
+        wl = np.array(layers["water"])
+        wl[sea] = 255
+        layers["water"] = Image.fromarray(wl)
     rgba = np.zeros((LC, LC, 4), np.uint8)
     for k, nm in enumerate(("forest", "water", "urban", "farm")):
         rgba[:, :, k] = np.array(layers[nm])
     # airport pavements etc shouldn't read as water/forest: clear under aprons & runways handled in shader via geo meshes.
     Image.fromarray(rgba, "RGBA").save(os.path.join(outdir, icao + "_lc.png"), optimize=True)
-    print("landcover written; water rings:", len(water_rings), "open coast chains:", len(open_chains))
+    print("landcover written; coast chains:", len(open_chains))
 
     # ---------------- DEM ----------------
     if not a.no_dem:
@@ -736,7 +719,7 @@ def emit_rust(icao, arow, meta, elev_ft, lat0, lon0, game_rw, rw_chain, extra_ed
     eds = list(dict.fromkeys((a_, b_, nm) for a_, b_, nm in eds if a_ != b_))
     eds = [e for e in eds if e[0] in seen and e[1] in seen]
     print("sim graph: %d nodes %d edges (of which gates %d)" % (len(nodes), len(eds), sum(1 for n in nodes if n[3] in ("Gate", "RemoteStand"))))
-    q = lambda s: json.dumps(s)
+    q = lambda s: json.dumps(s, ensure_ascii=False)
     L.append("// @generated by tools/bake_airport.py from OpenStreetMap + OurAirports data. DO NOT EDIT BY HAND.")
     L.append("// Map data (c) OpenStreetMap contributors, ODbL. Runway data: OurAirports (public domain).")
     L.append("use crate::data::airlines::RegionTag;")
@@ -756,8 +739,12 @@ def emit_rust(icao, arow, meta, elev_ft, lat0, lon0, game_rw, rw_chain, extra_ed
     L.append("    runways: &[")
     for r in game_rw:
         pair = "Some(%s)" % q(r["pair"]) if r["pair"] else "None"
-        L.append("        rw!(%s, %s, %s, %.2f, %.2f, %.2f, %.2f, %.2f, true, %s, 3.0, false, %s, %s)," % (
-            q(r["name"]), q(r["a"]), q(r["b"]), r["hdg"], r["center"][0], r["center"][1], r["length"], r["width"], pair, q(r["node_a"]), q(r["node_b"])))
+        leg = {x["name"].replace(" ", ""): x for x in meta.get("legacy_runways", [])}
+        lg = leg.get(r["name"]) or leg.get("%s/%s" % (r["b"], r["a"])) or {}
+        steep = lg.get("steep", 3.0); curved = "true" if lg.get("curved") else "false"
+        ils = "true" if lg.get("ils", True) else "false"
+        L.append("        rw!(%s, %s, %s, %.2f, %.2f, %.2f, %.2f, %.2f, %s, %s, %.2f, %s, %s, %s)," % (
+            q(r["name"]), q(r["a"]), q(r["b"]), r["hdg"], r["center"][0], r["center"][1], r["length"], r["width"], ils, pair, steep, curved, q(r["node_a"]), q(r["node_b"])))
     L.append("    ],")
     L.append("    taxi_nodes: &[")
     for nid, x, z, kind, hd, cargo in nodes:
@@ -773,9 +760,10 @@ def emit_rust(icao, arow, meta, elev_ft, lat0, lon0, game_rw, rw_chain, extra_ed
     L.append("    ],")
     L.append("    towers: &[")
     for i, t in enumerate(towers):
-        nm = t["name"] or (meta.get("tower", {}).get("name") or ("%s Tower" % icao))
-        cab = t["h"] if t["h"] > 20 else meta.get("tower", {}).get("h", 60.0)
-        L.append("        tower!(%s, %s, %.1f, %.1f, %.1f, 11.0, %s)," % (q("%s_T%d" % (icao, i)), q(nm), t["pos"][0], t["pos"][1], cab, "true" if i == 0 else "false"))
+        nm = t["name"] or (meta.get("legacy_towers", [{}] * 2)[min(i, 1)].get("name") if meta.get("legacy_towers") else None) or meta.get("tower", {}).get("name") or ("%s Tower" % icao)
+        lt = meta.get("legacy_towers") or [{}]
+        cab = t["h"] if t["h"] > 20 else max(lt[min(i, len(lt) - 1)].get("h", 60.0), 45.0)
+        L.append("        tower!(%s, %s, %.1f, %.1f, %.1f, 9.0, %s)," % (q("%s_T%d" % (icao, i)), q(nm), t["pos"][0], t["pos"][1], cab, "true" if i == 0 else "false"))
     L.append("    ],")
     L.append("    landmarks: &[],")
     L.append("};")

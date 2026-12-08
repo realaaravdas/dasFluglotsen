@@ -1,0 +1,30 @@
+{
+  "city": "Geneva",
+  "country": "Switzerland",
+  "description": "Perched on the French-Swiss border beside Lake Geneva and the Mont Blanc massif, handling heavy winter ski charters and diplomatic jets.",
+  "difficulty": 2,
+  "elevation_ft": 1411,
+  "famous_for": "Lake Geneva & Mont Blanc Alpine approach + winter ski traffic",
+  "iata": "GVA",
+  "latitude_deg": 46.23809814453125,
+  "legacy_runways": [
+    {
+      "curved": false,
+      "ils": true,
+      "name": "22/04",
+      "steep": 3.0
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 48.0,
+      "name": "Cointrin Control Tower",
+      "x": -190.0,
+      "z": -220.0
+    }
+  ],
+  "name": "Geneva Airport",
+  "region": "Switzerland",
+  "special_feature": "SteepGlideslope",
+  "unlock_cost": 550
+}

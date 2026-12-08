@@ -6,6 +6,7 @@ use crate::sim::{AircraftSnapshot, AtcCommand, Simulation, UiSnapshot};
 use crate::state::story::WeatherType;
 use crate::state::upgrades::{upgrade_cost, UPGRADES};
 use crate::state::GameMode;
+use crate::render::globe::{dir_of, latlon_of, GlobeView, FOV_TAN};
 use egui::{Align, Color32, CornerRadius, FontId, Layout, Pos2, RichText, Stroke, Vec2};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +39,11 @@ pub struct DesktopUiState {
     pub status_msg: String,
     pub radar_sweep: f32,
     pub ending_dismissed: bool,
+    pub globe: GlobeView,
+    pub globe_open: bool,
+    /// airport the globe is currently flying towards (+ whether it starts a fresh freeform shift)
+    pub globe_launch: Option<(String, bool)>,
+    pub globe_glide: Option<(f32, f32)>,
 }
 
 impl Default for DesktopUiState {
@@ -55,6 +61,10 @@ impl Default for DesktopUiState {
             status_msg: String::new(),
             radar_sweep: 0.0,
             ending_dismissed: false,
+            globe: GlobeView::default(),
+            globe_open: false,
+            globe_launch: None,
+            globe_glide: None,
         }
     }
 }
@@ -165,6 +175,23 @@ pub fn draw_desktop_ui(
                         sim.tower.cutscene = CutsceneKind::None;
                     }
                 }
+                if snap.mode != GameMode::Landing {
+                    let lbl = if ui_state.globe_open { "🌍 Close Globe" } else { "🌍 Globe" };
+                    if ui.button(lbl).clicked() {
+                        ui_state.globe_open = !ui_state.globe_open;
+                        ui_state.globe_launch = None;
+                        ui_state.globe.fly = None;
+                        if ui_state.globe_open {
+                            if let Some((la, lo)) = latlon_of(&snap.airport_icao) {
+                                ui_state.globe.lat = la;
+                                ui_state.globe.lon = lo;
+                                ui_state.globe.dist = 2.6;
+                                ui_state.globe.selected = all_airports().iter().position(|a| a.icao == snap.airport_icao);
+                            }
+                            sim.tower.computer_open = false;
+                        }
+                    }
+                }
                 if ui.button("Fullscreen [F11]").clicked() {
                     *toggle_fullscreen_req = true;
                 }
@@ -192,9 +219,40 @@ pub fn draw_desktop_ui(
             });
         });
 
-    // 2. Landing Window
-    if snap.mode == GameMode::Landing {
-        draw_landing_window(&ctx, sim, ui_state, load_disk_fn);
+    // 2. Globe (startup + in-game airport picker)
+    if snap.mode == GameMode::Landing || ui_state.globe_open {
+        let landing = snap.mode == GameMode::Landing;
+        let done = ui_state.globe.update(dt, landing && ui_state.globe_launch.is_none() && ui_state.globe.selected.is_none());
+        if let Some((tla, tlo)) = ui_state.globe_glide {
+            let g = &mut ui_state.globe;
+            let mut dl = tlo - g.lon;
+            while dl > 180.0 { dl -= 360.0; }
+            while dl < -180.0 { dl += 360.0; }
+            let k = (dt * 3.5).min(1.0);
+            g.lon += dl * k;
+            g.lat += (tla - g.lat) * k;
+            if dl.abs() < 0.2 && (tla - g.lat).abs() < 0.2 {
+                ui_state.globe_glide = None;
+            }
+        }
+        if let Some(icao) = done {
+            let fresh = ui_state.globe_launch.take().map(|(_, f)| f).unwrap_or(false);
+            ui_state.globe_open = false;
+            if fresh {
+                sim.start_freeform(&icao, Some(ui_state.freeform_hour), Some(ui_state.freeform_weather));
+            } else if sim.state.unlock_or_transfer_airport(&icao).is_ok() {
+                sim.rebuild_for_current_airport();
+                sim.tower.start_tower_entry_cutscene();
+                sim.tower.computer_open = false;
+            }
+            ui_state.globe.fade = 0.0;
+        }
+        draw_globe_layer(&ctx, ui_state, &snap, landing);
+        if landing {
+            draw_landing_window(&ctx, sim, ui_state, load_disk_fn);
+        } else {
+            draw_globe_panel(&ctx, sim, ui_state, &snap);
+        }
         return;
     }
 
@@ -379,25 +437,25 @@ fn draw_landing_window(
     ui_state: &mut DesktopUiState,
     load_disk_fn: &mut dyn FnMut(&mut Simulation) -> Result<(), String>,
 ) {
-    egui::Window::new("dasFluglotsen Desktop Edition — Mac OS X Yosemite Tower Career")
+    egui::Window::new("dasFluglotsen — Tower Career")
         .collapsible(false)
         .resizable(false)
-        .fixed_size(Vec2::new(880.0, 560.0))
-        .anchor(egui::Align2::CENTER_CENTER, Vec2::new(0.0, 14.0))
+        .fixed_size(Vec2::new(470.0, 600.0))
+        .anchor(egui::Align2::LEFT_CENTER, Vec2::new(22.0, 14.0))
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.heading("dasFluglotsen");
                     ui.label(
-                        RichText::new("Native Desktop GPU Edition (4x MSAA • 4096px Shadows • 65K Instances • 28 Airports)")
+                        RichText::new("Desktop GPU Edition • 28 real airports")
                             .color(Color32::from_rgb(60, 68, 84))
                             .size(12.0),
                     );
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.selectable_value(&mut ui_state.landing_tab, LandingTab::Load, "Load Save");
-                    ui.selectable_value(&mut ui_state.landing_tab, LandingTab::Freeform, "Freeform Sandbox");
-                    ui.selectable_value(&mut ui_state.landing_tab, LandingTab::Story, "Story Mode");
+                    ui.selectable_value(&mut ui_state.landing_tab, LandingTab::Load, "Load");
+                    ui.selectable_value(&mut ui_state.landing_tab, LandingTab::Freeform, "Freeform");
+                    ui.selectable_value(&mut ui_state.landing_tab, LandingTab::Story, "Story");
                 });
             });
             ui.separator();
@@ -407,13 +465,13 @@ fn draw_landing_window(
                     egui::Frame::group(ui.style()).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
-                                ui.set_max_width(640.0);
+                                ui.set_max_width(260.0);
                                 ui.label(RichText::new("Career Story Campaign (7 Chapters -> Grand Finale)").strong().size(15.0));
                                 ui.label(
                                     "Begin in Arctic Lapland (ESUP Pajala) beneath the Aurora Borealis, advance through San Diego, Geneva, San Francisco's simultaneous landings, Kai Tak's Kowloon approach, London Heathrow, and finish in Atlanta!",
                                 );
                             });
-                            if ui.add_sized([180.0, 40.0], aqua_primary_button("▶ Start Story Mode")).clicked() {
+                            if ui.add_sized([130.0, 40.0], aqua_primary_button("▶ Start Story")).clicked() {
                                 sim.start_story();
                             }
                         });
@@ -454,18 +512,27 @@ fn draw_landing_window(
                                     ui.selectable_value(&mut ui_state.freeform_weather, w, format!("{w:?}"));
                                 }
                             });
-                        if ui.add(aqua_primary_button("▶ Launch Selected Airport")).clicked() {
-                            sim.start_freeform(
-                                &ui_state.selected_freeform_icao,
-                                Some(ui_state.freeform_hour),
-                                Some(ui_state.freeform_weather),
-                            );
-                        }
                     });
+                    if let Some(i) = ui_state.globe.selected.or(ui_state.globe.hovered) {
+                        let aps = all_airports();
+                        let ap = aps[i];
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.set_width(430.0);
+                            airport_card(ui, ap);
+                            ui.add_space(4.0);
+                            if ui.add_enabled(ui_state.globe.fly.is_none(), aqua_primary_button(format!("✈ Fly to {}", ap.icao))).clicked() {
+                                ui_state.globe_launch = Some((ap.icao.to_string(), true));
+                                ui_state.selected_freeform_icao = ap.icao.to_string();
+                                ui_state.globe.start_fly(ap.icao);
+                            }
+                        });
+                    } else {
+                        ui.label(RichText::new("Pick an airport on the globe, or from the list below.").size(12.0));
+                    }
 
                     ui.separator();
-                    egui::ScrollArea::vertical().max_height(355.0).show(ui, |ui| {
-                        for ap in all_airports() {
+                    egui::ScrollArea::vertical().max_height(250.0).show(ui, |ui| {
+                        for (ap_idx, ap) in all_airports().into_iter().enumerate() {
                             if let Some(tag) = ui_state.region_filter {
                                 if ap.region != tag {
                                     continue;
@@ -483,6 +550,9 @@ fn draw_landing_window(
                             );
                             if ui.selectable_label(selected, label).clicked() {
                                 ui_state.selected_freeform_icao = ap.icao.to_string();
+                                ui_state.globe.selected = Some(ap_idx);
+                                ui_state.globe_glide = latlon_of(ap.icao);
+                                ui_state.globe.dist = ui_state.globe.dist.min(2.4);
                             }
                         }
                     });
@@ -1193,4 +1263,179 @@ fn draw_upgrades_tab(
             });
         }
     });
+}
+
+
+fn difficulty_stars(d: u8) -> String {
+    let n = d.clamp(1, 5) as usize;
+    format!("{}{}", "★".repeat(n), "☆".repeat(5 - n))
+}
+
+/// Draws the interactive Earth's pin labels and handles drag / zoom / hover / click.
+fn draw_globe_layer(ctx: &egui::Context, ui_state: &mut DesktopUiState, snap: &UiSnapshot, landing: bool) {
+    let rect = ctx.content_rect();
+    let aspect = rect.width() / rect.height().max(1.0);
+    let airports = all_airports();
+    if ui_state.globe.unlocked.len() != airports.len() {
+        ui_state.globe.unlocked = vec![false; airports.len()];
+    }
+    for (i, ap) in airports.iter().enumerate() {
+        ui_state.globe.unlocked[i] = snap.unlocked_airports.iter().any(|x| x == ap.icao);
+    }
+    let flying = ui_state.globe.fly.is_some();
+    let sel_before = ui_state.globe.selected;
+    egui::Area::new(egui::Id::new("globe_area"))
+        .order(egui::Order::Background)
+        .fixed_pos(rect.min)
+        .show(ctx, |ui| {
+            let (resp, painter) = ui.allocate_painter(rect.size(), egui::Sense::click_and_drag());
+            if !flying {
+                if resp.dragged() {
+                    let d = resp.drag_delta();
+                    let k = 0.085 * (ui_state.globe.dist - 0.9).max(0.12);
+                    ui_state.globe.lon -= d.x * k * 2.2;
+                    ui_state.globe.lat = (ui_state.globe.lat + d.y * k * 2.2).clamp(-82.0, 82.0);
+                    ui_state.globe.vel = (-d.x * k * 2.2 * 8.0, d.y * k * 2.2 * 8.0);
+                    ui_state.globe_glide = None;
+                }
+                let scroll = ctx.input(|i| i.smooth_scroll_delta.y);
+                if scroll != 0.0 && resp.hovered() {
+                    let z = ui_state.globe.dist - 1.0;
+                    ui_state.globe.dist = (1.0 + z * (1.0 - scroll * 0.0016)).clamp(1.16, 6.0);
+                }
+            }
+            let to_screen = |sp: [f32; 2]| Pos2::new(rect.min.x + sp[0] * rect.width(), rect.min.y + sp[1] * rect.height());
+            let ptr = resp.hover_pos().or_else(|| ctx.pointer_hover_pos());
+            let mut hover: Option<(usize, f32)> = None;
+            let mut screen: Vec<Option<Pos2>> = Vec::with_capacity(airports.len());
+            for ap in airports.iter() {
+                let sp = latlon_of(ap.icao).and_then(|(la, lo)| ui_state.globe.project(dir_of(la, lo), aspect)).map(to_screen);
+                screen.push(sp);
+            }
+            if let (Some(p), false) = (ptr, flying) {
+                for (i, sp) in screen.iter().enumerate() {
+                    if let Some(sp) = sp {
+                        let d = sp.distance(p);
+                        if d < 18.0 && hover.map(|(_, bd)| d < bd).unwrap_or(true) {
+                            hover = Some((i, d));
+                        }
+                    }
+                }
+            }
+            ui_state.globe.hovered = hover.map(|(i, _)| i);
+            if hover.is_some() && resp.hovered() {
+                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if resp.clicked() && !flying {
+                if let Some((i, _)) = hover {
+                    ui_state.globe.selected = Some(i);
+                    ui_state.selected_freeform_icao = airports[i].icao.to_string();
+                    if let Some((la, lo)) = latlon_of(airports[i].icao) {
+                        ui_state.globe_glide = Some((la, lo));
+                    }
+                } else if !resp.dragged() {
+                    ui_state.globe.selected = None;
+                }
+            }
+            let visible_all = ui_state.globe.dist < 3.1;
+            for (i, ap) in airports.iter().enumerate() {
+                let Some(sp) = screen[i] else { continue };
+                let sel = ui_state.globe.selected == Some(i);
+                let hov = ui_state.globe.hovered == Some(i);
+                if !(visible_all || sel || hov) {
+                    continue;
+                }
+                let owned = ui_state.globe.unlocked.get(i).copied().unwrap_or(false);
+                let col = if sel {
+                    Color32::from_rgb(255, 120, 96)
+                } else if owned && !landing {
+                    Color32::from_rgb(120, 255, 170)
+                } else {
+                    Color32::from_rgb(255, 214, 120)
+                };
+                let text = if sel || hov { format!("{} • {}", ap.icao, ap.city) } else { ap.icao.to_string() };
+                let galley = painter.layout_no_wrap(text, FontId::proportional(if sel || hov { 13.0 } else { 10.5 }), Color32::WHITE);
+                let w = galley.size().x;
+                let lp = Pos2::new(sp.x + 12.0, sp.y - 9.0);
+                let bg = egui::Rect::from_min_size(lp - Vec2::new(5.0, 1.0), Vec2::new(w + 10.0, galley.size().y + 2.0));
+                painter.line_segment([sp, Pos2::new(lp.x - 5.0, bg.center().y)], Stroke::new(1.0, col.gamma_multiply(0.8)));
+                painter.rect_filled(bg, CornerRadius::same(8), Color32::from_rgba_unmultiplied(8, 14, 28, if sel || hov { 220 } else { 150 }));
+                painter.rect_stroke(bg, CornerRadius::same(8), Stroke::new(1.0, col.gamma_multiply(0.9)), egui::StrokeKind::Inside);
+                painter.galley(lp, galley, Color32::WHITE);
+            }
+            // subtle hint
+            if !flying {
+                painter.text(
+                    Pos2::new(rect.center().x, rect.max.y - 16.0),
+                    egui::Align2::CENTER_BOTTOM,
+                    "Drag to spin • Scroll to zoom • Click an airport",
+                    FontId::proportional(12.0),
+                    Color32::from_rgba_unmultiplied(220, 230, 255, 150),
+                );
+            }
+        });
+    let _ = (sel_before, FOV_TAN);
+}
+
+fn airport_card(ui: &mut egui::Ui, ap: &crate::data::airports::AirportDef) {
+    ui.label(RichText::new(format!("{} — {}", ap.icao, ap.name)).strong().size(15.0));
+    ui.label(format!("{} • {}  ({})", ap.city, ap.country, ap.iata));
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(difficulty_stars(ap.difficulty)).color(Color32::from_rgb(214, 140, 20)));
+        ui.label(format!("{} runway(s) • {} gates/stands • {} ft", ap.runways.len(), ap.gate_nodes().count(), ap.elevation_ft));
+    });
+    ui.label(RichText::new(ap.famous_for).italics().size(12.0));
+    ui.add_space(2.0);
+    ui.label(RichText::new(ap.description).size(12.0).color(Color32::from_rgb(60, 68, 84)));
+    if crate::data::real::has_geo(ap.icao) {
+        ui.label(RichText::new("● Real-world surveyed layout (OpenStreetMap)").size(11.0).color(Color32::from_rgb(16, 110, 48)));
+    }
+}
+
+/// In-game globe: transfer / unlock panel.
+fn draw_globe_panel(ctx: &egui::Context, sim: &mut Simulation, ui_state: &mut DesktopUiState, snap: &UiSnapshot) {
+    let airports = all_airports();
+    egui::Window::new("🌍 Global Airport Network")
+        .collapsible(false)
+        .resizable(false)
+        .fixed_size(Vec2::new(360.0, 0.0))
+        .anchor(egui::Align2::RIGHT_CENTER, Vec2::new(-18.0, 10.0))
+        .show(ctx, |ui| {
+            ui.label(RichText::new(format!("Budget: ${}", snap.budget)).strong());
+            ui.separator();
+            let idx = ui_state.globe.selected.or(ui_state.globe.hovered);
+            match idx {
+                Some(i) => {
+                    let ap = airports[i];
+                    airport_card(ui, ap);
+                    ui.separator();
+                    let unlocked = snap.unlocked_airports.iter().any(|x| x == ap.icao);
+                    let current = snap.airport_icao == ap.icao;
+                    let txt = if current {
+                        "You are here".to_string()
+                    } else if unlocked {
+                        format!("✈ Transfer to {}", ap.icao)
+                    } else {
+                        format!("🔓 Unlock & Fly (${})", ap.unlock_cost)
+                    };
+                    let can = !current && (unlocked || snap.budget >= ap.unlock_cost) && ui_state.globe.fly.is_none();
+                    if ui.add_enabled(can, aqua_primary_button(txt)).clicked() {
+                        ui_state.globe_launch = Some((ap.icao.to_string(), false));
+                        ui_state.globe.start_fly(ap.icao);
+                    }
+                    if !unlocked && snap.budget < ap.unlock_cost {
+                        ui.label(RichText::new("Not enough budget to unlock this tower yet.").color(Color32::from_rgb(170, 40, 30)).size(12.0));
+                    }
+                }
+                None => {
+                    ui.label("Select an airport pin on the globe.");
+                }
+            }
+            ui.separator();
+            if ui.button("Close Globe").clicked() {
+                ui_state.globe_open = false;
+                ui_state.globe.fly = None;
+                ui_state.globe_launch = None;
+            }
+        });
 }

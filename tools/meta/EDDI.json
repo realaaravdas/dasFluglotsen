@@ -1,0 +1,36 @@
+{
+  "city": "Berlin",
+  "country": "Germany",
+  "description": "The famously closed, monumental curved-arc 1930s airfield — now a public park where joggers, cyclists, and kite-flyers wander across the runways while rogue vintage props still try to land!",
+  "difficulty": 2,
+  "elevation_ft": 163,
+  "famous_for": "Abandoned joke airport: curved Tempelhof arc + joggers & kites on the runway!",
+  "iata": "THF",
+  "latitude_deg": 52.472999572753906,
+  "legacy_runways": [
+    {
+      "curved": false,
+      "ils": false,
+      "name": "27R/09L",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": false,
+      "name": "27L/09R",
+      "steep": 3.0
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 42.0,
+      "name": "Tempelhof Heritage Tower",
+      "x": -220.0,
+      "z": -310.0
+    }
+  ],
+  "name": "Berlin Tempelhof (Tempelhofer Feld)",
+  "region": "Germany",
+  "special_feature": "AbandonedParkRunway",
+  "unlock_cost": 500
+}

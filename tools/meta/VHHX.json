@@ -1,0 +1,30 @@
+{
+  "city": "Kowloon, Hong Kong",
+  "country": "China / Hong Kong",
+  "description": "The legendary Kowloon Bay airport: aircraft skim past glowing, active Kowloon apartment high-rises, spot Checkerboard Hill, and bank hard 47° right onto Runway 13!",
+  "difficulty": 5,
+  "elevation_ft": 15,
+  "famous_for": "Flying between active Kowloon buildings + Checkerboard Hill 47° turn!",
+  "iata": "HKG*",
+  "latitude_deg": 22.3169002532959,
+  "legacy_runways": [
+    {
+      "curved": true,
+      "ils": false,
+      "name": "13/31",
+      "steep": 3.0999999046325684
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 48.0,
+      "name": "Kai Tak Control Tower",
+      "x": -60.0,
+      "z": -360.0
+    }
+  ],
+  "name": "Hong Kong Kai Tak International",
+  "region": "ChinaHK",
+  "special_feature": "KowloonBuildingApproach",
+  "unlock_cost": 1500
+}

@@ -1,0 +1,48 @@
+{
+  "city": "Detroit, MI",
+  "country": "United States",
+  "description": "Symmetrical Great Lakes hub featuring the mile-long McNamara Concourse, four parallel N-S runways, and winter de-icing pads.",
+  "difficulty": 3,
+  "elevation_ft": 645,
+  "famous_for": "Mile-long McNamara Concourse & symmetrical parallel runways",
+  "iata": "DTW",
+  "latitude_deg": 42.212398529052734,
+  "legacy_runways": [
+    {
+      "curved": false,
+      "ils": true,
+      "name": "04L/22R",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "04R/22L",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "03L/21R",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "09L/27R",
+      "steep": 3.0
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 79.0,
+      "name": "DTW Central Tower",
+      "x": -30.0,
+      "z": 80.0
+    }
+  ],
+  "name": "Detroit Metropolitan Wayne County Airport",
+  "region": "US",
+  "special_feature": "SimultaneousParallel",
+  "unlock_cost": 850
+}

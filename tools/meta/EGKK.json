@@ -1,0 +1,30 @@
+{
+  "city": "London / Crawley",
+  "country": "United Kingdom",
+  "description": "The world's busiest single-use runway operation with North & South terminals linked by an elevated pier bridge.",
+  "difficulty": 3,
+  "elevation_ft": 202,
+  "famous_for": "High-intensity single-runway spacing & iconic North Terminal Skybridge",
+  "iata": "LGW",
+  "latitude_deg": 51.15370178222656,
+  "legacy_runways": [
+    {
+      "curved": false,
+      "ils": true,
+      "name": "26L/08R",
+      "steep": 3.0
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 62.0,
+      "name": "Gatwick Control Tower",
+      "x": 30.0,
+      "z": -210.0
+    }
+  ],
+  "name": "London Gatwick Airport",
+  "region": "UK",
+  "special_feature": "SteepGlideslope",
+  "unlock_cost": 950
+}

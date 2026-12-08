@@ -1,0 +1,48 @@
+{
+  "city": "Hong Kong",
+  "country": "China / Hong Kong",
+  "description": "Reclaimed island super-hub off Lantau with three long parallel runways, Norman Foster's Y-shaped Terminal 1, and deep-water approaches.",
+  "difficulty": 4,
+  "elevation_ft": 28,
+  "famous_for": "Reclaimed island three-runway system & Y-shaped Terminal 1",
+  "iata": "HKG",
+  "latitude_deg": 22.308000564575195,
+  "legacy_runways": [
+    {
+      "curved": false,
+      "ils": true,
+      "name": "07L/25R",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "07C/25C",
+      "steep": 3.0
+    },
+    {
+      "curved": false,
+      "ils": true,
+      "name": "07R/25L",
+      "steep": 3.0
+    }
+  ],
+  "legacy_towers": [
+    {
+      "h": 79.0,
+      "name": "Chek Lap Kok Central Tower",
+      "x": 160.0,
+      "z": -40.0
+    },
+    {
+      "h": 58.0,
+      "name": "HKIA North Runway Tower",
+      "x": -100.0,
+      "z": -500.0
+    }
+  ],
+  "name": "Hong Kong International Airport",
+  "region": "ChinaHK",
+  "special_feature": "MultiTowerShuttle",
+  "unlock_cost": 1600
+}

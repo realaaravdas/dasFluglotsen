@@ -307,7 +307,11 @@ pub fn spawn_aircraft<R: Rng>(
             secondary_rgb: airline.secondary_rgb,
             tail_rgb: airline.tail_rgb,
             phase: FlightPhase::AtGateTurnaround,
-            pos: [gate_node.pos[0], 0.0, gate_node.pos[1]],
+            pos: {
+                let fw = crate::sim::ground::unit_fwd(gate_node.heading_deg);
+                let back = ac_type.length_m() * 0.34;
+                [gate_node.pos[0] - fw[0] * back, 0.0, gate_node.pos[1] - fw[1] * back]
+            },
             heading_deg: gate_node.heading_deg,
             pitch_deg: 0.0,
             bank_deg: 0.0,

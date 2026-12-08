@@ -292,13 +292,29 @@ fn walk(pts: &[[f32; 2]], step: f32, mut f: impl FnMut([f32; 2], [f32; 2])) {
     }
 }
 
-/// Facade with horizontal glazing bands (curtain-wall look): solid spandrels + recessed glass strips per floor.
-fn extrude_banded(solid: &mut Acc, glass: &mut Acc, roof: &mut Acc, pts: &[[f32; 2]], y0: f32, y1: f32, floor_h: f32) {
+/// Point-in-polygon (even-odd).
+fn pip(pts: &[[f32; 2]], x: f32, z: f32) -> bool {
+    let mut inside = false;
+    let n = pts.len();
+    let mut j = n - 1;
+    for i in 0..n {
+        let (pi, pj) = (pts[i], pts[j]);
+        if (pi[1] > z) != (pj[1] > z) && x < (pj[0] - pi[0]) * (z - pi[1]) / (pj[1] - pi[1]) + pi[0] {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+/// Curtain-wall facade: one textured quad per storey per wall (texture carries mullions, glass, spandrels),
+/// a parapet with coping, and rooftop plant for large roofs.
+fn extrude_banded(solid: &mut Acc, _glass: &mut Acc, roof: &mut Acc, pts: &[[f32; 2]], y0: f32, y1: f32, floor_h: f32) {
     let ccw = poly_area(pts) > 0.0;
     let n = pts.len();
     let floors = (((y1 - y0) / floor_h).floor() as i32).max(1);
     let fh = (y1 - y0) / floors as f32;
-    let mut u = 0.0f32;
+    let bay = 6.0f32;
     for i in 0..n {
         let a = pts[i];
         let b = pts[(i + 1) % n];
@@ -308,26 +324,62 @@ fn extrude_banded(solid: &mut Acc, glass: &mut Acc, roof: &mut Acc, pts: &[[f32;
             continue;
         }
         let nrm = if ccw { Vec3::new(dz, 0.0, -dx) } else { Vec3::new(-dz, 0.0, dx) }.normalize_or_zero();
-        let (u0, u1) = (u / 8.0, (u + len) / 8.0);
-        u += len;
-        let q = |acc: &mut Acc, ya: f32, yb: f32, inset: f32| {
-            let o = nrm * inset;
-            acc.quad(
-                [[a[0] + o.x, ya, a[1] + o.z], [b[0] + o.x, ya, b[1] + o.z], [b[0] + o.x, yb, b[1] + o.z], [a[0] + o.x, yb, a[1] + o.z]],
-                [[u0, ya / 8.0], [u1, ya / 8.0], [u1, yb / 8.0], [u0, yb / 8.0]],
+        // whole number of bays per wall so mullions meet at the corners
+        let bays = (len / bay).round().max(1.0);
+        let (u0, u1) = (0.0, bays / 2.0);
+        for f in 0..floors {
+            let ya = y0 + f as f32 * fh;
+            let yb = ya + fh;
+            solid.quad(
+                [[a[0], ya, a[1]], [b[0], ya, b[1]], [b[0], yb, b[1]], [a[0], yb, a[1]]],
+                [[u0, 1.0], [u1, 1.0], [u1, 0.0], [u0, 0.0]],
                 nrm,
             );
-        };
-        for f in 0..floors {
-            let base = y0 + f as f32 * fh;
-            q(solid, base, base + fh * 0.2, 0.0);
-            q(glass, base + fh * 0.2, base + fh * 0.88, -0.18);
-            q(solid, base + fh * 0.88, base + fh, 0.0);
-            // reveal sills so the glass reads as recessed
-            q(solid, base + fh * 0.2, base + fh * 0.2 + 0.001, -0.09);
         }
+        // parapet: coping wall standing on the roof edge, slightly inset
+        let ph = 1.1;
+        let o = nrm * -0.25;
+        solid.quad(
+            [[a[0] + o.x, y1, a[1] + o.z], [b[0] + o.x, y1, b[1] + o.z], [b[0] + o.x, y1 + ph, b[1] + o.z], [a[0] + o.x, y1 + ph, a[1] + o.z]],
+            [[0.0, 0.0], [len / 6.0, 0.0], [len / 6.0, 0.1], [0.0, 0.1]],
+            nrm,
+        );
+        // coping cap
+        let o2 = nrm * 0.12;
+        roof.quad(
+            [[a[0] + o2.x, y1 + ph + 0.02, a[1] + o2.z], [b[0] + o2.x, y1 + ph + 0.02, b[1] + o2.z], [b[0] - o.x, y1 + ph + 0.02, b[1] - o.z], [a[0] - o.x, y1 + ph + 0.02, a[1] - o.z]],
+            [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+            Vec3::Y,
+        );
     }
-    fan_flat(roof, pts, y1, 0.08);
+    fan_flat(roof, pts, y1 + 0.02, 0.08);
+    // rooftop plant: HVAC boxes, a few vents, deterministic per footprint
+    let (mut minx, mut maxx, mut minz, mut maxz) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+    for q in pts {
+        minx = minx.min(q[0]);
+        maxx = maxx.max(q[0]);
+        minz = minz.min(q[1]);
+        maxz = maxz.max(q[1]);
+    }
+    let area = poly_area(pts).abs();
+    let count = ((area / 900.0) as usize).clamp(0, 40);
+    let seed0 = hash2(minx, minz);
+    for k in 0..count * 3 {
+        if k / 3 >= count {
+            break;
+        }
+        let h1 = hash2(seed0 * 91.0 + k as f32, 1.7);
+        let h2 = hash2(seed0 * 53.0 + k as f32 * 3.1, 9.3);
+        let x = minx + (maxx - minx) * h1;
+        let z = minz + (maxz - minz) * h2;
+        let (sx, sz) = (2.0 + h1 * 4.0, 1.6 + h2 * 3.5);
+        // all four corners inside, and clear of the parapet
+        let ok = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].iter().all(|(cx, cz)| pip(pts, x + cx * (sx * 0.5 + 1.6), z + cz * (sz * 0.5 + 1.6)));
+        if !ok {
+            continue;
+        }
+        add_box(roof, [x, y1 + 0.02, z], sx, 1.2 + h1 * 1.6, sz, h2 * 20.0);
+    }
 }
 
 pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
@@ -407,7 +459,7 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
             L_ROAD_MINOR => ribbon(&mut road_minor, &l.pts, l.width, 0.05, false, &ter, 16.0, 0.0),
             L_SERVICE => ribbon(&mut service, &l.pts, l.width, 0.045, false, &ter, 16.0, 0.0),
             L_RAIL => ribbon(&mut rail, &l.pts, l.width, 0.06, false, &ter, 8.0, 0.0),
-            L_JETBRIDGE => {
+            L_JETBRIDGE if false => {
                 // boxy elevated corridor
                 let mut a = Acc::default();
                 let mut b = Acc::default();
@@ -503,17 +555,17 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
     }
     for (slot, acc) in walls {
         let mat = match slot {
-            100 => identity_mat([0.80, 0.80, 0.77], 0.82, 0.0, 0.0, 2, 0.35, 0.55, ([0.0; 3], 0.0)),
-            120 => identity_mat([0.30, 0.40, 0.50], 0.07, 0.65, 0.0, 0, 1.0, 0.0, ([0.0; 3], 0.0)),
+            100 => identity_mat([0.92, 0.95, 1.0], 0.5, 0.45, 0.0, 10, 1.0, 1.0, ([0.0; 3], 0.0)),
+            120..=122 => identity_mat([0.92, 0.95, 1.0], 0.5, 0.45, 0.0, 10, 1.0, 1.0, ([0.0; 3], 0.0)),
             123..=125 => {
-                let tints = [[0.22, 0.34, 0.46], [0.28, 0.40, 0.42], [0.20, 0.28, 0.40]];
-                identity_mat(tints[slot - 123], 0.06, 0.7, 0.0, 0, 1.0, 0.0, ([0.0; 3], 0.0))
+                let tints = [[0.80, 0.90, 1.0], [0.86, 0.98, 0.95], [0.78, 0.84, 1.0]];
+                identity_mat(tints[slot - 123], 0.5, 0.45, 0.0, 10, 1.0, 1.0, ([0.0; 3], 0.0))
             }
             101 => identity_mat([0.70, 0.72, 0.75], 0.55, 0.45, 0.0, 7, 1.0, 0.5, ([0.0; 3], 0.0)),
             102 => identity_mat([0.58, 0.58, 0.58], 0.9, 0.0, 0.0, 2, 1.0, 0.9, ([0.0; 3], 0.0)),
             103..=105 => {
-                let tints = [[0.78, 0.80, 0.82], [0.82, 0.80, 0.74], [0.70, 0.73, 0.78]];
-                identity_mat(tints[slot - 103], 0.7, 0.05, 0.0, 2, 0.3, 0.5, ([0.0; 3], 0.0))
+                let tints = [[0.95, 0.97, 1.0], [1.0, 0.98, 0.92], [0.88, 0.93, 1.0]];
+                identity_mat(tints[slot - 103], 0.5, 0.4, 0.0, 10, 1.0, 1.0, ([0.0; 3], 0.0))
             }
             s => identity_mat(WALL_PALETTE[s % 8], 0.9, 0.0, 0.0, 2, 0.5, 0.45, ([0.0; 3], 0.0)),
         };

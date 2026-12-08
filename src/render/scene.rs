@@ -888,6 +888,12 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
     // 12. AAA Multi-Part Aircraft
     for ac in &sim.aircraft {
         push_aircraft(batches, ac, time_s, night);
+        if real && matches!(ac.phase, crate::sim::aircraft::FlightPhase::AtGateTurnaround) && ac.pos[1] < 1.0 {
+            let sv = batches.suppress;
+            batches.suppress = false;
+            push_dock_bridge(batches, ap, ac.pos, ac.heading_deg, ac.aircraft_type.length_m(), night);
+            batches.suppress = sv;
+        }
     }
 
     // 12a. Active 3D Volumetric Tower Light Gun Signal Beam
@@ -5971,6 +5977,7 @@ fn push_gate_fleet(batches: &mut SceneBatches, ap: &AirportDef, sim: &Simulation
         ac.pos = [g.pos[0] - f[0] * l * 0.34, 0.0, g.pos[1] - f[1] * l * 0.34];
         ac.landing_lights = false;
         push_aircraft(batches, &ac, time_s, night);
+        push_dock_bridge(batches, ap, ac.pos, g.heading_deg, l, night);
         count += 1;
 
         // --- ground crew around the parked aircraft ---
@@ -6061,4 +6068,50 @@ fn push_gate_fleet(batches: &mut SceneBatches, ap: &AirportDef, sim: &Simulation
         }
         let _ = diam;
     }
+}
+
+
+/// Passenger boarding bridge from the nearest terminal wall to the forward-left door of a parked aircraft:
+/// rotunda at the wall, telescoping tunnel, support column on wheels, canopy docked at the door.
+fn push_dock_bridge(batches: &mut SceneBatches, ap: &AirportDef, pos: [f32; 3], heading: f32, l: f32, night: f32) {
+    let diam = (l * 0.095).clamp(1.6, 7.2);
+    if l < 30.0 {
+        return;
+    }
+    let f = crate::sim::ground::unit_fwd(heading);
+    let r = crate::sim::ground::unit_rgt(heading);
+    let door = [pos[0] + f[0] * l * 0.27 - r[0] * (diam * 0.5 + 0.35), pos[2] + f[1] * l * 0.27 - r[1] * (diam * 0.5 + 0.35)];
+    // aim at the wall just ahead and to the left of the nose so the tunnel passes beside the nose, not through it
+    let aim = [door[0] + f[0] * (l * 0.23 + 6.0) - r[0] * 6.0, door[1] + f[1] * (l * 0.23 + 6.0) - r[1] * 6.0];
+    let Some(w) = crate::data::airports::nearest_wall(ap.icao, aim, 80.0) else { return };
+    let (dx, dz) = (door[0] - w[0], door[1] - w[1]);
+    let d = (dx * dx + dz * dz).sqrt();
+    if d < 5.0 {
+        return;
+    }
+    let hdg = dx.atan2(-dz).to_degrees();
+    let sill = (diam * 0.62 + 0.9).clamp(2.6, 5.4);
+    let cy = sill + 1.0;
+    let mid = Vec3::new((w[0] + door[0]) * 0.5, cy, (w[1] + door[1]) * 0.5);
+    let tunnel = |len: f32, wdt: f32, c: Vec3, col: [f32; 3]| {
+        inst_tex(make_transform(c, hdg, 0.0, 0.0, Vec3::new(wdt, 2.5, len)), col, 1.0, [1.0, 0.9, 0.7], night * 0.35 + 0.05, 0.16, 0.55, 0.0, false, TEX_WINDOWS, [(len / 4.0).max(1.0), 1.0], 0.8)
+    };
+    // two telescoping sections
+    let dir = Vec3::new(dx / d, 0.0, dz / d);
+    let a = d * 0.56;
+    let b = d - a + 2.0;
+    let c1 = Vec3::new(w[0], cy, w[1]) + dir * (a * 0.5);
+    let c2 = Vec3::new(door[0], cy, door[1]) - dir * (b * 0.5 - 0.5);
+    batches.push(MeshKind::ChamferBox, tunnel(a, 3.1, c1, [0.80, 0.82, 0.86]), false);
+    batches.push(MeshKind::ChamferBox, tunnel(b, 2.7, c2, [0.74, 0.77, 0.82]), false);
+    // rotunda on the wall
+    batches.push(MeshKind::Cylinder, inst(make_transform(Vec3::new(w[0], cy, w[1]) + dir * 0.4, 0.0, 0.0, 0.0, Vec3::new(4.4, 2.9, 4.4)), [0.62, 0.64, 0.68], 1.0, [0.0, 0.0, 0.0], 0.0, 0.5, 0.4, 0.0, false), false);
+    // docked canopy / bellows at the door
+    let hood = Vec3::new(door[0], cy, door[1]) + dir * 0.4;
+    batches.push(MeshKind::Box, inst(make_transform(hood, hdg, 0.0, 0.0, Vec3::new(3.0, 3.0, 1.0)), [0.08, 0.08, 0.09], 1.0, [0.0, 0.0, 0.0], 0.0, 0.9, 0.0, 0.0, false), false);
+    // support column + wheel bogie under the outer section
+    let col_c = Vec3::new(door[0], 0.0, door[1]) - dir * (b * 0.45);
+    batches.push(MeshKind::Cylinder, inst(make_transform(col_c + Vec3::new(0.0, cy * 0.5 - 1.2, 0.0), 0.0, 0.0, 0.0, Vec3::new(0.7, cy - 1.2, 0.7)), [0.9, 0.78, 0.15], 1.0, [0.0, 0.0, 0.0], 0.0, 0.5, 0.4, 0.0, false), false);
+    batches.push(MeshKind::Box, inst(make_transform(col_c + Vec3::new(0.0, 0.3, 0.0), hdg, 0.0, 0.0, Vec3::new(2.4, 0.6, 1.0)), [0.08, 0.08, 0.09], 1.0, [0.0, 0.0, 0.0], 0.0, 0.9, 0.0, 0.0, false), false);
+    let _ = mid;
 }

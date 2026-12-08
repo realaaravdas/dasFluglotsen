@@ -180,7 +180,186 @@ pub fn all_airports() -> Vec<&'static AirportDef> {
 }
 
 pub fn find_airport(icao: &str) -> Option<&'static AirportDef> {
-    all_airports().into_iter().find(|a| a.icao.eq_ignore_ascii_case(icao))
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<String, &'static AirportDef>>> = OnceLock::new();
+    let key = icao.to_ascii_uppercase();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(a) = cache.lock().unwrap().get(&key) {
+        return Some(*a);
+    }
+    let base = all_airports().into_iter().find(|a| a.icao.eq_ignore_ascii_case(icao))?;
+    let adj: &'static AirportDef = match clear_stands(base) {
+        Some(nodes) => {
+            let mut c = base.clone();
+            c.taxi_nodes = Box::leak(nodes.into_boxed_slice());
+            Box::leak(Box::new(c))
+        }
+        None => base,
+    };
+    cache.lock().unwrap().insert(key, adj);
+    Some(adj)
+}
+
+fn big_poly(p: &crate::data::real::geo::GeoPoly) -> bool {
+    use crate::data::real::geo::P_TERMINAL;
+    let mut a = 0.0f32;
+    for i in 0..p.pts.len() {
+        let (u, v) = (p.pts[i], p.pts[(i + 1) % p.pts.len()]);
+        a += u[0] * v[1] - v[0] * u[1];
+    }
+    p.kind == P_TERMINAL || a.abs() * 0.5 > 500.0
+}
+
+/// Nearest building/terminal wall point to `p` within `max_d` metres (real-data airports only).
+pub fn nearest_wall(icao: &str, p: [f32; 2], max_d: f32) -> Option<[f32; 2]> {
+    use crate::data::real::geo::{load_geo, P_APRON};
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, OnceLock};
+    static POLYS: OnceLock<Mutex<HashMap<String, Arc<Vec<Vec<[f32; 2]>>>>>> = OnceLock::new();
+    let m = POLYS.get_or_init(|| Mutex::new(HashMap::new()));
+    let polys = {
+        let mut g = m.lock().unwrap();
+        g.entry(icao.to_string())
+            .or_insert_with(|| {
+                Arc::new(load_geo(icao).map(|geo| geo.polys.into_iter().filter(|q| q.kind != P_APRON && q.pts.len() >= 3 && big_poly(q)).map(|q| q.pts).collect()).unwrap_or_default())
+            })
+            .clone()
+    };
+    let mut best: Option<([f32; 2], f32)> = None;
+    for pts in polys.iter() {
+        let n = pts.len();
+        for i in 0..n {
+            let (a, c) = (pts[i], pts[(i + 1) % n]);
+            let (dx, dz) = (c[0] - a[0], c[1] - a[1]);
+            let l2 = (dx * dx + dz * dz).max(1e-6);
+            let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / l2).clamp(0.0, 1.0);
+            let q = [a[0] + dx * t, a[1] + dz * t];
+            let d = ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt();
+            if d <= max_d && best.map_or(true, |b| d < b.1) {
+                best = Some((q, d));
+            }
+        }
+    }
+    best.map(|b| b.0)
+}
+
+/// Real OSM stand positions often sit right against the terminal wall. Pull each gate node back along
+/// its own heading until a generic widebody (fuselage + wingtips) clears every building footprint.
+fn clear_stands(ap: &AirportDef) -> Option<Vec<TaxiNodeDef>> {
+    use crate::data::real::geo::{load_geo, P_APRON};
+    let geo = load_geo(ap.icao)?;
+    struct Bd {
+        pts: Vec<[f32; 2]>,
+        bb: [f32; 4],
+    }
+    let bds: Vec<Bd> = geo
+        .polys
+        .iter()
+        .filter(|p| p.kind != P_APRON && p.pts.len() >= 3 && big_poly(p))
+        .map(|p| {
+            let mut bb = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+            for q in &p.pts {
+                bb = [bb[0].min(q[0]), bb[1].min(q[1]), bb[2].max(q[0]), bb[3].max(q[1])];
+            }
+            Bd { pts: p.pts.clone(), bb }
+        })
+        .collect();
+    let near = |x: f32, z: f32, m: f32| -> bool {
+        for b in &bds {
+            if x < b.bb[0] - m || x > b.bb[2] + m || z < b.bb[1] - m || z > b.bb[3] + m {
+                continue;
+            }
+            // inside?
+            let mut inside = false;
+            let n = b.pts.len();
+            let mut j = n - 1;
+            for i in 0..n {
+                let (pi, pj) = (b.pts[i], b.pts[j]);
+                if (pi[1] > z) != (pj[1] > z) && x < (pj[0] - pi[0]) * (z - pi[1]) / (pj[1] - pi[1]) + pi[0] {
+                    inside = !inside;
+                }
+                j = i;
+            }
+            if inside {
+                return true;
+            }
+            for i in 0..n {
+                let (a, c) = (b.pts[i], b.pts[(i + 1) % n]);
+                let (dx, dz) = (c[0] - a[0], c[1] - a[1]);
+                let l2 = (dx * dx + dz * dz).max(1e-6);
+                let t = (((x - a[0]) * dx + (z - a[1]) * dz) / l2).clamp(0.0, 1.0);
+                let (qx, qz) = (a[0] + dx * t, a[1] + dz * t);
+                if (x - qx).powi(2) + (z - qz).powi(2) < m * m {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+    // (blocked fuselage samples, blocked wing samples)
+    let score = |pos: [f32; 2], hdg: f32, remote: bool| -> (u32, u32) {
+        let (l, span) = if remote { (40.0f32, 36.0f32) } else { (64.0, 42.0) };
+        let r = hdg.to_radians();
+        let f = [r.sin(), -r.cos()];
+        let rg = [r.cos(), r.sin()];
+        let c = [pos[0] - f[0] * l * 0.34, pos[1] - f[1] * l * 0.34];
+        let mut fus = 0;
+        for k in 3..=6 {
+            let a = (k as f32 / 6.0 - 0.5) * l;
+            // nose cone sits further out than the fuselage line, and gets a bigger margin
+            let m = if k == 6 { 7.0 } else { 5.0 };
+            if near(c[0] + f[0] * a, c[1] + f[1] * a, m) {
+                fus += 1;
+            }
+        }
+        let mut wing = 0;
+        for sgn in [-1.0f32, 1.0] {
+            for fr in [] as [f32; 0] {
+                let a = -0.03 * l - 0.12 * l * fr;
+                if near(c[0] + f[0] * a + rg[0] * sgn * span * 0.5 * fr, c[1] + f[1] * a + rg[1] * sgn * span * 0.5 * fr, 1.0) {
+                    wing += 1;
+                }
+            }
+        }
+        (fus, wing)
+    };
+    let clear = |pos: [f32; 2], hdg: f32, remote: bool| -> bool {
+        let (f, w) = score(pos, hdg, remote);
+        f == 0 && w <= 1
+    };
+    let mut out: Vec<TaxiNodeDef> = ap.taxi_nodes.to_vec();
+    let mut moved = false;
+    for n in out.iter_mut().filter(|n| matches!(n.kind, TaxiNodeKind::Gate | TaxiNodeKind::RemoteStand)) {
+        let remote = n.kind == TaxiNodeKind::RemoteStand;
+        let r = n.heading_deg.to_radians();
+        let f = [r.sin(), -r.cos()];
+        if clear(n.pos, n.heading_deg, remote) {
+            continue;
+        }
+        let mut best = (score(n.pos, n.heading_deg, remote), 0.0f32);
+        let mut s = 2.0f32;
+        while s <= 60.0 {
+            let p = [n.pos[0] - f[0] * s, n.pos[1] - f[1] * s];
+            let sc = score(p, n.heading_deg, remote);
+            if sc.0 * 4 + sc.1 < best.0 .0 * 4 + best.0 .1 {
+                best = (sc, s);
+            }
+            if sc.0 == 0 && sc.1 <= 1 {
+                break;
+            }
+            s += 2.0;
+        }
+        if best.1 > 0.0 {
+            n.pos = [n.pos[0] - f[0] * best.1, n.pos[1] - f[1] * best.1];
+            moved = true;
+        }
+    }
+    if moved {
+        Some(out)
+    } else {
+        None
+    }
 }
 
 #[macro_export]

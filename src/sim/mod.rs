@@ -1223,16 +1223,42 @@ impl Simulation {
                                 ).to_string();
                             }
                             let cur = [ac.pos[0], ac.pos[2]];
-                            let d = dist2d(cur, node.pos);
-                            if d < 14.0 {
+                            let is_stand = ac.phase == FlightPhase::TaxiToGate
+                                && ac.taxi_step + 1 == ac.taxi_route.len()
+                                && matches!(node.kind, crate::data::airports::TaxiNodeKind::Gate | crate::data::airports::TaxiNodeKind::RemoteStand);
+                            // the stand node is where the nose wheel stops: park the fuselage centre behind it
+                            let tgt = if is_stand {
+                                let fw = ground::unit_fwd(node.heading_deg);
+                                let back = ac.aircraft_type.length_m() * 0.34;
+                                [node.pos[0] - fw[0] * back, node.pos[1] - fw[1] * back]
+                            } else {
+                                node.pos
+                            };
+                            let d = dist2d(cur, tgt);
+                            if d < if is_stand { 0.8 } else { 14.0 } {
+                                if is_stand {
+                                    ac.heading_deg = node.heading_deg;
+                                    ac.pos[0] = tgt[0];
+                                    ac.pos[2] = tgt[1];
+                                }
                                 ac.taxi_step += 1;
                             } else {
-                                let h = heading_to(cur, node.pos);
+                                if is_stand {
+                                    ac.speed_kts = (d * 0.55).clamp(2.5, 18.0 * crew_mult);
+                                }
+                                let h = if is_stand && d < 30.0 { node.heading_deg } else { heading_to(cur, tgt) };
                                 ac.heading_deg = lerp_angle_deg(ac.heading_deg, h, dt * 3.8);
-                                let rad = ac.heading_deg.to_radians();
                                 let spd = ac.speed_kts * 0.5144;
-                                ac.pos[0] += rad.sin() * spd * dt;
-                                ac.pos[2] -= rad.cos() * spd * dt;
+                                if is_stand && d < 30.0 {
+                                    // final approach: creep straight onto the parking spot while the nose swings square
+                                    let step = (spd * dt).min(d);
+                                    ac.pos[0] += (tgt[0] - cur[0]) / d * step;
+                                    ac.pos[2] += (tgt[1] - cur[1]) / d * step;
+                                } else {
+                                    let rad = ac.heading_deg.to_radians();
+                                    ac.pos[0] += rad.sin() * spd * dt;
+                                    ac.pos[2] -= rad.cos() * spd * dt;
+                                }
                             }
                         } else {
                             ac.taxi_step += 1;
@@ -1707,5 +1733,24 @@ mod tests {
             .and_then(|a| a.screen_pos)
             .expect("looked-at aircraft should project into viewport");
         assert!((projected[0] - 0.5).abs() < 0.12 && (projected[1] - 0.5).abs() < 0.16, "Expected centered screen_pos, got {:?}", projected);
+    }
+}
+
+#[cfg(test)]
+mod dbg_tests {
+    use super::*;
+    #[test]
+    #[ignore]
+    fn dbg_ground() {
+        let mut sim = Simulation::new();
+        sim.start_freeform("KSFO", Some(14.0), Some(WeatherType::Clear));
+        for i in 0..6000 {
+            sim.tick(0.1);
+            if i % 600 == 0 {
+                let ph: Vec<String> = sim.aircraft.iter().map(|a| format!("{:?}@{:.0},{:.0}", a.phase, a.pos[0], a.pos[2])).collect();
+                let jobs: Vec<String> = sim.ground.vehicles.iter().filter(|v| v.assigned_aircraft_id.is_some()).map(|v| format!("{:?}:{:?}", v.kind, v.job)).collect();
+                eprintln!("t={} ac={:?}\n jobs={:?}", i / 10, ph, jobs);
+            }
+        }
     }
 }

@@ -687,7 +687,7 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     let l = normalize(u.sun_dir.xyz);
     let h = normalize(l + v);
 
-    let layer_idx = clamp(i32(in.tex_params.x + 0.5), 0, 9);
+    let layer_idx = clamp(i32(in.tex_params.x + 0.5), 0, 10);
     let tiled_uv = in.uv * in.tex_params.yz;
     let tex_sample = textureSample(t_albedo, s_albedo, tiled_uv, layer_idx);
     let pbr_sample = textureSample(t_pbr, s_albedo, tiled_uv, layer_idx);
@@ -721,6 +721,12 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         let night_boost = smoothstep(0.28, 0.82, u.env_params.y) * 2.8;
         let flicker = 0.92 + 0.08 * sin(u.env_params.x * 1.4 + in.world_pos.x * 0.07);
         emissive += tex_sample.rgb * win_mask * (night_boost * flicker + 0.06);
+    }
+
+    // Layer 10 curtain-wall: lit interiors (blinds bays) glow at night
+    if layer_idx == 10 && tex_sample.a < 0.7 {
+        let night = smoothstep(0.25, 0.8, u.env_params.y);
+        emissive += vec3<f32>(1.0, 0.82, 0.52) * tex_sample.rgb * night * 2.2;
     }
 
     // Layer 5 aircraft cabin windows

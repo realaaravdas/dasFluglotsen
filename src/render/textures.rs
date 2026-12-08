@@ -1,5 +1,5 @@
 pub const TEX_SIZE: u32 = 512;
-pub const TEX_LAYERS: u32 = 10;
+pub const TEX_LAYERS: u32 = 11;
 
 #[inline]
 fn hash2(x: i32, y: i32, seed: u32) -> f32 {
@@ -265,6 +265,41 @@ fn sample_layer_pbr(layer: u32, u: f32, v: f32) -> TexelPbr {
                 normal_strength: 0.0,
             }
         }
+        // 10: Curtain-wall facade tile: two bays wide, one storey high (v=0 top). Mullions, transoms, spandrels,
+        // reflective glass with sky gradient, some bays with interior blinds.
+        10 => {
+            let bay = (u * 2.0).floor() as i32;
+            let lu = (u * 2.0).fract();
+            let hb = hash2(bay, 3, 1013);
+            let mull = lu < 0.03 || lu > 0.97;
+            let head = v < 0.10;
+            let slab = v > 0.84;
+            let transom = (v > 0.095 && v < 0.125) || (v > 0.80 && v < 0.84);
+            let mid = (v - 0.46).abs() < 0.012;
+            if mull || transom || mid {
+                let g = 0.72 + hash2(bay, 5, 1019) * 0.04;
+                return_texel([g, g * 1.01, g * 1.03, 1.0], 0.72, 0.30, 0.65, 1.6)
+            } else if head || slab {
+                let n = value_noise_tile(u * 2.0, v, 16, 1021);
+                let g = 0.80 + n * 0.05;
+                return_texel([g, g * 0.99, g * 0.96, 1.0], 0.5, 0.82, 0.8, 0.6)
+            } else {
+                // glass pane
+                let t = ((v - 0.125) / 0.7).clamp(0.0, 1.0);
+                let sky = 1.0 - t;
+                let streak = value_noise_tile(u * 2.0, v * 0.3, 8, 1031);
+                let blinds = hb > 0.72;
+                let (r, g, b) = if blinds {
+                    let slat = ((v * 90.0).fract() - 0.5).abs() * 2.0;
+                    let k = 0.50 + 0.12 * slat + 0.05 * streak;
+                    (k * 1.0, k * 0.96, k * 0.86)
+                } else {
+                    let k = 0.10 + 0.26 * sky * sky + streak * 0.05;
+                    (k * 0.80, k * 1.05, k * 1.30 + 0.01)
+                };
+                return_texel([r, g, b, if blinds { 0.4 } else { 1.0 }], if blinds { 0.55 } else { 0.06 }, 0.5, 1.0, 0.0)
+            }
+        }
         // 9: Layered Slate / Terracotta Roof Shingles
         _ => {
             let row = (v * 14.0).floor() as i32;
@@ -285,6 +320,10 @@ fn sample_layer_pbr(layer: u32, u: f32, v: f32) -> TexelPbr {
             }
         }
     }
+}
+
+fn return_texel(albedo: [f32; 4], roughness: f32, height: f32, ao: f32, normal_strength: f32) -> TexelPbr {
+    TexelPbr { albedo, height, roughness, ao, normal_strength }
 }
 
 fn sample_atc_screen(u: f32, v: f32) -> [f32; 4] {

@@ -1,5 +1,5 @@
 pub const TEX_SIZE: u32 = 512;
-pub const TEX_LAYERS: u32 = 11;
+pub const TEX_LAYERS: u32 = 16;
 
 #[inline]
 fn hash2(x: i32, y: i32, seed: u32) -> f32 {
@@ -265,6 +265,50 @@ fn sample_layer_pbr(layer: u32, u: f32, v: f32) -> TexelPbr {
                 normal_strength: 0.0,
             }
         }
+        // 11..=14: fuselage livery masks (R = primary colour, G = secondary, B = grey).  u runs nose->tail,
+        // v runs round the fuselage from the crown (0) over the belly (0.5) and back, so h = |v-0.5| is 0 at the belly.
+        11..=14 => {
+            let h = (v - 0.5).abs();
+            let (mut r, mut g, mut b) = (0.0f32, 0.0f32, 0.0f32);
+            let sm = |e0: f32, e1: f32, x: f32| ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+            // grey belly on every scheme
+            b = 1.0 - sm(0.07, 0.10, h);
+            match layer {
+                11 => {
+                    // cheatline under the windows + painted rear fuselage
+                    g = sm(0.248, 0.252, h) * (1.0 - sm(0.272, 0.276, h));
+                    g = g.max(sm(0.282, 0.285, h) * (1.0 - sm(0.292, 0.295, h)) * 0.0);
+                    r = sm(0.90, 0.93, u) * sm(0.10, 0.14, h);
+                }
+                12 => {
+                    // coloured belly up to the window line, pinstripe at the join
+                    r = 1.0 - sm(0.21, 0.215, h);
+                    g = sm(0.215, 0.218, h) * (1.0 - sm(0.238, 0.241, h));
+                    b *= 1.0 - r;
+                }
+                13 => {
+                    // painted crown with a stripe along the window line
+                    r = sm(0.34, 0.345, h);
+                    g = sm(0.325, 0.328, h) * (1.0 - sm(0.338, 0.341, h));
+                }
+                _ => {
+                    // swoosh sweeping up from the tail
+                    let edge = 0.07 + 0.30 * (u - 0.5).max(0.0) * 2.0;
+                    r = (1.0 - sm(edge, edge + 0.01, h)) * sm(0.5, 0.52, u);
+                    g = sm(edge + 0.012, edge + 0.014, h) * (1.0 - sm(edge + 0.03, edge + 0.032, h)) * sm(0.5, 0.52, u);
+                    b *= 1.0 - r;
+                }
+            }
+            TexelPbr { albedo: [r, g, b, 1.0], height: 0.5, roughness: 0.3, ao: 1.0, normal_strength: 0.0 }
+        }
+        // 15: tail-fin livery mask (u chord LE->TE, v root->tip): R unused, G = emblem + band, B = white tip stripe
+        15 => {
+            let (du, dv) = (u - 0.55, v - 0.58);
+            let disc: f32 = if (du * du * 1.6 + dv * dv) < 0.045 { 1.0 } else { 0.0 };
+            let band: f32 = if (u + v * 0.35 > 0.62 && u + v * 0.35 < 0.74) { 1.0 } else { 0.0 };
+            let tip: f32 = if v > 0.93 { 1.0 } else { 0.0 };
+            TexelPbr { albedo: [0.0, disc.max(band), tip, 1.0], height: 0.5, roughness: 0.3, ao: 1.0, normal_strength: 0.0 }
+        }
         // 10: Curtain-wall facade tile: two bays wide, one storey high (v=0 top). Mullions, transoms, spandrels,
         // reflective glass with sky gradient, some bays with interior blinds.
         10 => {
@@ -485,9 +529,9 @@ mod tests {
         for l in 0..TEX_LAYERS as usize {
             let a_slice = &albedo[l * layer_len..(l + 1) * layer_len];
             let first = a_slice[0];
-            assert!(a_slice.iter().step_by(4).any(|&px| px != first), "Albedo layer {} is flat!", l);
+            assert!(l == 15 || a_slice.iter().step_by(4).any(|&px| px != first), "Albedo layer {} is flat!", l);
             let p_slice = &pbr[l * layer_len..(l + 1) * layer_len];
-            if l != 8 {
+            if l != 8 && l < 11 {
                 let fnx = p_slice[0];
                 assert!(p_slice.iter().step_by(4).any(|&px| px != fnx), "Normal map layer {} is flat!", l);
             }

@@ -171,3 +171,9 @@ The web/WASM build is no longer a target; work focuses on the native desktop app
 - Simulated aircraft now taxi onto the stand with the fuselage centre 0.34 L behind the stand node (nose wheel on the node) and creep in straight before squaring up.
 - Boarding bridges are drawn per parked aircraft from the nearest terminal wall to the forward-left door (rotunda, two telescoping sections, wheeled column, docking hood). The baked OSM jet-bridge boxes are no longer drawn.
 - Still true: buildings are extruded OSM footprints, not photogrammetry; aircraft and vehicles are low-poly.
+
+## Authored 3D models (aircraft and ground vehicles)
+- `tools/make_models.py` generates real glTF/GLB models into `assets/models/` (9 airliner/GA types: A320, B737, B777, B787, A350, A380, B747F, MD11F, E190, C172; 14 ground vehicles; person, suitcase). Loaded by `src/render/models.rs` and drawn through the instanced renderer.
+- Airline liveries: fuselage/tail mask texture layers (11-15) tinted per airline (primary/secondary colour plus one of 4 patterns chosen from the airline ICAO). Gear retracts in flight (`|gear` material suffix).
+- Honest limits: procedurally generated (not artist-made or scanned), no real logos or lettering, no articulated control surfaces or spinning fans yet. Vehicles are simpler than aircraft.
+- `DFL_SHOWCASE=1` with `--shoot` renders a model line-up for review.

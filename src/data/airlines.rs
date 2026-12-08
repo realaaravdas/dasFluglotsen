@@ -30,6 +30,22 @@ impl AircraftType {
         }
     }
 
+    /// Name of the authored `.glb` model in assets/models.
+    pub fn model_name(self) -> &'static str {
+        match self {
+            Self::A320 => "A320",
+            Self::B737 => "B737",
+            Self::B777 => "B777",
+            Self::B787 => "B787",
+            Self::A350 => "A350",
+            Self::A380 => "A380",
+            Self::B747F => "B747F",
+            Self::MD11F => "MD11F",
+            Self::E190 => "E190",
+            Self::C172 => "C172",
+        }
+    }
+
     pub fn is_heavy(self) -> bool {
         matches!(self, Self::B777 | Self::B787 | Self::A350 | Self::A380 | Self::B747F | Self::MD11F)
     }

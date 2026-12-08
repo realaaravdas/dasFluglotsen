@@ -3,6 +3,7 @@ pub mod geomesh;
 pub mod globe;
 pub mod iconic;
 pub mod mesh;
+pub mod models;
 pub mod scene;
 pub mod textures;
 
@@ -131,7 +132,7 @@ mod gpu {
         world_opaque_pipeline: wgpu::RenderPipeline,
         world_trans_pipeline: wgpu::RenderPipeline,
 
-        meshes: [GpuMesh; MESH_COUNT],
+        meshes: Vec<GpuMesh>,
         instance_buf: wgpu::Buffer,
         batches: SceneBatches,
         staged_instances: Vec<InstanceRaw>,
@@ -832,7 +833,19 @@ mod gpu {
                 index_count: data.indices.len() as u32,
             };
 
-            let meshes = build_all_meshes().map(|data| upload_mesh(data, "mesh"));
+            let mut meshes: Vec<GpuMesh> = build_all_meshes().into_iter().map(|data| upload_mesh(data, "mesh")).collect();
+            {
+                // authored model parts, in global part order (kind = MESH_COUNT + n)
+                let mut parts: Vec<(usize, &crate::render::models::Part)> = crate::render::models::lib()
+                    .models
+                    .values()
+                    .flat_map(|m| m.parts.iter().map(|p| (p.kind, p)))
+                    .collect();
+                parts.sort_by_key(|(k, _)| *k);
+                for (_, p) in parts {
+                    meshes.push(upload_mesh(MeshData { vertices: p.mesh.vertices.clone(), indices: p.mesh.indices.clone() }, "model-part"));
+                }
+            }
 
             let instance_buf = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("instances"),
@@ -1122,9 +1135,10 @@ mod gpu {
 
             self.staged_instances.clear();
             let max_inst = self.quality.max_instances;
-            let mut opaque_ranges = [(0u32, 0u32); MESH_COUNT];
-            let mut trans_ranges = [(0u32, 0u32); MESH_COUNT];
-            for i in 0..MESH_COUNT {
+            let n_kinds = self.batches.opaque.len();
+            let mut opaque_ranges = vec![(0u32, 0u32); n_kinds];
+            let mut trans_ranges = vec![(0u32, 0u32); n_kinds];
+            for i in 0..self.meshes.len() {
                 let start = self.staged_instances.len() as u32;
                 let avail = max_inst.saturating_sub(self.staged_instances.len());
                 let take = self.batches.opaque[i].len().min(avail);
@@ -1132,7 +1146,7 @@ mod gpu {
                     .extend_from_slice(&self.batches.opaque[i][..take]);
                 opaque_ranges[i] = (start, start + take as u32);
             }
-            for i in 0..MESH_COUNT {
+            for i in 0..self.meshes.len() {
                 let start = self.staged_instances.len() as u32;
                 let avail = max_inst.saturating_sub(self.staged_instances.len());
                 let take = self.batches.transparent[i].len().min(avail);
@@ -1202,7 +1216,7 @@ mod gpu {
                 spass.set_pipeline(&self.shadow_pipeline);
                 spass.set_bind_group(0, &self.shadow_bg, &[]);
                 spass.set_vertex_buffer(1, self.instance_buf.slice(..));
-                for i in 0..MESH_COUNT {
+                for i in 0..self.meshes.len() {
                     let (s, e) = opaque_ranges[i];
                     if e > s {
                         spass.set_vertex_buffer(0, self.meshes[i].vbuf.slice(..));
@@ -1269,7 +1283,7 @@ mod gpu {
                 rpass.set_pipeline(&self.world_opaque_pipeline);
                 rpass.set_bind_group(0, &self.uniform_bg, &[]);
                 rpass.set_vertex_buffer(1, self.instance_buf.slice(..));
-                for i in 0..MESH_COUNT {
+                for i in 0..self.meshes.len() {
                     let (s, e) = opaque_ranges[i];
                     if e > s {
                         rpass.set_vertex_buffer(0, self.meshes[i].vbuf.slice(..));
@@ -1294,7 +1308,7 @@ mod gpu {
                 rpass.set_pipeline(&self.world_trans_pipeline);
                 rpass.set_bind_group(0, &self.uniform_bg, &[]);
                 rpass.set_vertex_buffer(1, self.instance_buf.slice(..));
-                for i in 0..MESH_COUNT {
+                for i in 0..self.meshes.len() {
                     let (s, e) = trans_ranges[i];
                     if e > s {
                         rpass.set_vertex_buffer(0, self.meshes[i].vbuf.slice(..));

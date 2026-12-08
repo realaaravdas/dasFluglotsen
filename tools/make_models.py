@@ -1,0 +1,1158 @@
+#!/usr/bin/env python3
+"""Procedural-but-authored 3D asset generator for dasFluglotsen.
+
+Writes real glTF binaries (.glb, openable in Blender) to assets/models/ plus assets/models/models.json
+(sidecar with light/engine anchor points). The game loads these files at runtime; no geometry for
+aircraft or ground vehicles is hard-coded in Rust any more.
+
+Conventions: metres, +Y up, aircraft/vehicle nose or front points to -Z, origin on the ground (y=0),
+x/z origin at the centre of the length.  Material names carry meaning for the engine:
+    livery_body / livery_tail / livery_trim  -> tinted with the airline colours (pattern texture layers)
+    "<name>|gear"                            -> part belongs to the landing gear (hidden when retracted)
+Usage: python3 tools/make_models.py
+"""
+import json, math, os, struct, sys
+import numpy as np
+
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "models")
+
+# name -> (rgba, roughness, metallic, emissive rgb)
+MATS = {
+    "livery_body": ((1, 1, 1, 1), 0.22, 0.35, (0, 0, 0)),
+    "livery_tail": ((1, 1, 1, 1), 0.26, 0.30, (0, 0, 0)),
+    "livery_trim": ((0.9, 0.9, 0.9, 1), 0.30, 0.40, (0, 0, 0)),
+    "wing": ((0.80, 0.82, 0.85, 1), 0.34, 0.45, (0, 0, 0)),
+    "wing_dark": ((0.30, 0.32, 0.35, 1), 0.55, 0.30, (0, 0, 0)),
+    "nacelle": ((0.88, 0.89, 0.91, 1), 0.28, 0.55, (0, 0, 0)),
+    "engine_dark": ((0.04, 0.045, 0.05, 1), 0.55, 0.60, (0, 0, 0)),
+    "engine_metal": ((0.62, 0.64, 0.68, 1), 0.30, 0.90, (0, 0, 0)),
+    "glass": ((0.015, 0.03, 0.05, 1), 0.04, 0.85, (0, 0, 0)),
+    "door": ((0.74, 0.75, 0.77, 1), 0.45, 0.30, (0, 0, 0)),
+    "tyre": ((0.025, 0.025, 0.028, 1), 0.92, 0.0, (0, 0, 0)),
+    "gear_metal": ((0.70, 0.72, 0.75, 1), 0.32, 0.88, (0, 0, 0)),
+    "hub": ((0.55, 0.56, 0.60, 1), 0.35, 0.85, (0, 0, 0)),
+    "belly": ((0.55, 0.57, 0.60, 1), 0.55, 0.40, (0, 0, 0)),
+    "prop": ((0.06, 0.06, 0.07, 1), 0.5, 0.2, (0, 0, 0)),
+    # vehicles
+    "paint_yellow": ((0.96, 0.74, 0.08, 1), 0.34, 0.25, (0, 0, 0)),
+    "paint_white": ((0.93, 0.94, 0.95, 1), 0.34, 0.25, (0, 0, 0)),
+    "paint_blue": ((0.12, 0.38, 0.74, 1), 0.34, 0.25, (0, 0, 0)),
+    "paint_red": ((0.80, 0.08, 0.07, 1), 0.34, 0.25, (0, 0, 0)),
+    "paint_orange": ((0.95, 0.42, 0.08, 1), 0.34, 0.25, (0, 0, 0)),
+    "paint_green": ((0.14, 0.52, 0.36, 1), 0.34, 0.25, (0, 0, 0)),
+    "paint_grey": ((0.46, 0.48, 0.52, 1), 0.55, 0.30, (0, 0, 0)),
+    "steel": ((0.62, 0.64, 0.68, 1), 0.40, 0.85, (0, 0, 0)),
+    "dark_plastic": ((0.06, 0.065, 0.07, 1), 0.7, 0.05, (0, 0, 0)),
+    "belt_rubber": ((0.035, 0.035, 0.04, 1), 0.85, 0.0, (0, 0, 0)),
+    "beacon_amber": ((1.0, 0.55, 0.05, 1), 0.2, 0.0, (0.9, 0.35, 0.02)),
+    "light_white": ((1, 1, 0.95, 1), 0.2, 0.0, (0.8, 0.8, 0.7)),
+    "light_red": ((0.9, 0.05, 0.05, 1), 0.2, 0.0, (0.6, 0.03, 0.03)),
+    "seat_fabric": ((0.12, 0.13, 0.15, 1), 0.9, 0.0, (0, 0, 0)),
+    "skin": ((0.80, 0.60, 0.48, 1), 0.7, 0.0, (0, 0, 0)),
+    "hivis": ((0.95, 0.80, 0.08, 1), 0.7, 0.0, (0, 0, 0)),
+    "trousers": ((0.10, 0.12, 0.20, 1), 0.8, 0.0, (0, 0, 0)),
+    "suitcase_a": ((0.08, 0.09, 0.11, 1), 0.6, 0.05, (0, 0, 0)),
+    "suitcase_b": ((0.60, 0.10, 0.09, 1), 0.6, 0.05, (0, 0, 0)),
+    "suitcase_c": ((0.15, 0.25, 0.48, 1), 0.6, 0.05, (0, 0, 0)),
+}
+
+
+def norm(v):
+    v = np.asarray(v, dtype=np.float64)
+    n = np.linalg.norm(v, axis=-1, keepdims=True)
+    return v / np.maximum(n, 1e-12)
+
+
+class Model:
+    def __init__(self, name):
+        self.name = name
+        self.prims = {}  # material -> dict(P,N,UV,I)
+        self.meta = {}
+
+    def _p(self, mat):
+        base = mat.split("|")[0]
+        assert base in MATS, mat
+        return self.prims.setdefault(mat, dict(P=[], N=[], UV=[], I=[]))
+
+    def add_tris(self, mat, P, N, UV, I):
+        d = self._p(mat)
+        off = sum(len(x) for x in d["P"])
+        P = np.asarray(P, np.float32)
+        N = np.asarray(N, np.float32)
+        t = np.asarray(I, np.uint32).reshape(-1, 3).copy()
+        e = np.cross(P[t[:, 1]] - P[t[:, 0]], P[t[:, 2]] - P[t[:, 0]])
+        bad = np.einsum("ij,ij->i", e, N[t[:, 0]] + N[t[:, 1]] + N[t[:, 2]]) < 0
+        t[bad] = t[bad][:, [0, 2, 1]]
+        ok = np.linalg.norm(e, axis=1) > 1e-14
+        t = t[ok]
+        d["P"].append(P)
+        d["N"].append(N)
+        d["UV"].append(np.asarray(UV, np.float32))
+        d["I"].append(t.reshape(-1) + off)
+
+    # ---- grid surface (ni stations x nj around). closed => last column duplicates first
+    def grid(self, mat, P, UV=None, closed=False, ref=None, flip=False):
+        P = np.asarray(P, np.float64)
+        ni, nj = P.shape[:2]
+        if UV is None:
+            UV = np.zeros((ni, nj, 2))
+            UV[:, :, 0] = np.linspace(0, 1, ni)[:, None]
+            UV[:, :, 1] = np.linspace(0, 1, nj)[None, :]
+        core = P[:, : nj - 1] if closed else P
+        di = np.gradient(core, axis=0)
+        if closed:
+            dj = np.roll(core, -1, axis=1) - np.roll(core, 1, axis=1)
+        else:
+            dj = np.gradient(core, axis=1)
+        n = np.cross(di, dj)
+        ln = np.linalg.norm(n, axis=-1)
+        # degenerate rows (poles): borrow from nearest healthy row
+        good = [i for i in range(ni) if not np.all(ln[i] < 1e-9)]
+        if good:
+            for i in range(ni):
+                if np.all(ln[i] < 1e-9):
+                    j = min(good, key=lambda g: abs(g - i))
+                    n[i] = n[j]
+        n = norm(n)
+        if ref is not None:
+            ref = np.asarray(ref, np.float64)
+            out = np.einsum("ijk,ijk->", n, core - ref[:, None, :])
+            if out < 0:
+                n = -n
+        if flip:
+            n = -n
+        if closed:
+            n = np.concatenate([n, n[:, :1]], axis=1)
+        # triangles
+        idx = []
+        for i in range(ni - 1):
+            for j in range(nj - 1):
+                a, b, c, d = i * nj + j, (i + 1) * nj + j, (i + 1) * nj + j + 1, i * nj + j + 1
+                idx += [(a, b, c), (a, c, d)]
+        idx = np.array(idx, np.uint32)
+        Pf = P.reshape(-1, 3)
+        Nf = n.reshape(-1, 3)
+        # fix winding against normals
+        t = idx.reshape(-1, 3)
+        e = np.cross(Pf[t[:, 1]] - Pf[t[:, 0]], Pf[t[:, 2]] - Pf[t[:, 0]])
+        bad = np.einsum("ij,ij->i", e, Nf[t[:, 0]] + Nf[t[:, 1]] + Nf[t[:, 2]]) < 0
+        t[bad] = t[bad][:, [0, 2, 1]]
+        keep = np.linalg.norm(e, axis=1) > 1e-14
+        self.add_tris(mat, Pf, Nf, np.asarray(UV).reshape(-1, 2), t[keep].reshape(-1))
+
+    def poly_flat(self, mat, pts3, normal):
+        """Convex or simple planar polygon fan with a fixed normal."""
+        pts3 = np.asarray(pts3, np.float64)
+        n = len(pts3)
+        N = np.tile(norm(normal), (n, 1))
+        idx = []
+        for k in range(1, n - 1):
+            idx.append((0, k, k + 1))
+        idx = np.array(idx, np.uint32)
+        e = np.cross(pts3[idx[:, 1]] - pts3[idx[:, 0]], pts3[idx[:, 2]] - pts3[idx[:, 0]])
+        bad = e @ norm(normal) < 0
+        idx[bad] = idx[bad][:, [0, 2, 1]]
+        self.add_tris(mat, pts3, N, np.zeros((n, 2)), idx.reshape(-1))
+
+    def quad(self, mat, a, b, c, d, n=None):
+        a, b, c, d = [np.asarray(x, np.float64) for x in (a, b, c, d)]
+        if n is None:
+            n = np.cross(b - a, c - a)
+        self.poly_flat(mat, [a, b, c, d], n)
+
+    # ---- revolve a profile [(axial, radius)...] about an axis ('x','y','z') through centre c
+    def revolve(self, mat, profile, axis="z", c=(0, 0, 0), seg=28, rot0=0.0, scale=(1, 1)):
+        prof = np.asarray(profile, np.float64)
+        ni = len(prof)
+        th = rot0 + np.linspace(0, 2 * math.pi, seg + 1)
+        P = np.zeros((ni, seg + 1, 3))
+        for i, (a, r) in enumerate(prof):
+            ct, st = np.cos(th) * r * scale[0], np.sin(th) * r * scale[1]
+            if axis == "z":
+                P[i] = np.stack([c[0] + ct, c[1] + st, np.full_like(th, c[2] + a)], -1)
+            elif axis == "x":
+                P[i] = np.stack([np.full_like(th, c[0] + a), c[1] + ct, c[2] + st], -1)
+            else:
+                P[i] = np.stack([c[0] + ct, np.full_like(th, c[1] + a), c[2] + st], -1)
+        refc = np.zeros((ni, 3))
+        for i, (a, r) in enumerate(prof):
+            refc[i] = {"z": (c[0], c[1], c[2] + a), "x": (c[0] + a, c[1], c[2]), "y": (c[0], c[1] + a, c[2])}[axis]
+        UV = np.zeros((ni, seg + 1, 2))
+        UV[:, :, 0] = np.linspace(0, 1, ni)[:, None]
+        UV[:, :, 1] = np.linspace(0, 1, seg + 1)[None, :]
+        self.grid(mat, P, UV, closed=True, ref=refc)
+
+    # ---- extrude a (z,y) side-profile polygon across x in [x0,x1]; walls smooth unless sharper than crease deg
+    def prism(self, mat, poly, x0, x1, crease=38.0, caps=True):
+        poly = np.asarray(poly, np.float64)
+        if signed_area(poly) < 0:
+            poly = poly[::-1]
+        n = len(poly)
+        en = []
+        for k in range(n):
+            a, b = poly[k], poly[(k + 1) % n]
+            d = b - a
+            nn = norm(np.array([d[1], -d[0]]))  # outward for CCW (z,y)
+            en.append(nn)
+        cs = math.cos(math.radians(crease))
+        for k in range(n):
+            a, b = poly[k], poly[(k + 1) % n]
+            if np.linalg.norm(b - a) < 1e-9:
+                continue
+            e0, e1 = en[k], en[(k + 1) % n]
+            ep = en[k - 1]
+            na = norm(e0 + ep) if np.dot(e0, ep) > cs else e0
+            nb = norm(e0 + e1) if np.dot(e0, e1) > cs else e0
+            P = [(x0, a[1], a[0]), (x1, a[1], a[0]), (x1, b[1], b[0]), (x0, b[1], b[0])]
+            N = [(0, na[1], na[0]), (0, na[1], na[0]), (0, nb[1], nb[0]), (0, nb[1], nb[0])]
+            UV = [(0, 0), (1, 0), (1, 1), (0, 1)]
+            self.add_tris(mat, P, N, UV, [0, 1, 2, 0, 2, 3])
+        if caps:
+            tri = ear_clip(poly)
+            for xx, sgn in ((x1, 1.0), (x0, -1.0)):
+                P = [(xx, p[1], p[0]) for p in poly]
+                N = [(sgn, 0, 0)] * n
+                I = []
+                for (i, j, k) in tri:
+                    I += [i, j, k] if sgn > 0 else [i, k, j]
+                self.add_tris(mat, P, N, np.zeros((n, 2)), I)
+
+    def box(self, mat, c, s, rot=0.0):
+        """Axis-aligned (optionally y-rotated) box centred at c with size s=(x,y,z)."""
+        hx, hy, hz = s[0] / 2, s[1] / 2, s[2] / 2
+        cr, sr = math.cos(rot), math.sin(rot)
+        def tp(x, y, z):
+            return (c[0] + x * cr + z * sr, c[1] + y, c[2] - x * sr + z * cr)
+        faces = [
+            ((-hx, -hy, hz), (hx, -hy, hz), (hx, hy, hz), (-hx, hy, hz), (0, 0, 1)),
+            ((hx, -hy, -hz), (-hx, -hy, -hz), (-hx, hy, -hz), (hx, hy, -hz), (0, 0, -1)),
+            ((hx, -hy, hz), (hx, -hy, -hz), (hx, hy, -hz), (hx, hy, hz), (1, 0, 0)),
+            ((-hx, -hy, -hz), (-hx, -hy, hz), (-hx, hy, hz), (-hx, hy, -hz), (-1, 0, 0)),
+            ((-hx, hy, hz), (hx, hy, hz), (hx, hy, -hz), (-hx, hy, -hz), (0, 1, 0)),
+            ((-hx, -hy, -hz), (hx, -hy, -hz), (hx, -hy, hz), (-hx, -hy, hz), (0, -1, 0)),
+        ]
+        for a, b, cc, d, nrm in faces:
+            P = [tp(*a), tp(*b), tp(*cc), tp(*d)]
+            nn = np.array(tp(*nrm)) - np.array(tp(0, 0, 0))
+            self.add_tris(mat, P, [nn] * 4, [(0, 0), (1, 0), (1, 1), (0, 1)], [0, 1, 2, 0, 2, 3])
+
+    def rbox(self, mat, c, s, r=0.12, rot=0.0):
+        """Box with rounded side-profile (z,y) corners."""
+        hz, hy = s[2] / 2, s[1] / 2
+        r = min(r, hz * 0.9, hy * 0.9)
+        pts = []
+        for (cz, cy, a0) in ((hz - r, hy - r, 0), (-hz + r, hy - r, 90), (-hz + r, -hy + r, 180), (hz - r, -hy + r, 270)):
+            for k in range(5):
+                a = math.radians(a0 + k * 22.5)
+                pts.append((cz + r * math.cos(a), cy + r * math.sin(a)))
+        poly = [(c[2] + p[0], c[1] + p[1]) for p in pts]
+        self.prism(mat, poly, c[0] - s[0] / 2, c[0] + s[0] / 2)
+
+    def wheel(self, tyre_mat, hub_mat, c, radius, width, axis="x"):
+        r = radius
+        prof = [(-width / 2, r * 0.62), (-width * 0.47, r * 0.93), (-width * 0.32, r), (width * 0.32, r),
+                (width * 0.47, r * 0.93), (width / 2, r * 0.62)]
+        self.revolve(tyre_mat, prof, axis, c, seg=20)
+        hubp = [(-width * 0.52, 0.001), (-width * 0.52, r * 0.55), (width * 0.52, r * 0.55), (width * 0.52, 0.001)]
+        self.revolve(hub_mat, hubp, axis, c, seg=14)
+
+    def cyl(self, mat, p0, p1, r, seg=14, cap=True):
+        p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
+        d = p1 - p0
+        L = np.linalg.norm(d)
+        a = norm(d)
+        u = norm(np.cross(a, [0, 1, 0] if abs(a[1]) < 0.9 else [1, 0, 0]))
+        v = np.cross(a, u)
+        th = np.linspace(0, 2 * math.pi, seg + 1)
+        P = np.zeros((2 if not cap else 4, seg + 1, 3))
+        ring = lambda t: (np.outer(np.cos(th), u) + np.outer(np.sin(th), v)) * r
+        if cap:
+            P[0] = p0
+            P[1] = p0 + ring(0)
+            P[2] = p1 + ring(0)
+            P[3] = p1
+        else:
+            P[0] = p0 + ring(0)
+            P[1] = p1 + ring(0)
+        ref = np.array([p0 if i in (0, 1) else p1 for i in range(len(P))]) if cap else np.array([p0, p1])
+        ref = np.array([p0, p0, p1, p1]) if cap else ref
+        self.grid(mat, P, closed=True, ref=ref)
+
+    # ---------------------------------------------------------------------------------------------
+    def write_glb(self, path):
+        mats, prims, bufs = [], [], []
+        views, accs = [], []
+        offset = 0
+        mat_index = {}
+        for name, d in self.prims.items():
+            P = np.concatenate(d["P"]).astype(np.float32)
+            N = np.concatenate(d["N"]).astype(np.float32)
+            UV = np.concatenate(d["UV"]).astype(np.float32)
+            I = np.concatenate(d["I"]).astype(np.uint32)
+            assert len(P) < 65000, (self.name, name, len(P))
+            I = I.astype(np.uint16)
+            base = name.split("|")[0]
+            rgba, rough, metal, em = MATS[base]
+            mat_index[name] = len(mats)
+            mats.append(
+                {
+                    "name": name,
+                    "pbrMetallicRoughness": {"baseColorFactor": list(rgba), "metallicFactor": metal, "roughnessFactor": rough},
+                    "emissiveFactor": list(em),
+                }
+            )
+            pr = {"attributes": {}, "material": mat_index[name], "mode": 4}
+            for key, arr, comp, typ, target in (
+                ("POSITION", P, 5126, "VEC3", 34962),
+                ("NORMAL", N, 5126, "VEC3", 34962),
+                ("TEXCOORD_0", UV, 5126, "VEC2", 34962),
+                ("indices", I, 5123, "SCALAR", 34963),
+            ):
+                raw = arr.tobytes()
+                pad = (-len(raw)) % 4
+                views.append({"buffer": 0, "byteOffset": offset, "byteLength": len(raw), "target": target})
+                acc = {"bufferView": len(views) - 1, "componentType": comp, "count": len(arr), "type": typ}
+                if key == "POSITION":
+                    acc["min"] = P.min(0).tolist()
+                    acc["max"] = P.max(0).tolist()
+                accs.append(acc)
+                bufs.append(raw + b"\0" * pad)
+                offset += len(raw) + pad
+                if key == "indices":
+                    pr["indices"] = len(accs) - 1
+                else:
+                    pr["attributes"][key] = len(accs) - 1
+            prims.append(pr)
+        gltf = {
+            "asset": {"version": "2.0", "generator": "dasFluglotsen tools/make_models.py"},
+            "scene": 0,
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"mesh": 0, "name": self.name}],
+            "meshes": [{"name": self.name, "primitives": prims}],
+            "materials": mats,
+            "buffers": [{"byteLength": offset}],
+            "bufferViews": views,
+            "accessors": accs,
+        }
+        js = json.dumps(gltf, separators=(",", ":")).encode()
+        js += b" " * ((-len(js)) % 4)
+        bin_ = b"".join(bufs)
+        total = 12 + 8 + len(js) + 8 + len(bin_)
+        with open(path, "wb") as f:
+            f.write(struct.pack("<III", 0x46546C67, 2, total))
+            f.write(struct.pack("<II", len(js), 0x4E4F534A) + js)
+            f.write(struct.pack("<II", len(bin_), 0x004E4942) + bin_)
+        tris = sum(len(np.concatenate(d["I"])) // 3 for d in self.prims.values())
+        return tris
+
+
+def signed_area(p):
+    x, y = p[:, 0], p[:, 1]
+    return 0.5 * np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y)
+
+
+def ear_clip(poly):
+    n = len(poly)
+    idx = list(range(n))
+    tris = []
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    def inside(p, a, b, c):
+        return cross(a, b, p) >= -1e-12 and cross(b, c, p) >= -1e-12 and cross(c, a, p) >= -1e-12
+    guard = 0
+    while len(idx) > 3 and guard < 10000:
+        guard += 1
+        ear = False
+        for k in range(len(idx)):
+            i0, i1, i2 = idx[k - 1], idx[k], idx[(k + 1) % len(idx)]
+            a, b, c = poly[i0], poly[i1], poly[i2]
+            if cross(a, b, c) <= 1e-12:
+                continue
+            if any(inside(poly[j], a, b, c) for j in idx if j not in (i0, i1, i2)):
+                continue
+            tris.append((i0, i1, i2))
+            idx.pop(k)
+            ear = True
+            break
+        if not ear:
+            break
+    if len(idx) == 3:
+        tris.append(tuple(idx))
+    return tris
+
+
+# ====================================================================================================
+#                                           AIRCRAFT
+# ====================================================================================================
+def airfoil(n=22, t=0.12, m=0.015, p=0.4):
+    """Closed loop around a cambered airfoil, x in [0,1] (LE->TE upper then back lower). returns (n2,2)."""
+    beta = np.linspace(0, math.pi, n)
+    x = 0.5 * (1 - np.cos(beta))
+    yt = 5 * t * (0.2969 * np.sqrt(x) - 0.1260 * x - 0.3516 * x**2 + 0.2843 * x**3 - 0.1036 * x**4)
+    yc = np.where(x < p, m / p**2 * (2 * p * x - x**2), m / (1 - p) ** 2 * ((1 - 2 * p) + 2 * p * x - x**2))
+    up = np.stack([x, yc + yt], -1)
+    lo = np.stack([x, yc - yt], -1)
+    return np.concatenate([up, lo[::-1][1:]], 0)
+
+
+def loft_wing(model, mat, stations, mirror=False, close_tip=True, uvscale=1.0):
+    """stations: list of dict(p=LE point (x,y,z), c=chord, t=thickness ratio, up=unit thickness direction,
+    twist=deg). Chord runs +Z (towards the tail)."""
+    rings = []
+    refs = []
+    for s in stations:
+        af = airfoil(t=s["t"])
+        up = norm(np.array(s.get("up", (0, 1, 0)), float))
+        zhat = np.array([0, 0, 1.0])
+        tw = math.radians(s.get("twist", 0.0))
+        # twist about the span axis (approx: rotate chord/up about the cross of chord and up)
+        span_axis = np.cross(up, zhat)
+        def rot(v, ang, ax):
+            ax = norm(ax)
+            return v * math.cos(ang) + np.cross(ax, v) * math.sin(ang) + ax * np.dot(ax, v) * (1 - math.cos(ang))
+        zz, uu = rot(zhat, tw, span_axis), rot(up, tw, span_axis)
+        pts = np.array(s["p"], float) + np.outer(af[:, 0] * s["c"], zz) + np.outer(af[:, 1] * s["c"], uu)
+        if mirror:
+            pts = pts * np.array([-1, 1, 1])
+        rings.append(pts)
+        refs.append(np.array(s["p"], float) * (np.array([-1, 1, 1]) if mirror else 1) + zhat * s["c"] * 0.4)
+    P = np.stack(rings)  # (ni, nj, 3)
+    P = np.concatenate([P, P[:, :1]], axis=1)
+    UV = np.zeros(P.shape[:2] + (2,))
+    UV[:, :, 0] = np.linspace(0, 1, P.shape[0])[:, None]
+    UV[:, :, 1] = np.linspace(0, 1, P.shape[1])[None, :]
+    model.grid(mat, P, UV, closed=True, ref=np.array(refs))
+    if close_tip:
+        # cap the outer end with a fan
+        ring = P[-1][:-1]
+        ctr = ring.mean(0)
+        outward = ring.mean(0) - np.array(refs[-1])
+        for k in range(len(ring)):
+            a, b = ring[k], ring[(k + 1) % len(ring)]
+            model.add_tris(mat, [ctr, a, b], [norm(outward)] * 3, [(0, 0)] * 3, [0, 1, 2])
+
+
+class Fus:
+    def __init__(self, L, W, H, nose, tail, droop, upsweep, axis_h, hump=0.0, hump_t=(0.06, 0.34), squash=2.0, tail_r=0.04):
+        self.L, self.W, self.H, self.nose, self.tail = L, W, H, nose, tail
+        self.droop, self.up, self.axis_h = droop, upsweep, axis_h
+        self.hump, self.hump_t, self.squash, self.tail_r = hump, hump_t, squash, tail_r
+
+    def scale(self, t):
+        ne = self.nose / self.L
+        te = self.tail / self.L
+        if t < ne:
+            x = t / ne
+            return math.sqrt(max(0.0, 1 - (1 - x) ** 2.15)) * 0.985 + 0.0
+        if t > 1 - te:
+            y = min(1.0, max(0.0, (t - (1 - te)) / te))
+            return max(self.tail_r, (1 - y**1.75) ** 0.62)
+        return 1.0
+
+    def cy(self, t):
+        ne = self.nose / self.L
+        te = self.tail / self.L
+        c = self.axis_h
+        if t < ne:
+            x = t / ne
+            c -= self.droop * (1 - x) ** 2
+        if t > 1 - te:
+            y = (t - (1 - te)) / te
+            c += self.up * y**1.6
+        return c
+
+    def hump_h(self, t):
+        a, b = self.hump_t
+        if self.hump <= 0 or t < a or t > b:
+            return 0.0
+        u = (t - a) / (b - a)
+        return self.hump * math.sin(math.pi * min(1, u * 1.15)) ** 0.8 * (1 if u < 0.87 else max(0, (1 - u) / 0.13))
+
+    def point(self, t, ang, off=0.0):
+        """ang from top (0) clockwise looking from the nose; +x side first."""
+        s = self.scale(t)
+        W, H = self.W / 2 * s, self.H / 2 * s
+        e = self.squash
+        sa, ca = math.sin(ang), math.cos(ang)
+        x = W * math.copysign(abs(sa) ** (2 / e), sa)
+        y = H * math.copysign(abs(ca) ** (2 / e), ca)
+        if ca > 0:
+            y += self.hump_h(t) * ca**1.5
+        cy = self.cy(t)
+        p = np.array([x, cy + y, -self.L / 2 + t * self.L])
+        if off:
+            n = norm(np.array([x / max(W, 1e-6) ** 2 if W > 1e-6 else 0, y / max(H, 1e-6) ** 2 if H > 1e-6 else 0, 0]))
+            p = p + n * off
+        return p
+
+    def build(self, model, mat="livery_body", nt=84, nseg=40):
+        ts = 0.5 * (1 - np.cos(np.linspace(0, math.pi, nt)))
+        # extra density at nose / tail via monotone remap
+        ts = np.unique(np.concatenate([ts, np.linspace(0, self.nose / self.L, 14), np.linspace(1 - self.tail / self.L, 1, 14)]))
+        angs = np.linspace(0, 2 * math.pi, nseg + 1)
+        P = np.zeros((len(ts), nseg + 1, 3))
+        ref = np.zeros((len(ts), 3))
+        for i, t in enumerate(ts):
+            for j, a in enumerate(angs):
+                P[i, j] = self.point(t, a)
+            ref[i] = (0, self.cy(t), -self.L / 2 + t * self.L)
+        UV = np.zeros(P.shape[:2] + (2,))
+        UV[:, :, 0] = ts[:, None]
+        UV[:, :, 1] = (angs / (2 * math.pi))[None, :]
+        model.grid(mat, P, UV, closed=True, ref=ref)
+        # tail cap
+        t = 1.0
+        ring = P[-1][:-1]
+        model.poly_flat("belly", ring[::-1], (0, 0, 1))
+
+
+def add_windows(model, fus, z0, z1, row_y_frac, pitch=0.508, size=(0.23, 0.34), both=True, off=0.012, mat="glass"):
+    n = int((z1 - z0) / pitch)
+    for side in ((1,) if not both else (1, -1)):
+        for k in range(n):
+            z = z0 + k * pitch
+            t = (z + fus.L / 2) / fus.L
+            s = fus.scale(t)
+            if s < 0.93:
+                continue
+            ca = row_y_frac
+            ang = math.acos(max(-1, min(1, ca)))
+            c = fus.point(t, ang if side > 0 else 2 * math.pi - ang, off)
+            sa, cca = math.sin(ang), math.cos(ang)
+            up = np.array([-side * cca * 0.0 + (-cca) * side * 1.0, sa, 0.0]) if False else np.array([-cca * side, sa, 0])
+            up = norm(up)
+            zh = np.array([0, 0, 1.0])
+            hw, hh = size[0] / 2, size[1] / 2
+            q = [c - zh * hw - up * hh, c + zh * hw - up * hh, c + zh * hw + up * hh, c - zh * hw + up * hh]
+            nrm = norm(np.cross(q[1] - q[0], q[2] - q[0]))
+            outward = np.array([side * sa, cca, 0])
+            if nrm @ outward < 0:
+                q = q[::-1]
+            model.quad(mat, *q, n=outward)
+
+
+def add_panel(model, fus, t0, t1, a0, a1, mat="glass", off=0.02, nx=4, ny=4):
+    """A curved window panel following the fuselage surface, both sides."""
+    for side in (1, -1):
+        P = np.zeros((nx + 1, ny + 1, 3))
+        for i, t in enumerate(np.linspace(t0, t1, nx + 1)):
+            for j, a in enumerate(np.linspace(a0, a1, ny + 1)):
+                aa = a if side > 0 else 2 * math.pi - a
+                P[i, j] = fus.point(t, aa, off)
+        ref = np.array([[0, fus.cy((t0 + t1) / 2), -fus.L / 2 + t * fus.L] for t in np.linspace(t0, t1, nx + 1)])
+        model.grid(mat, P, closed=False, ref=ref)
+
+
+def add_doors(model, fus, fracs, y_frac=0.12, size=(1.0, 1.85), mat="door"):
+    for side in (1, -1):
+        for fr in fracs:
+            t = fr
+            ang = math.acos(max(-1, min(1, y_frac)))
+            c = fus.point(t, ang if side > 0 else 2 * math.pi - ang, 0.014)
+            sa, ca = math.sin(ang), math.cos(ang)
+            up = norm(np.array([-ca * side, sa, 0]))
+            zh = np.array([0, 0, 1.0])
+            hw, hh = size[0] / 2, size[1] / 2
+            outward = np.array([side * sa, ca, 0])
+            # frame as 4 thin strips so the door reads as an outline
+            w = 0.05
+            def strip(a, b, c2, d):
+                model.quad(mat, a, b, c2, d, n=outward)
+            tl, tr, br, bl = c - zh * hw + up * hh, c + zh * hw + up * hh, c + zh * hw - up * hh, c - zh * hw - up * hh
+            for (p0, p1, dz, du) in ((tl, tr, 0, -1), (bl, br, 0, 1), (tl, bl, 1, 0), (tr, br, -1, 0)):
+                o = zh * dz * w + up * du * w
+                strip(p0, p1, p1 + o, p0 + o)
+
+
+def add_engine(model, c, length, diam, mat="nacelle", spin=True, tail_cone=0.0):
+    """Turbofan along z centred at c (c is the intake-lip centre); intake faces -Z."""
+    R = diam / 2
+    prof = [
+        (0.10 * length, 0.80 * R), (0.03 * length, 0.835 * R), (0.0, 0.89 * R), (0.012 * length, 0.97 * R),
+        (0.06 * length, 1.0 * R), (0.28 * length, 0.995 * R), (0.62 * length, 0.93 * R), (0.88 * length, 0.80 * R),
+        (1.0 * length, 0.68 * R), (0.97 * length, 0.62 * R),
+    ]
+    model.revolve(mat, prof, "z", c, seg=32)
+    # fan face + spinner
+    model.revolve("engine_dark", [(0.10 * length, 0.0), (0.10 * length, 0.80 * R)], "z", c, seg=28)
+    if spin:
+        model.revolve("engine_metal", [(0.04 * length, 0.0), (0.075 * length, 0.10 * R), (0.10 * length, 0.17 * R)], "z", c, seg=16)
+    # core exhaust plug
+    z1 = c[2] + length
+    model.revolve("engine_metal", [(0.86 * length, 0.50 * R), (1.0 * length, 0.46 * R), (1.16 * length, 0.14 * R), (1.20 * length, 0.0)], "z", c, seg=20)
+    model.revolve("engine_dark", [(0.88 * length, 0.62 * R), (0.99 * length, 0.62 * R), (1.0 * length, 0.47 * R)], "z", c, seg=20)
+
+
+def build_airliner(name, S):
+    m = Model(name)
+    L, W = S["L"], S["W"]
+    H = S.get("H", W)
+    ah = S["axis_h"]
+    fus = Fus(L, W, H, S["nose"], S["tail"], S.get("droop", 0.28 * W / 2 * 0.0 + 0.35), S.get("upsweep", 0.55 * W / 2),
+              ah, hump=S.get("hump", 0.0), hump_t=S.get("hump_t", (0.07, 0.33)))
+    fus.build(m)
+    R = W / 2
+    # ---- cockpit + windows + doors
+    ne = S["nose"] / L
+    add_panel(m, fus, ne * 0.70, ne * 0.97, math.radians(14), math.radians(44), nx=3, ny=5)
+    add_panel(m, fus, ne * 0.70, ne * 0.97, math.radians(47), math.radians(66), nx=3, ny=3)
+    if not S.get("cargo"):
+        z0 = -L / 2 + S["nose"] * 1.05
+        z1 = L / 2 - S["tail"] * 0.95
+        add_windows(m, fus, z0, z1, S.get("win_y", 0.26))
+        if S.get("win2"):
+            add_windows(m, fus, -L / 2 + L * 0.13, -L / 2 + L * 0.62, S["win2"], pitch=0.62, size=(0.22, 0.30))
+    add_doors(m, fus, S["doors"], y_frac=S.get("door_y", 0.10), size=S.get("door_size", (1.0, 1.9)))
+    # belly fairing (wing-body)
+    wz = -L / 2 + S["wing_x"] * L  # LE root z
+    fair_len = S["root_chord"] * 0.95
+    fair = [(wz + fair_len * 0.15, ah - R * 0.60), (wz + fair_len * 0.55, ah - R * 0.97), (wz + fair_len * 1.35, ah - R * 1.0),
+            (wz + fair_len * 1.85, ah - R * 0.78), (wz + fair_len * 1.6, ah - R * 0.55), (wz + fair_len * 0.3, ah - R * 0.50)]
+    m.prism("belly", fair, -R * 0.78, R * 0.78, crease=60)
+
+    # ---- wings
+    sp = S["span"] / 2
+    root_x = R * 0.55
+    yr = ah - R * S.get("wing_low", 0.48)
+    dih = math.radians(S["dihedral"])
+    sw = math.tan(math.radians(S["sweep"]))
+    kink = S.get("kink", 0.36)
+    stations = []
+    ns = 14
+    tipx = sp
+    wing_tip = S.get("tip", "none")
+    flex = S.get("flex", 0.0)
+    for k in range(ns + 1):
+        s = k / ns
+        x = root_x + (sp - root_x) * s
+        if s <= kink:
+            ch = S["root_chord"] + (S["mid_chord"] - S["root_chord"]) * (s / kink)
+            sweep_mul = 0.55
+        else:
+            ch = S["mid_chord"] + (S["tip_chord"] - S["mid_chord"]) * ((s - kink) / (1 - kink))
+            sweep_mul = 1.0
+        le_z = wz + (x - root_x) * sw * (1.0 if s > kink else sweep_mul)
+        if s > kink:
+            le_z = wz + (sp * kink + (-root_x * (1 - kink))) * sw * 0 + (root_x + (sp - root_x) * kink - root_x) * sw * 0.55 + (x - (root_x + (sp - root_x) * kink)) * sw
+        y = yr + math.tan(dih) * (x - root_x) + flex * (x - root_x) ** 2 / (sp**2) * sp * 0.06
+        t = 0.145 - 0.06 * s
+        stations.append(dict(p=(x, y, le_z), c=ch, t=t, up=(0, 1, 0), twist=-2.5 * s))
+    # tips
+    last = stations[-1]
+    if wing_tip == "sharklet" or wing_tip == "blended":
+        hgt = S.get("tip_h", 1.9)
+        for k in range(1, 7):
+            u = k / 6
+            ang = math.radians(S.get("cant", 78)) * (u**0.8)  # rotates from horizontal to vertical
+            cx = last["p"][0] + math.sin(0.2) * hgt * u * 0.6 + hgt * 0.15 * u**2
+            cy = last["p"][1] + hgt * (u**0.9)
+            cz = last["p"][2] + hgt * u * 0.9 + (0.3 * u**2) * hgt
+            ch = last["c"] * (1 - 0.62 * u)
+            up = (math.cos(ang), math.sin(ang) * 0 + (1 - u * 0.97), 0)
+            up = norm(np.array([math.sin(ang * 0.95), math.cos(ang * 0.95), 0]))
+            stations.append(dict(p=(cx, cy, cz), c=max(ch, 0.35), t=0.09, up=tuple(up), twist=0))
+    elif wing_tip == "raked":
+        ext = S.get("tip_h", 2.4)
+        for k in range(1, 4):
+            u = k / 3
+            stations.append(dict(p=(last["p"][0] + ext * u, last["p"][1] + ext * 0.18 * u, last["p"][2] + ext * 1.15 * u * (0.6 + 0.4 * u)),
+                                 c=last["c"] * (1 - 0.78 * u) + 0.2, t=0.08, up=(0, 1, 0)))
+    tip_x = max(st["p"][0] for st in stations)
+    tip_y = max(st["p"][1] for st in stations)
+    tip_z = [st["p"][2] for st in stations if st["p"][0] == tip_x][0]
+    loft_wing(m, "wing", stations, mirror=False)
+    loft_wing(m, "wing", stations, mirror=True)
+    # coloured winglet / tip cap (airline trim)
+    if wing_tip in ("sharklet", "blended"):
+        tr = stations[-6:]
+        loft_wing(m, "livery_trim", tr, mirror=False, close_tip=True)
+        loft_wing(m, "livery_trim", tr, mirror=True, close_tip=True)
+    # leading-edge slat / flap track fairings
+    for s in (0.25, 0.45, 0.65):
+        x = root_x + (sp - root_x) * s
+        zloc = None
+    # ---- engines
+    anchors = []
+    for ex in S["engines"]:
+        xe, de, le, fwd, drop = ex["x"], ex["d"], ex["len"], ex["fwd"], ex["drop"]
+        # wing LE z and y at x
+        frac = (xe - root_x) / (sp - root_x)
+        i = min(int(frac * ns), ns - 1)
+        st0, st1 = stations[i], stations[i + 1]
+        u = frac * ns - i
+        le_z = st0["p"][2] + (st1["p"][2] - st0["p"][2]) * u
+        wy = st0["p"][1] + (st1["p"][1] - st0["p"][1]) * u
+        cz = le_z - fwd
+        cy = wy - drop
+        for sgn in (1, -1):
+            add_engine(m, (sgn * xe, cy, cz), le, de)
+            # pylon
+            pz0, pz1 = cz + le * 0.18, cz + le * 0.92
+            pol = [(pz0, cy + de * 0.46), (pz1, cy + de * 0.40), (le_z + 2.8, wy + 0.1), (le_z - 0.2, wy + 0.18)]
+            xx = sgn * xe
+            m.prism("nacelle", pol, xx - 0.17, xx + 0.17, crease=70)
+        anchors.append([xe, cy, cz])
+    # ---- tail
+    tz = L / 2 - S["tail"] * 0.55 - S["fin_root"] * 0.75
+    fh = S["fin_h"]
+    base_y = ah + R * 0.55
+    fs = []
+    for k in range(9):
+        s = k / 8
+        y = base_y + fh * s
+        z = tz + math.tan(math.radians(S["fin_sweep"])) * fh * s
+        ch = S["fin_root"] + (S["fin_tip"] - S["fin_root"]) * s
+        fs.append(dict(p=(0, y, z), c=ch, t=0.11 - 0.03 * s, up=(1, 0, 0)))
+    for st in fs:
+        st["p"] = (0.0, st["p"][1], st["p"][2])
+    # airfoil in fin: thickness along X
+    finm = Model("tmp")
+    loft_wing(m, "livery_tail", fs, mirror=False)
+    # tail-plane
+    hz = L / 2 - S["tail"] * 0.75 - S["hs_root"]
+    hy = ah + R * (0.45 + S.get("hs_up", 0.1))
+    hx0 = R * 0.35
+    hsp = S["hs_span"] / 2
+    hs = []
+    for k in range(7):
+        s = k / 6
+        x = hx0 + (hsp - hx0) * s
+        z = hz + math.tan(math.radians(S["hs_sweep"])) * (x - hx0)
+        ch = S["hs_root"] + (S["hs_tip"] - S["hs_root"]) * s
+        hs.append(dict(p=(x, hy + 0.06 * x, z), c=ch, t=0.10 - 0.03 * s, up=(0, 1, 0)))
+    loft_wing(m, "wing", hs, mirror=False)
+    loft_wing(m, "wing", hs, mirror=True)
+    # ---- extra tail engine (MD-11 style)
+    if S.get("tail_engine"):
+        te = S["tail_engine"]
+        add_engine(m, (0, base_y + fh * 0.12 + 0.2, L / 2 - te["len"] - S["tail"] * 0.35 + 0.0), te["len"], te["d"])
+        # S-duct fairing
+        fpoly = [(L / 2 - S["tail"] * 1.4, ah + R * 0.55), (L / 2 - S["tail"] * 0.2, base_y + fh * 0.12 + te["d"] * 0.2),
+                 (L / 2 - S["tail"] * 0.0, base_y + fh * 0.12), (L / 2 - S["tail"] * 0.4, ah + R * 0.65)]
+        anchors.append([0, base_y + fh * 0.12 + 0.2, L / 2 - 6])
+    # ---- landing gear (group)
+    gear = "|gear"
+    ng = S["nose_gear_t"]
+    nz = -L / 2 + ng * L
+    tyre_r = S["nose_tyre"]
+    belly = ah - R * 0.92
+    m.cyl("gear_metal" + gear, (0, belly + 0.4, nz), (0, tyre_r, nz - 0.1), 0.11, seg=12)
+    for sgn in (-1, 1):
+        m.wheel("tyre" + gear, "hub" + gear, (sgn * tyre_r * 0.85, tyre_r, nz - 0.1), tyre_r, tyre_r * 0.55)
+    m.cyl("gear_metal" + gear, (0, belly + 0.2, nz - 0.1 + 0.6), (0, belly + 0.9, nz - 0.1), 0.05, seg=8)
+    # nose gear doors
+    m.box("belly" + gear, (R * 0.55, belly + 0.3, nz), (0.05, 1.3, 1.4))
+    m.box("belly" + gear, (-R * 0.55, belly + 0.3, nz), (0.05, 1.3, 1.4))
+    mg = S["main_gear"]
+    mr = mg["tyre"]
+    for sgn in (-1, 1):
+        gx = sgn * mg["x"]
+        gz = wz + mg["z"]
+        top = ah - R * (0.55 if mg.get("body") else 0.2)
+        topy = yr + 0.2 if not mg.get("body") else belly + 0.7
+        m.cyl("gear_metal" + gear, (gx, topy, gz), (gx, mr + 0.2, gz), 0.17, seg=12)
+        m.cyl("gear_metal" + gear, (gx - sgn * 0.0, topy, gz - 0.9), (gx, mr + 0.5, gz), 0.07, seg=8)
+        n_ax = mg["axles"]
+        for a in range(n_ax):
+            az = gz + (a - (n_ax - 1) / 2) * mr * 2.35
+            m.cyl("gear_metal" + gear, (gx, mr, az), (gx, mr, gz), 0.07, seg=8) if n_ax > 1 else None
+            for wx in (-1, 1):
+                m.wheel("tyre" + gear, "hub" + gear, (gx + wx * mr * 0.62, mr, az), mr, mr * 0.58)
+        if n_ax > 1:
+            m.box("gear_metal" + gear, (gx, mr + 0.05, gz), (mr * 1.5, 0.22, n_ax * mr * 2.35))
+    for extra in S.get("body_gear", []):
+        for sgn in ((-1, 1) if extra["x"] > 0 else (0,)):
+            gx = sgn * extra["x"]
+            gz = wz + extra["z"]
+            m.cyl("gear_metal" + gear, (gx, belly + 0.6, gz), (gx, mr + 0.2, gz), 0.15, seg=10)
+            n_ax = extra["axles"]
+            for a in range(n_ax):
+                az = gz + (a - (n_ax - 1) / 2) * mr * 2.35
+                for wx in (-1, 1):
+                    m.wheel("tyre" + gear, "hub" + gear, (gx + wx * mr * 0.62, mr, az), mr, mr * 0.58)
+    # APU exhaust + antennas + beacon
+    m.revolve("engine_dark", [(0, 0.22), (0.4, 0.2)], "z", (0, ah + R * 0.18 + S["upsweep"] * 0.8 if False else ah + fus.up * 0.95 + R * 0.05, L / 2 + 0.0), seg=12)
+    m.box("engine_metal", (0, ah + fus.H / 2 + fus.hump + 0.12, -L / 2 + L * 0.38), (0.06, 0.3, 0.5))
+    m.box("engine_metal", (0, ah - fus.H / 2 - 0.12, -L / 2 + L * 0.34), (0.06, 0.22, 0.6))
+    m.meta = dict(
+        tip=[tip_x, tip_y, tip_z + 0.6],
+        engines=anchors,
+        nose=[0, ah - 0.3, -L / 2 + 0.5],
+        tail=[0, base_y + fh, tz + math.tan(math.radians(S["fin_sweep"])) * fh + S["fin_tip"]],
+        height=base_y + fh,
+        axis=ah,
+        len=L,
+        span=S["span"],
+        beacon_top=[0, ah + fus.H / 2 + fus.hump + 0.15, -L / 2 + L * 0.42],
+        beacon_bottom=[0, ah - fus.H / 2 - 0.1, -L / 2 + L * 0.40],
+    )
+    return m
+
+
+SPECS = {
+    "A320": dict(L=37.6, W=3.95, H=4.14, axis_h=3.55, nose=4.6, tail=9.6, droop=0.45, upsweep=1.0, wing_x=0.385, root_chord=6.2, mid_chord=3.9,
+                 tip_chord=1.55, span=35.8, sweep=25, dihedral=5.0, tip="sharklet", tip_h=1.9, wing_low=0.52,
+                 engines=[dict(x=5.75, d=2.35, len=4.5, fwd=2.2, drop=1.5)], fin_h=6.2, fin_root=6.2, fin_tip=2.3, fin_sweep=34,
+                 hs_span=12.45, hs_root=3.6, hs_tip=1.2, hs_sweep=29, nose_gear_t=0.115, nose_tyre=0.38,
+                 main_gear=dict(x=3.8, z=3.1, tyre=0.58, axles=1), doors=[0.115, 0.46, 0.60, 0.885], win_y=0.30),
+    "B737": dict(L=38.5, W=3.76, H=4.0, axis_h=3.4, nose=4.9, tail=9.2, droop=0.35, upsweep=0.95, wing_x=0.385, root_chord=7.0, mid_chord=4.2,
+                 tip_chord=1.7, span=35.8, sweep=25.5, dihedral=6.0, tip="blended", tip_h=2.4, wing_low=0.55,
+                 engines=[dict(x=5.15, d=2.3, len=4.2, fwd=2.5, drop=1.15)], fin_h=6.3, fin_root=6.0, fin_tip=2.1, fin_sweep=36,
+                 hs_span=14.3, hs_root=3.5, hs_tip=1.3, hs_sweep=32, nose_gear_t=0.12, nose_tyre=0.36,
+                 main_gear=dict(x=3.5, z=3.0, tyre=0.55, axles=1), doors=[0.11, 0.42, 0.58, 0.86], win_y=0.30),
+    "B777": dict(L=73.9, W=6.2, H=6.3, axis_h=5.3, nose=8.5, tail=17.5, droop=0.55, upsweep=1.6, wing_x=0.395, root_chord=14.0, mid_chord=8.0,
+                 tip_chord=3.0, span=64.8, sweep=31.6, dihedral=5.5, tip="raked", tip_h=2.6, wing_low=0.50, flex=1.0,
+                 engines=[dict(x=9.6, d=4.1, len=7.4, fwd=4.2, drop=2.9)], fin_h=9.8, fin_root=10.5, fin_tip=3.9, fin_sweep=40,
+                 hs_span=21.8, hs_root=7.0, hs_tip=2.3, hs_sweep=36, nose_gear_t=0.105, nose_tyre=0.55,
+                 main_gear=dict(x=5.5, z=9.5, tyre=0.65, axles=3), doors=[0.10, 0.27, 0.46, 0.64, 0.86], win_y=0.30),
+    "B787": dict(L=62.8, W=5.77, H=5.97, axis_h=4.9, nose=7.6, tail=14.0, droop=0.5, upsweep=1.4, wing_x=0.40, root_chord=11.0, mid_chord=6.2,
+                 tip_chord=2.0, span=60.1, sweep=32.2, dihedral=5.0, tip="raked", tip_h=2.4, wing_low=0.50, flex=2.2,
+                 engines=[dict(x=9.0, d=3.55, len=6.2, fwd=3.6, drop=2.5)], fin_h=8.2, fin_root=8.8, fin_tip=3.2, fin_sweep=38,
+                 hs_span=19.0, hs_root=5.6, hs_tip=1.9, hs_sweep=34, nose_gear_t=0.105, nose_tyre=0.5,
+                 main_gear=dict(x=5.1, z=8.0, tyre=0.6, axles=2), doors=[0.10, 0.28, 0.50, 0.70, 0.88], win_y=0.30),
+    "A350": dict(L=66.8, W=5.96, H=6.09, axis_h=5.0, nose=8.4, tail=15.0, droop=0.5, upsweep=1.5, wing_x=0.40, root_chord=11.5, mid_chord=6.4,
+                 tip_chord=2.1, span=64.8, sweep=31.9, dihedral=5.0, tip="blended", tip_h=3.2, cant=72, wing_low=0.50, flex=1.6,
+                 engines=[dict(x=9.6, d=3.75, len=6.5, fwd=3.8, drop=2.7)], fin_h=8.6, fin_root=9.0, fin_tip=3.4, fin_sweep=38,
+                 hs_span=20.0, hs_root=5.8, hs_tip=2.0, hs_sweep=35, nose_gear_t=0.105, nose_tyre=0.52,
+                 main_gear=dict(x=5.2, z=8.4, tyre=0.62, axles=3), doors=[0.10, 0.28, 0.50, 0.70, 0.88], win_y=0.30),
+    "A380": dict(L=72.7, W=7.14, H=8.4, axis_h=6.2, nose=9.0, tail=19.0, droop=0.6, upsweep=1.9, wing_x=0.385, root_chord=17.0, mid_chord=9.0,
+                 tip_chord=2.8, span=79.8, sweep=33.5, dihedral=5.5, tip="blended", tip_h=3.3, cant=82, wing_low=0.52, flex=1.4,
+                 engines=[dict(x=12.0, d=3.7, len=6.8, fwd=4.0, drop=2.6), dict(x=25.0, d=3.7, len=6.8, fwd=3.6, drop=2.9)],
+                 fin_h=10.8, fin_root=11.0, fin_tip=4.8, fin_sweep=42, hs_span=30.4, hs_root=9.0, hs_tip=3.0, hs_sweep=38,
+                 nose_gear_t=0.10, nose_tyre=0.58, main_gear=dict(x=6.0, z=11.5, tyre=0.65, axles=2),
+                 body_gear=[dict(x=2.2, z=14.0, axles=3)], doors=[0.095, 0.25, 0.46, 0.62, 0.85], win_y=0.22, win2=0.74,
+                 door_y=0.0, door_size=(1.1, 2.0)),
+    "B747F": dict(L=76.3, W=6.5, H=7.0, axis_h=5.6, nose=9.0, tail=17.0, droop=0.5, upsweep=1.7, wing_x=0.385, root_chord=15.5, mid_chord=8.4,
+                  tip_chord=2.8, span=68.4, sweep=37.5, dihedral=6.5, tip="blended", tip_h=3.6, cant=80, wing_low=0.50, flex=1.2,
+                  engines=[dict(x=11.4, d=3.0, len=6.0, fwd=3.6, drop=2.4), dict(x=23.5, d=3.0, len=6.0, fwd=3.2, drop=2.6)],
+                  fin_h=11.0, fin_root=10.2, fin_tip=4.3, fin_sweep=40, hs_span=22.0, hs_root=8.0, hs_tip=2.6, hs_sweep=37,
+                  nose_gear_t=0.115, nose_tyre=0.58, main_gear=dict(x=5.3, z=9.0, tyre=0.62, axles=2),
+                  body_gear=[dict(x=2.3, z=12.0, axles=2)], doors=[0.12, 0.7], hump=1.9, cargo=True),
+    "MD11F": dict(L=61.2, W=6.0, H=6.1, axis_h=5.0, nose=7.5, tail=14.0, droop=0.45, upsweep=1.6, wing_x=0.40, root_chord=12.0, mid_chord=6.6,
+                  tip_chord=2.3, span=51.7, sweep=35, dihedral=6.0, tip="blended", tip_h=2.8, cant=80, wing_low=0.52,
+                  engines=[dict(x=10.0, d=2.95, len=5.8, fwd=3.4, drop=2.1)], fin_h=7.2, fin_root=8.5, fin_tip=3.4, fin_sweep=44,
+                  hs_span=17.0, hs_root=6.5, hs_tip=2.2, hs_sweep=36, nose_gear_t=0.10, nose_tyre=0.5,
+                  main_gear=dict(x=5.0, z=8.0, tyre=0.58, axles=2), body_gear=[dict(x=0.0, z=9.5, axles=2)],
+                  tail_engine=dict(d=2.9, len=5.4), doors=[0.12, 0.7], cargo=True),
+    "E190": dict(L=36.2, W=3.01, H=3.4, axis_h=2.9, nose=4.2, tail=8.6, droop=0.3, upsweep=0.9, wing_x=0.40, root_chord=5.2, mid_chord=3.1,
+                 tip_chord=1.3, span=28.7, sweep=23, dihedral=4.5, tip="sharklet", tip_h=1.3, wing_low=0.42,
+                 engines=[dict(x=4.4, d=1.95, len=3.7, fwd=1.9, drop=1.35)], fin_h=5.0, fin_root=5.0, fin_tip=1.9, fin_sweep=36,
+                 hs_span=10.0, hs_root=3.2, hs_tip=1.1, hs_sweep=28, nose_gear_t=0.12, nose_tyre=0.32,
+                 main_gear=dict(x=2.95, z=2.4, tyre=0.5, axles=1), doors=[0.115, 0.58, 0.86], win_y=0.30, door_size=(0.9, 1.7)),
+}
+
+
+def build_c172():
+    m = Model("C172")
+    L = 8.3
+    fus = Fus(L, 1.2, 1.5, 1.6, 3.4, 0.0, 0.25, 1.35, squash=2.6, tail_r=0.06)
+    fus.build(m, nt=36, nseg=28)
+    # windows (cabin glass) and nose cowl
+    add_panel(m, fus, 0.26, 0.42, math.radians(25), math.radians(95), nx=4, ny=4, off=0.012)
+    # high wing with struts
+    wing = []
+    for k in range(7):
+        s = k / 6
+        wing.append(dict(p=(0.4 + 5.1 * s, 2.55, -0.4 + 0.0 * s + 0.2 * s), c=1.6 - 0.45 * s, t=0.13 - 0.02 * s, up=(0, 1, 0)))
+    loft_wing(m, "wing", wing, mirror=False)
+    loft_wing(m, "wing", wing, mirror=True)
+    for sgn in (1, -1):
+        m.cyl("wing_dark", (sgn * 0.5, 1.2, -0.4), (sgn * 2.7, 2.5, -0.2), 0.04, seg=8) if False else m.cyl("steel", (sgn * 0.55, 0.9, -0.3), (sgn * 2.8, 2.5, -0.15), 0.035, seg=8)
+    # tail
+    fin = []
+    for k in range(6):
+        s = k / 5
+        fin.append(dict(p=(0, 1.5 + 1.15 * s, 2.55 + 1.0 * s), c=1.6 - 0.8 * s, t=0.1, up=(1, 0, 0)))
+    loft_wing(m, "livery_tail", fin, mirror=False)
+    hs = []
+    for k in range(5):
+        s = k / 4
+        hs.append(dict(p=(0.15 + 1.6 * s, 1.55, 3.2 + 0.3 * s), c=1.0 - 0.35 * s, t=0.1, up=(0, 1, 0)))
+    loft_wing(m, "wing", hs, mirror=False)
+    loft_wing(m, "wing", hs, mirror=True)
+    # propeller spinner and blades (static, drawn as a disc-ish blur by two blades)
+    m.revolve("engine_metal", [(-L / 2 - 0.25, 0.0), (-L / 2 - 0.1, 0.12), (-L / 2 + 0.05, 0.2)], "z", (0, 1.35, 0), seg=16)
+    for a in (0.0, math.pi):
+        c, s_ = math.cos(a + 0.35), math.sin(a + 0.35)
+        m.quad("prop", (0.04 * s_, 1.35 + 0.04 * c, -L / 2 - 0.1), (-0.04 * s_, 1.35 - 0.04 * c, -L / 2 - 0.1),
+               (-0.04 * s_ + 0.95 * c * -1 * -1 * 0 + 0.95 * s_ * 0 + 0.95 * c * 0 - 0.9 * s_ * 0 + 0.0, 1.35 - 0.04 * c + 0.0, -L / 2 - 0.05),
+               (0.04 * s_, 1.35 + 0.04 * c, -L / 2 - 0.05), n=(0, 0, -1)) if False else None
+    # fixed tricycle gear
+    for sgn in (1, -1):
+        m.cyl("steel|gear", (sgn * 0.3, 0.95, 0.4), (sgn * 1.2, 0.33, 0.35), 0.035, seg=8)
+        m.wheel("tyre|gear", "hub|gear", (sgn * 1.25, 0.33, 0.35), 0.33, 0.17)
+    m.cyl("steel|gear", (0, 0.95, -1.5), (0, 0.27, -1.55), 0.04, seg=8)
+    m.wheel("tyre|gear", "hub|gear", (0, 0.27, -1.55), 0.27, 0.13)
+    m.meta = dict(tip=[5.5, 2.5, 0.0], engines=[[0, 1.35, -L / 2]], nose=[0, 1.3, -L / 2 + 0.3], tail=[0, 3.0, 3.8], height=3.0, axis=1.35, len=L,
+                  span=11.0, beacon_top=[0, 2.3, 1.2], beacon_bottom=[0, 0.9, 0.0])
+    return m
+
+
+# ====================================================================================================
+#                                        GROUND VEHICLES
+# ====================================================================================================
+def wheels4(m, xs, zs, r, w, y=None, extra_mat=None):
+    for x in xs:
+        for z in zs:
+            m.wheel("tyre", "hub", (x, r if y is None else y, z), r, w)
+
+
+def vehicle_tug():
+    m = Model("tug")
+    m.rbox("paint_yellow", (0, 0.75, 0.2), (2.5, 0.9, 4.6), 0.18)
+    m.rbox("paint_yellow", (0, 1.45, -1.0), (2.2, 0.9, 1.8), 0.16)  # cab
+    m.box("glass", (0, 1.5, -1.92), (2.0, 0.65, 0.04)) if False else None
+    m.rbox("glass", (0, 1.52, -1.06), (2.22, 0.55, 1.62), 0.1)
+    m.rbox("paint_yellow", (0, 2.0, -1.0), (2.3, 0.1, 1.9), 0.04)
+    m.box("dark_plastic", (0, 0.45, -2.35), (2.4, 0.3, 0.25))  # bumper
+    m.box("dark_plastic", (0, 0.45, 2.55), (2.4, 0.3, 0.25))
+    m.box("steel", (0, 0.5, 2.7), (0.5, 0.3, 0.3))  # tow hitch
+    m.cyl("beacon_amber", (0, 2.05, -0.5), (0, 2.28, -0.5), 0.12, seg=10)
+    wheels4(m, (-1.1, 1.1), (-1.45, 1.55), 0.5, 0.45)
+    m.box("light_white", (-0.8, 0.8, -2.43), (0.35, 0.18, 0.04))
+    m.box("light_white", (0.8, 0.8, -2.43), (0.35, 0.18, 0.04))
+    m.box("light_red", (-0.8, 0.8, 2.69), (0.35, 0.18, 0.04))
+    m.box("light_red", (0.8, 0.8, 2.69), (0.35, 0.18, 0.04))
+    return m
+
+
+def vehicle_stair():
+    m = Model("stair_truck")
+    m.rbox("paint_white", (0, 0.95, -1.1), (2.5, 1.0, 4.4), 0.15)  # chassis
+    m.rbox("paint_white", (0, 1.9, -2.2), (2.3, 1.2, 1.7), 0.18)  # cab
+    m.rbox("glass", (0, 2.1, -2.23), (2.34, 0.6, 1.5), 0.1)
+    # staircase (rises toward +z) with platform
+    for k in range(11):
+        m.box("steel", (0, 1.25 + k * 0.2, 0.45 + k * 0.28), (1.2, 0.07, 0.3))
+    m.box("steel", (0, 3.55, 3.6), (1.4, 0.1, 1.2))
+    for sgn in (-1, 1):
+        m.cyl("paint_white", (sgn * 0.62, 1.4, 0.4), (sgn * 0.62, 3.1, 3.2), 0.035)
+        m.cyl("paint_white", (sgn * 0.62, 2.4, 0.4), (sgn * 0.62, 4.1, 3.2), 0.035)
+        m.cyl("paint_white", (sgn * 0.62, 3.55, 3.0), (sgn * 0.62, 4.15, 3.0), 0.035)
+    m.box("paint_white", (0, 3.9, 4.18), (1.4, 0.8, 0.05))
+    m.box("dark_plastic", (0, 3.62, 4.28), (1.4, 0.22, 0.22))  # rubber bumper at fuselage
+    m.box("paint_white", (0, 2.4, 1.2), (0.06, 0.06, 0.06))
+    wheels4(m, (-1.05, 1.05), (-2.1, 1.0), 0.5, 0.42)
+    m.cyl("beacon_amber", (0, 3.1, -2.2), (0, 3.3, -2.2), 0.12)
+    return m
+
+
+def vehicle_pax_bus():
+    m = Model("pax_bus")
+    m.rbox("paint_blue", (0, 1.65, 0), (2.8, 2.5, 11.4), 0.35)
+    m.box("paint_white", (0, 2.9, 0), (2.7, 0.08, 11.2)) if False else None
+    for k in range(5):
+        m.rbox("glass", (1.39, 2.05, -4.3 + k * 2.0), (0.04, 1.05, 1.6), 0.15)
+        m.rbox("glass", (-1.39, 2.05, -4.3 + k * 2.0), (0.04, 1.05, 1.6), 0.15)
+    m.rbox("glass", (0, 2.05, -5.72), (2.4, 1.1, 0.06), 0.12)
+    m.rbox("glass", (0, 2.05, 5.72), (2.4, 1.0, 0.06), 0.12)
+    m.box("paint_white", (0, 0.85, 0), (2.82, 0.16, 11.42))
+    for z in (-2.0, 3.2):
+        m.box("dark_plastic", (1.41, 1.3, z), (0.02, 1.9, 1.4))
+    m.box("dark_plastic", (0, 0.55, -5.7), (2.7, 0.35, 0.3))
+    m.box("dark_plastic", (0, 0.55, 5.7), (2.7, 0.35, 0.3))
+    wheels4(m, (-1.18, 1.18), (-3.7, 3.9), 0.52, 0.42)
+    m.box("paint_grey", (0, 3.0, 0), (2.4, 0.2, 5.0))  # roof ac unit
+    return m
+
+
+def vehicle_bag_tractor():
+    m = Model("bag_tractor")
+    m.rbox("paint_yellow", (0, 0.8, 0.3), (1.6, 0.75, 2.4), 0.15)
+    m.rbox("paint_yellow", (0, 1.5, -0.55), (1.5, 0.9, 1.2), 0.12)
+    m.rbox("glass", (0, 1.6, -0.55), (1.52, 0.55, 1.05), 0.08)
+    for x in (-0.7, 0.7):
+        m.cyl("steel", (x, 1.95, -1.05), (x, 2.45, -1.05), 0.03) if False else m.cyl("steel", (x, 1.95, -1.1), (x, 2.2, -1.1), 0.03)
+    m.box("paint_yellow", (0, 2.22, -0.5), (1.6, 0.08, 1.6))  # roof
+    m.box("dark_plastic", (0, 0.5, -1.55), (1.6, 0.25, 0.2))
+    m.box("steel", (0, 0.5, 1.6), (0.3, 0.2, 0.3))
+    m.cyl("beacon_amber", (0, 2.26, -0.5), (0, 2.42, -0.5), 0.08)
+    wheels4(m, (-0.72, 0.72), (-0.85, 1.05), 0.36, 0.32)
+    return m
+
+
+def vehicle_bag_cart():
+    m = Model("bag_cart")
+    m.rbox("steel", (0, 0.55, 0), (1.95, 0.12, 3.0), 0.03)
+    m.box("paint_grey", (0, 0.9, 0), (1.9, 0.5, 0.06)) if False else None
+    for sx in (-1, 1):
+        m.box("paint_grey", (sx * 0.96, 0.85, 0), (0.05, 0.55, 3.0))
+    m.box("paint_grey", (0, 0.85, 1.48), (1.9, 0.55, 0.05))
+    m.box("steel", (0, 0.5, -1.9), (0.1, 0.1, 0.9))  # drawbar
+    wheels4(m, (-0.88, 0.88), (-1.1, 1.1), 0.27, 0.2)
+    return m
+
+
+def vehicle_fuel():
+    m = Model("fuel_truck")
+    m.rbox("paint_white", (0, 1.0, -0.2), (2.55, 0.9, 7.6), 0.1)
+    m.rbox("paint_white", (0, 2.0, -3.3), (2.4, 1.5, 1.9), 0.2)
+    m.rbox("glass", (0, 2.2, -3.33), (2.44, 0.8, 1.7), 0.12)
+    m.revolve("paint_white", [(-2.9, 0.78), (-2.7, 1.05), (-2.5, 1.12), (2.5, 1.12), (2.9, 1.05), (3.0, 0.78)], "z", (0, 2.45, 1.0), seg=28, scale=(1.05, 1.0))
+    m.box("paint_red", (0, 1.7, 1.0), (2.58, 0.18, 5.9)) if False else None
+    for z in (-1.0, 0.6, 2.2, 3.4):
+        m.box("steel", (0, 3.58, z), (0.5, 0.1, 0.5)) if z == 0.6 else None
+    m.box("paint_red", (0, 1.45, 4.0), (2.6, 0.5, 0.06))
+    m.cyl("steel", (-1.1, 3.4, 0.6), (-1.1, 3.62, 0.6), 0.28)
+    m.box("steel", (0, 1.35, 3.95), (1.8, 0.8, 0.5))  # rear panel
+    m.box("paint_red", (1.3, 2.4, 1.0), (0.02, 0.28, 5.2))
+    m.box("paint_red", (-1.3, 2.4, 1.0), (0.02, 0.28, 5.2))
+    wheels4(m, (-1.12, 1.12), (-3.2, 1.3, 3.0), 0.52, 0.42)
+    m.cyl("beacon_amber", (0, 3.15, -3.3), (0, 3.35, -3.3), 0.12)
+    return m
+
+
+def vehicle_loader():
+    m = Model("cargo_loader")
+    m.rbox("paint_blue", (0, 1.0, 0), (2.8, 0.9, 5.2), 0.15)
+    m.rbox("paint_blue", (0, 1.85, 1.65), (2.4, 1.25, 1.7), 0.15)  # cab at rear
+    m.rbox("glass", (0, 2.0, 1.7), (2.44, 0.65, 1.5), 0.1)
+    m.box("steel", (0, 1.55, -1.7), (1.6, 0.8, 0.4))
+    m.box("dark_plastic", (0, 0.5, -2.5), (2.6, 0.35, 0.25))
+    wheels4(m, (-1.2, 1.2), (-1.8, 1.8), 0.55, 0.45)
+    m.cyl("beacon_amber", (0, 2.5, 1.7), (0, 2.7, 1.7), 0.1)
+    return m
+
+
+def vehicle_loader_belt():
+    """Conveyor belt; origin at the hinge end, extends toward -Z for 6 m."""
+    m = Model("loader_belt")
+    m.box("belt_rubber", (0, 0.0, -3.0), (1.05, 0.12, 6.0))
+    for sx in (-1, 1):
+        m.box("steel", (sx * 0.58, 0.14, -3.0), (0.07, 0.3, 6.0))
+    for k in range(8):
+        m.box("steel", (0, 0.07, -0.4 - k * 0.8), (1.0, 0.02, 0.05))
+    m.box("steel", (0, -0.22, -3.0), (0.9, 0.3, 5.6))
+    m.box("dark_plastic", (0, 0.1, -6.05), (1.3, 0.3, 0.2))
+    return m
+
+
+def vehicle_toilet():
+    m = Model("toilet_truck")
+    m.rbox("paint_green", (0, 1.0, 0), (2.4, 0.9, 5.6), 0.12)
+    m.rbox("paint_green", (0, 2.0, -2.0), (2.3, 1.4, 1.7), 0.18)
+    m.rbox("glass", (0, 2.2, -2.03), (2.34, 0.75, 1.5), 0.12)
+    m.rbox("paint_white", (0, 2.0, 1.0), (2.2, 1.5, 2.8), 0.15)
+    m.box("steel", (0, 2.9, 1.0), (1.6, 0.1, 2.0))
+    m.cyl("steel", (1.2, 1.4, 2.4), (1.2, 1.4, 3.2), 0.08)
+    wheels4(m, (-1.0, 1.0), (-2.0, 1.8), 0.5, 0.4)
+    m.cyl("beacon_amber", (0, 2.75, -2.0), (0, 2.95, -2.0), 0.1)
+    return m
+
+
+def vehicle_deice():
+    m = Model("deice_truck")
+    m.rbox("paint_orange", (0, 1.05, 0.2), (2.6, 1.0, 7.4), 0.12)
+    m.rbox("paint_orange", (0, 2.2, -3.0), (2.4, 1.5, 1.9), 0.18)
+    m.rbox("glass", (0, 2.4, -3.04), (2.44, 0.8, 1.7), 0.12)
+    m.box("steel", (0, 1.9, 1.0), (0.5, 1.5, 0.5))
+    m.box("steel", (0, 3.3, -0.5), (0.4, 0.4, 5.0))  # boom (stowed)
+    m.rbox("paint_white", (0, 3.9, -2.9), (1.6, 0.9, 1.2), 0.1)  # basket
+    m.rbox("paint_orange", (0, 2.1, 2.5), (2.3, 1.1, 2.2), 0.1)  # fluid tank
+    wheels4(m, (-1.15, 1.15), (-3.0, 1.0, 2.8), 0.55, 0.45)
+    m.cyl("beacon_amber", (0, 3.4, -3.0), (0, 3.6, -3.0), 0.12)
+    return m
+
+
+def vehicle_fire():
+    m = Model("fire_truck")
+    m.rbox("paint_red", (0, 1.25, 0.6), (2.6, 1.3, 7.8), 0.15)
+    m.rbox("paint_red", (0, 2.4, -3.3), (2.5, 1.7, 2.1), 0.2)
+    m.rbox("glass", (0, 2.65, -3.36), (2.54, 0.85, 1.9), 0.12)
+    m.rbox("paint_red", (0, 2.4, 0.6), (2.3, 1.4, 4.2), 0.1)
+    m.revolve("steel", [(-0.9, 0.12), (-0.8, 0.2), (0.8, 0.2), (0.9, 0.12)], "y", (0, 3.1, 0.6), seg=12)
+    m.cyl("steel", (0, 3.4, 0.6), (0, 3.55, -1.2), 0.12)  # roof monitor
+    m.box("paint_white", (0, 1.3, 0.6), (2.62, 0.15, 7.8))
+    m.box("steel", (1.3, 1.1, 1.0), (0.02, 0.8, 2.6))
+    m.box("steel", (-1.3, 1.1, 1.0), (0.02, 0.8, 2.6))
+    wheels4(m, (-1.2, 1.2), (-3.3, 1.4, 3.3), 0.62, 0.5)
+    for dx in (-0.6, 0.6):
+        m.box("light_red", (dx, 3.3, -3.9), (0.6, 0.1, 0.12))
+    return m
+
+
+def vehicle_ambulance():
+    m = Model("ambulance")
+    m.rbox("paint_white", (0, 1.25, 0.9), (2.2, 1.7, 3.6), 0.18)
+    m.rbox("paint_white", (0, 1.05, -1.5), (2.1, 1.0, 2.0), 0.18)
+    m.rbox("glass", (0, 1.65, -1.9), (2.14, 0.65, 1.2), 0.1)
+    m.box("paint_red", (1.12, 1.2, 0.9), (0.02, 0.28, 3.4))
+    m.box("paint_red", (-1.12, 1.2, 0.9), (0.02, 0.28, 3.4))
+    m.box("paint_red", (0, 2.15, 1.2), (0.2, 0.7, 0.2)) if False else None
+    m.box("light_red", (0, 2.18, -0.9), (1.5, 0.12, 0.2))
+    m.box("light_white", (0, 2.18, -0.7), (1.5, 0.08, 0.1))
+    wheels4(m, (-0.98, 0.98), (-1.6, 1.8), 0.42, 0.3)
+    return m
+
+
+def vehicle_shuttle():
+    m = Model("shuttle_van")
+    m.rbox("paint_blue", (0, 1.45, 0), (2.4, 1.9, 6.4), 0.35)
+    for k in range(4):
+        m.rbox("glass", (1.21, 1.85, -2.2 + k * 1.5), (0.04, 0.8, 1.2), 0.1)
+        m.rbox("glass", (-1.21, 1.85, -2.2 + k * 1.5), (0.04, 0.8, 1.2), 0.1)
+    m.rbox("glass", (0, 1.9, -3.18), (2.1, 0.9, 0.06), 0.15)
+    m.box("paint_white", (0, 0.8, 0), (2.42, 0.1, 6.4))
+    m.box("dark_plastic", (0, 0.55, -3.15), (2.3, 0.3, 0.2))
+    wheels4(m, (-1.0, 1.0), (-2.2, 2.0), 0.42, 0.3)
+    return m
+
+
+def vehicle_buggy():
+    m = Model("crew_buggy")
+    m.rbox("paint_white", (0, 0.65, 0.1), (1.25, 0.45, 2.3), 0.1)
+    m.rbox("paint_white", (0, 0.95, 1.0), (1.2, 0.5, 0.8), 0.08)  # rear cargo bed
+    m.box("seat_fabric", (0, 0.98, -0.1), (1.0, 0.1, 0.55))
+    m.box("seat_fabric", (0, 1.3, 0.2), (1.0, 0.5, 0.08))
+    for sx in (-1, 1):
+        m.cyl("steel", (sx * 0.55, 0.9, -0.7), (sx * 0.55, 2.0, -0.7), 0.025)
+        m.cyl("steel", (sx * 0.55, 0.9, 0.7), (sx * 0.55, 2.0, 0.7), 0.025)
+    m.box("paint_white", (0, 2.03, 0.0), (1.3, 0.05, 1.7))
+    m.box("steel", (0, 1.35, -0.95), (1.0, 0.04, 0.04))
+    m.rbox("glass", (0, 1.45, -0.98), (1.0, 0.55, 0.04), 0.05)
+    m.box("dark_plastic", (0, 0.4, -1.2), (1.2, 0.2, 0.15))
+    m.cyl("beacon_amber", (0, 2.06, 0.5), (0, 2.18, 0.5), 0.06)
+    wheels4(m, (-0.58, 0.58), (-0.75, 0.85), 0.3, 0.2)
+    return m
+
+
+def person():
+    m = Model("person")
+    m.box("trousers", (-0.1, 0.45, 0), (0.15, 0.9, 0.2))
+    m.box("trousers", (0.1, 0.45, 0), (0.15, 0.9, 0.2))
+    m.rbox("hivis", (0, 1.25, 0), (0.44, 0.62, 0.26), 0.07)
+    m.box("hivis", (-0.29, 1.25, 0), (0.1, 0.55, 0.12))
+    m.box("hivis", (0.29, 1.25, 0), (0.1, 0.55, 0.12))
+    m.revolve("skin", [(1.58, 0.001), (1.6, 0.1), (1.72, 0.12), (1.84, 0.1), (1.9, 0.001)], "y", (0, 0, 0), seg=14)
+    m.box("hivis", (0, 1.9, 0.0), (0.26, 0.05, 0.28))  # helmet cap
+    return m
+
+
+def suitcases():
+    m = Model("suitcase")
+    m.rbox("suitcase_a", (0, 0.25, 0), (0.55, 0.5, 0.78), 0.06)
+    m.box("steel", (0, 0.52, 0), (0.18, 0.04, 0.05))
+    return m
+
+
+def main():
+    os.makedirs(OUT, exist_ok=True)
+    meta = {}
+    builders = []
+    for name, S in SPECS.items():
+        builders.append(build_airliner(name, S))
+    builders.append(build_c172())
+    for f in (vehicle_tug, vehicle_stair, vehicle_pax_bus, vehicle_bag_tractor, vehicle_bag_cart, vehicle_fuel, vehicle_loader,
+              vehicle_loader_belt, vehicle_toilet, vehicle_deice, vehicle_fire, vehicle_ambulance, vehicle_shuttle, vehicle_buggy,
+              person, suitcases):
+        builders.append(f())
+    for m in builders:
+        tris = m.write_glb(os.path.join(OUT, m.name + ".glb"))
+        meta[m.name] = m.meta
+        print(f"{m.name:14s} {tris:7d} tris")
+    with open(os.path.join(OUT, "models.json"), "w") as f:
+        json.dump(meta, f, indent=1)
+
+
+if __name__ == "__main__":
+    main()

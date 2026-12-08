@@ -20,6 +20,7 @@ serde_json = "1.0"
 base64 = "0.22"
 rand = "0.8"
 earcutr = "0.4"
+gltf = { version = "1.4.1", default-features = false, features = ["utils", "names"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wgpu = { version = "30.0.2", features = ["webgpu", "webgl"] }

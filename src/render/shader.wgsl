@@ -687,7 +687,7 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     let l = normalize(u.sun_dir.xyz);
     let h = normalize(l + v);
 
-    let layer_idx = clamp(i32(in.tex_params.x + 0.5), 0, 10);
+    let layer_idx = clamp(i32(in.tex_params.x + 0.5), 0, 15);
     let tiled_uv = in.uv * in.tex_params.yz;
     let tex_sample = textureSample(t_albedo, s_albedo, tiled_uv, layer_idx);
     let pbr_sample = textureSample(t_pbr, s_albedo, tiled_uv, layer_idx);
@@ -721,6 +721,24 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         let night_boost = smoothstep(0.28, 0.82, u.env_params.y) * 2.8;
         let flicker = 0.92 + 0.08 * sin(u.env_params.x * 1.4 + in.world_pos.x * 0.07);
         emissive += tex_sample.rgb * win_mask * (night_boost * flicker + 0.06);
+    }
+
+    // Layers 11-15: airline livery masks (R primary, G secondary, B grey); emissive.rgb carries the secondary colour
+    if layer_idx >= 11 && tex_blend > 0.2 {
+        let m = tex_sample.rgb;
+        var c = vec3<f32>(0.93, 0.94, 0.95);
+        let body = in.base_color_alpha.rgb;
+        let sec = in.emissive_rgb_str.rgb;
+        if layer_idx == 15 {
+            c = mix(body, sec, m.g);
+            c = mix(c, vec3<f32>(0.93, 0.94, 0.95), m.b);
+        } else {
+            c = mix(c, body, m.r);
+            c = mix(c, sec, m.g);
+            c = mix(c, vec3<f32>(0.50, 0.52, 0.56), m.b);
+        }
+        albedo = c;
+        emissive = vec3<f32>(0.0);
     }
 
     // Layer 10 curtain-wall: lit interiors (blinds bays) glow at night

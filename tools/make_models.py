@@ -1007,29 +1007,46 @@ def build_c172():
     for k in range(7):
         s = k / 6
         wing.append(dict(p=(0.4 + 5.1 * s, 2.55, -0.4 + 0.0 * s + 0.2 * s), c=1.6 - 0.45 * s, t=0.13 - 0.02 * s, up=(0, 1, 0)))
-    loft_wing(m, "wing", wing, mirror=False)
-    loft_wing(m, "wing", wing, mirror=True)
-    for sgn in (1, -1):
-        m.cyl("wing_dark", (sgn * 0.5, 1.2, -0.4), (sgn * 2.7, 2.5, -0.2), 0.04, seg=8) if False else m.cyl("steel", (sgn * 0.55, 0.9, -0.3), (sgn * 2.8, 2.5, -0.15), 0.035, seg=8)
+    for sg in (1, -1):
+        mir = sg < 0
+        sd = "l" if mir else "r"
+        wing_piece(m, "wing", wing, 0, 1, 0, 0.70, mir, n=28)
+        wing_piece(m, "wing", wing, 0, 0.45, 0.70, 1.0, mir, grp=1, ch="flap", k=0.6, name="flap_" + sd, n=24)
+        wing_piece(m, "wing", wing, 0.45, 1, 0.70, 1.0, mir, grp=1, ch="roll", k=(0.45 if mir else -0.45), name="aileron_" + sd, n=24)
+        m.cyl("steel", (sg * 0.55, 0.9, -0.3), (sg * 2.8, 2.5, -0.15), 0.035, seg=8)
+        m.box("light_red" if mir else "light_green", (sg * 5.55, 2.52, 0.2), (0.12, 0.1, 0.2))
     # tail
     fin = []
     for k in range(6):
-        s = k / 5
-        fin.append(dict(p=(0, 1.5 + 1.15 * s, 2.55 + 1.0 * s), c=1.6 - 0.8 * s, t=0.1, up=(1, 0, 0)))
-    loft_wing(m, "livery_tail", fin, mirror=False)
+        s_ = k / 5
+        fin.append(dict(p=(0, 1.5 + 1.15 * s_, 2.55 + 1.0 * s_), c=1.6 - 0.8 * s_, t=0.1, up=(1, 0, 0)))
+    wing_piece(m, "livery_tail", fin, 0, 1, 0, 0.62, False, n=24)
+    wing_piece(m, "livery_tail", fin, 0, 1, 0.62, 1.0, False, grp=1, ch="yaw", k=0.45, name="rudder", hinge_c=0.62, n=20)
     hs = []
     for k in range(5):
-        s = k / 4
-        hs.append(dict(p=(0.15 + 1.6 * s, 1.55, 3.2 + 0.3 * s), c=1.0 - 0.35 * s, t=0.1, up=(0, 1, 0)))
-    loft_wing(m, "wing", hs, mirror=False)
-    loft_wing(m, "wing", hs, mirror=True)
-    # propeller spinner and blades (static, drawn as a disc-ish blur by two blades)
-    m.revolve("engine_metal", [(-L / 2 - 0.25, 0.0), (-L / 2 - 0.1, 0.12), (-L / 2 + 0.05, 0.2)], "z", (0, 1.35, 0), seg=16)
-    for a in (0.0, math.pi):
-        c, s_ = math.cos(a + 0.35), math.sin(a + 0.35)
-        m.quad("prop", (0.04 * s_, 1.35 + 0.04 * c, -L / 2 - 0.1), (-0.04 * s_, 1.35 - 0.04 * c, -L / 2 - 0.1),
-               (-0.04 * s_ + 0.95 * c * -1 * -1 * 0 + 0.95 * s_ * 0 + 0.95 * c * 0 - 0.9 * s_ * 0 + 0.0, 1.35 - 0.04 * c + 0.0, -L / 2 - 0.05),
-               (0.04 * s_, 1.35 + 0.04 * c, -L / 2 - 0.05), n=(0, 0, -1)) if False else None
+        s_ = k / 4
+        hs.append(dict(p=(0.15 + 1.6 * s_, 1.55, 3.2 + 0.3 * s_), c=1.0 - 0.35 * s_, t=0.1, up=(0, 1, 0)))
+    for sg in (1, -1):
+        mir = sg < 0
+        wing_piece(m, "wing", hs, 0, 1, 0, 0.60, mir, n=24)
+        wing_piece(m, "wing", hs, 0, 1, 0.60, 1.0, mir, grp=1, ch="pitch", k=-0.5, name="elev_" + ("l" if mir else "r"), hinge_c=0.60, n=20)
+    # propeller + spinner (spins on the engine)
+    with m.group("prop", "spin", (0, 1.35, -L / 2 - 0.1), (0, 0, 1), 1.0):
+        m.revolve("engine_metal", [(-L / 2 - 0.30, 0.0), (-L / 2 - 0.2, 0.12), (-L / 2 - 0.02, 0.2)], "z", (0, 1.35, 0), seg=18)
+        for a_ in (0.35,):
+            c_, s_2 = math.cos(a_), math.sin(a_)
+            for sgn in (1, -1):
+                r0, r1 = 0.18, 0.95
+                for (wd, rr) in ((0.13, r0), (0.17, 0.55), (0.09, r1)):
+                    pass
+                m.quad("prop", (-L * 0 + sgn * c_ * r0 - s_2 * 0.07, 1.35 + sgn * s_2 * r0 + c_ * 0.07, -L / 2 - 0.1),
+                       (sgn * c_ * r1 - s_2 * 0.05, 1.35 + sgn * s_2 * r1 + c_ * 0.05, -L / 2 - 0.12),
+                       (sgn * c_ * r1 + s_2 * 0.05, 1.35 + sgn * s_2 * r1 - c_ * 0.05, -L / 2 - 0.12),
+                       (sgn * c_ * r0 + s_2 * 0.07, 1.35 + sgn * s_2 * r0 - c_ * 0.07, -L / 2 - 0.1), n=(0, 0, -1))
+                m.quad("prop", (sgn * c_ * r0 + s_2 * 0.07, 1.35 + sgn * s_2 * r0 - c_ * 0.07, -L / 2 - 0.1),
+                       (sgn * c_ * r1 + s_2 * 0.05, 1.35 + sgn * s_2 * r1 - c_ * 0.05, -L / 2 - 0.12),
+                       (sgn * c_ * r1 - s_2 * 0.05, 1.35 + sgn * s_2 * r1 + c_ * 0.05, -L / 2 - 0.12),
+                       (sgn * c_ * r0 - s_2 * 0.07, 1.35 + sgn * s_2 * r0 + c_ * 0.07, -L / 2 - 0.1), n=(0, 0, 1))
     # fixed tricycle gear
     for sgn in (1, -1):
         m.cyl("steel|gear", (sgn * 0.3, 0.95, 0.4), (sgn * 1.2, 0.33, 0.35), 0.035, seg=8)
@@ -1050,6 +1067,52 @@ def wheels4(m, xs, zs, r, w, y=None, extra_mat=None):
             m.wheel("tyre", "hub", (x, r if y is None else y, z), r, w)
 
 
+
+def arches(m, xs, zs, r, w):
+    """Wheel-arch lips + mud flaps over/behind each wheel."""
+    for x in xs:
+        for z in zs:
+            m.revolve("dark_plastic", [(-w * 0.5, r * 1.12), (w * 0.5, r * 1.12)], "x", (x, r, z), seg=24)
+            m.box("dark_plastic", (x + (0.0), r * 0.35, z + r * 1.18), (w * 0.9, r * 0.7, 0.03))  # mud flap
+
+
+def lamps(m, z, xh, y, front=True, wide=0.3):
+    s = -1 if front else 1
+    for sx in (-1, 1):
+        m.box("light_white" if front else "light_red", (sx * (xh - 0.35), y, z + s * 0.0), (wide, 0.16, 0.05))
+        m.box("beacon_amber" if front else "light_red", (sx * (xh - 0.35), y - 0.22, z), (wide * 0.7, 0.1, 0.05))
+    m.box("dark_plastic", (0, y - 0.05, z + s * 0.02), (xh * 0.9, 0.34, 0.05))  # grille / panel
+    for k in range(4):
+        m.box("steel", (0, y - 0.15 + k * 0.08, z + s * 0.045), (xh * 0.85, 0.018, 0.02))
+    m.box("paint_white", (0, y - 0.38, z + s * 0.02), (0.42, 0.11, 0.03))  # number plate
+
+
+def cab_details(m, xh, z0, z1, y0, y1, windscreen_z=None, front=True):
+    """Door outlines, handles, mirrors, wipers, steps for a cab spanning z0..z1 (z0 front)."""
+    for sx in (-1, 1):
+        x = sx * (xh + 0.012)
+        zc = (z0 + z1) / 2
+        dz = (z1 - z0) * 0.55
+        for (c, sz) in (((x, (y0 + y1) / 2, zc - dz / 2), (0.02, y1 - y0 - 0.55, 0.03)), ((x, (y0 + y1) / 2, zc + dz / 2), (0.02, y1 - y0 - 0.55, 0.03)),
+                        ((x, y0 + 0.15, zc), (0.02, 0.03, dz)), ((x, y1 - 0.45, zc), (0.02, 0.03, dz))):
+            m.box("dark_plastic", c, sz)
+        m.box("steel", (x + sx * 0.02, (y0 + y1) / 2 - 0.1, zc + dz * 0.35), (0.04, 0.04, 0.2))  # handle
+        m.box("steel", (sx * (xh + 0.18), y0 - 0.45, zc), (0.35, 0.05, 0.4))  # step
+        # mirror on a stalk
+        m.cyl("steel", (sx * xh, y1 - 0.3, z0 + 0.15), (sx * (xh + 0.28), y1 - 0.25, z0 + 0.1), 0.012, seg=6)
+        m.box("dark_plastic", (sx * (xh + 0.3), y1 - 0.3, z0 + 0.08), (0.05, 0.26, 0.14))
+    if windscreen_z is not None:
+        for sx in (-0.4, 0.4):
+            m.box("dark_plastic", (sx * xh, y1 - 0.55, windscreen_z - 0.03), (xh * 0.7, 0.025, 0.02))  # wipers
+
+
+def hazard_bumper(m, z, xh, y, h=0.22):
+    n = 8
+    for k in range(n):
+        w = 2 * xh / n
+        m.box("paint_yellow" if k % 2 == 0 else "dark_plastic", (-xh + w * (k + 0.5), y, z), (w, h, 0.04))
+
+
 def vehicle_tug():
     m = Model("tug")
     m.rbox("paint_yellow", (0, 0.75, 0.2), (2.5, 0.9, 4.6), 0.18)
@@ -1066,6 +1129,12 @@ def vehicle_tug():
     m.box("light_white", (0.8, 0.8, -2.43), (0.35, 0.18, 0.04))
     m.box("light_red", (-0.8, 0.8, 2.69), (0.35, 0.18, 0.04))
     m.box("light_red", (0.8, 0.8, 2.69), (0.35, 0.18, 0.04))
+    arches(m, (-1.1, 1.1), (-1.45, 1.55), 0.5, 0.45)
+    lamps(m, -2.5, 1.2, 0.85)
+    cab_details(m, 1.12, -1.85, -0.2, 1.0, 1.95, windscreen_z=-1.9)
+    hazard_bumper(m, 2.7, 1.2, 0.62)
+    m.box("steel", (0.0, 1.2, 2.5), (0.7, 0.5, 0.5))
+    m.cyl("steel", (0.8, 1.9, 0.5), (0.8, 2.6, 0.5), 0.06, seg=8)  # exhaust stack
     return m
 
 
@@ -1087,6 +1156,12 @@ def vehicle_stair():
     m.box("paint_white", (0, 2.4, 1.2), (0.06, 0.06, 0.06))
     wheels4(m, (-1.05, 1.05), (-2.1, 1.0), 0.5, 0.42)
     m.cyl("beacon_amber", (0, 3.1, -2.2), (0, 3.3, -2.2), 0.12)
+    arches(m, (-1.05, 1.05), (-2.1, 1.0), 0.5, 0.42)
+    lamps(m, -3.07, 1.15, 1.2)
+    cab_details(m, 1.15, -2.9, -1.5, 1.35, 2.5, windscreen_z=-3.06)
+    hazard_bumper(m, 1.1, 1.25, 0.8)
+    for sgn in (-1, 1):
+        m.box("steel", (sgn * 1.27, 0.7, -0.3), (0.05, 0.7, 2.2))  # outrigger / skirt
     return m
 
 
@@ -1106,6 +1181,14 @@ def vehicle_pax_bus():
     m.box("dark_plastic", (0, 0.55, 5.7), (2.7, 0.35, 0.3))
     wheels4(m, (-1.18, 1.18), (-3.7, 3.9), 0.52, 0.42)
     m.box("paint_grey", (0, 3.0, 0), (2.4, 0.2, 5.0))  # roof ac unit
+    lamps(m, -5.86, 1.35, 0.9)
+    lamps(m, 5.86, 1.35, 0.9, front=False)
+    for z in (-2.0, 3.2):
+        m.box("steel", (1.43, 1.3, z), (0.03, 1.9, 0.04)); m.box("steel", (-1.43, 1.3, z), (0.03, 1.9, 0.04))
+    for sx in (-1, 1):
+        m.cyl("steel", (sx * 1.35, 2.7, -5.7), (sx * 1.58, 2.45, -5.8), 0.012, seg=6)
+        m.box("dark_plastic", (sx * 1.6, 2.45, -5.8), (0.05, 0.3, 0.16))
+    m.box("beacon_amber", (0, 2.95, 5.4), (0.4, 0.1, 0.2))
     return m
 
 
@@ -1121,6 +1204,10 @@ def vehicle_bag_tractor():
     m.box("steel", (0, 0.5, 1.6), (0.3, 0.2, 0.3))
     m.cyl("beacon_amber", (0, 2.26, -0.5), (0, 2.42, -0.5), 0.08)
     wheels4(m, (-0.72, 0.72), (-0.85, 1.05), 0.36, 0.32)
+    arches(m, (-0.72, 0.72), (-0.85, 1.05), 0.36, 0.32)
+    lamps(m, -1.66, 0.8, 0.8, wide=0.2)
+    cab_details(m, 0.76, -1.05, -0.1, 1.0, 1.95, windscreen_z=-1.12)
+    m.box("steel", (0, 0.45, 1.75), (0.2, 0.3, 0.4))
     return m
 
 
@@ -1152,6 +1239,15 @@ def vehicle_fuel():
     m.box("paint_red", (-1.3, 2.4, 1.0), (0.02, 0.28, 5.2))
     wheels4(m, (-1.12, 1.12), (-3.2, 1.3, 3.0), 0.52, 0.42)
     m.cyl("beacon_amber", (0, 3.15, -3.3), (0, 3.35, -3.3), 0.12)
+    arches(m, (-1.12, 1.12), (-3.2, 1.3, 3.0), 0.52, 0.42)
+    lamps(m, -4.27, 1.2, 1.0)
+    cab_details(m, 1.2, -4.1, -2.5, 1.35, 2.85, windscreen_z=-4.2)
+    hazard_bumper(m, 4.0, 1.25, 0.7)
+    for z in (-0.6, 0.6, 1.8, 3.0):
+        m.box("steel", (-1.1, 1.3, z), (0.05, 0.3, 0.5)); m.box("steel", (1.1, 1.3, z), (0.05, 0.3, 0.5))
+    m.cyl("steel", (1.1, 2.45, -3.0), (1.1, 3.4, -3.2), 0.06, seg=8)
+    for k in range(3):
+        m.cyl("steel", (-1.1, 1.0 + k * 0.1, 4.0), (-1.1, 1.0 + k * 0.1, 4.3), 0.05, seg=8)  # hose couplings
     return m
 
 
@@ -1164,6 +1260,10 @@ def vehicle_loader():
     m.box("dark_plastic", (0, 0.5, -2.5), (2.6, 0.35, 0.25))
     wheels4(m, (-1.2, 1.2), (-1.8, 1.8), 0.55, 0.45)
     m.cyl("beacon_amber", (0, 2.5, 1.7), (0, 2.7, 1.7), 0.1)
+    arches(m, (-1.2, 1.2), (-1.8, 1.8), 0.55, 0.45)
+    lamps(m, -2.62, 1.3, 0.9)
+    cab_details(m, 1.2, 2.5, 0.9, 1.3, 2.45, windscreen_z=2.58, front=False)
+    hazard_bumper(m, -2.62, 1.3, 0.6)
     return m
 
 
@@ -1190,6 +1290,11 @@ def vehicle_toilet():
     m.cyl("steel", (1.2, 1.4, 2.4), (1.2, 1.4, 3.2), 0.08)
     wheels4(m, (-1.0, 1.0), (-2.0, 1.8), 0.5, 0.4)
     m.cyl("beacon_amber", (0, 2.75, -2.0), (0, 2.95, -2.0), 0.1)
+    arches(m, (-1.0, 1.0), (-2.0, 1.8), 0.5, 0.4)
+    lamps(m, -2.88, 1.15, 1.0)
+    cab_details(m, 1.15, -2.8, -1.4, 1.3, 2.6, windscreen_z=-2.9)
+    for k in range(3):
+        m.box("steel", (1.12, 1.4 + k * 0.4, 1.0), (0.04, 0.05, 2.0))
     return m
 
 
@@ -1204,6 +1309,12 @@ def vehicle_deice():
     m.rbox("paint_orange", (0, 2.1, 2.5), (2.3, 1.1, 2.2), 0.1)  # fluid tank
     wheels4(m, (-1.15, 1.15), (-3.0, 1.0, 2.8), 0.55, 0.45)
     m.cyl("beacon_amber", (0, 3.4, -3.0), (0, 3.6, -3.0), 0.12)
+    arches(m, (-1.15, 1.15), (-3.0, 1.0, 2.8), 0.55, 0.45)
+    lamps(m, -3.97, 1.2, 1.1)
+    cab_details(m, 1.2, -3.8, -2.2, 1.45, 2.9, windscreen_z=-3.95)
+    hazard_bumper(m, 3.65, 1.3, 0.8)
+    m.cyl("steel", (0, 3.55, -0.5), (0, 3.9, -2.8), 0.07, seg=8)
+    m.cyl("steel", (0, 1.0, 1.0), (0, 1.9, 1.0), 0.12, seg=10)
     return m
 
 
@@ -1221,6 +1332,15 @@ def vehicle_fire():
     wheels4(m, (-1.2, 1.2), (-3.3, 1.4, 3.3), 0.62, 0.5)
     for dx in (-0.6, 0.6):
         m.box("light_red", (dx, 3.3, -3.9), (0.6, 0.1, 0.12))
+    arches(m, (-1.2, 1.2), (-3.3, 1.4, 3.3), 0.62, 0.5)
+    lamps(m, -4.38, 1.25, 1.3)
+    cab_details(m, 1.25, -4.2, -2.4, 1.5, 3.1, windscreen_z=-4.35)
+    hazard_bumper(m, 4.5, 1.3, 0.9)
+    for k in range(4):
+        m.box("paint_white", (1.31, 1.9 + (k % 2) * 0.9, -0.8 + k * 1.2), (0.03, 0.5, 0.9))  # roller shutters
+        m.box("paint_white", (-1.31, 1.9 + (k % 2) * 0.9, -0.8 + k * 1.2), (0.03, 0.5, 0.9))
+    for dx in (-0.4, 0.4):
+        m.box("light_red", (dx, 2.2, 4.52), (0.5, 0.12, 0.03))
     return m
 
 
@@ -1235,6 +1355,13 @@ def vehicle_ambulance():
     m.box("light_red", (0, 2.18, -0.9), (1.5, 0.12, 0.2))
     m.box("light_white", (0, 2.18, -0.7), (1.5, 0.08, 0.1))
     wheels4(m, (-0.98, 0.98), (-1.6, 1.8), 0.42, 0.3)
+    lamps(m, -2.52, 1.05, 0.7)
+    cab_details(m, 1.05, -2.3, -0.9, 0.8, 1.9, windscreen_z=-2.45)
+    for sx in (-1, 1):
+        m.box("steel", (sx * 1.12, 1.35, 1.4), (0.03, 1.0, 0.04))
+    m.box("dark_plastic", (0, 1.4, 2.72), (1.8, 1.3, 0.04))  # rear doors
+    for k in range(3):
+        m.box("paint_red", (0, 0.9 + k * 0.28, 2.74), (1.2, 0.1, 0.02))
     return m
 
 
@@ -1248,6 +1375,9 @@ def vehicle_shuttle():
     m.box("paint_white", (0, 0.8, 0), (2.42, 0.1, 6.4))
     m.box("dark_plastic", (0, 0.55, -3.15), (2.3, 0.3, 0.2))
     wheels4(m, (-1.0, 1.0), (-2.2, 2.0), 0.42, 0.3)
+    lamps(m, -3.25, 1.1, 0.85)
+    lamps(m, 3.25, 1.1, 0.85, front=False)
+    cab_details(m, 1.2, -3.0, -1.6, 0.9, 2.4)
     return m
 
 
@@ -1266,6 +1396,11 @@ def vehicle_buggy():
     m.box("dark_plastic", (0, 0.4, -1.2), (1.2, 0.2, 0.15))
     m.cyl("beacon_amber", (0, 2.06, 0.5), (0, 2.18, 0.5), 0.06)
     wheels4(m, (-0.58, 0.58), (-0.75, 0.85), 0.3, 0.2)
+    arches(m, (-0.58, 0.58), (-0.75, 0.85), 0.3, 0.2)
+    lamps(m, -1.28, 0.6, 0.5, wide=0.18)
+    m.box("steel", (0, 0.35, 1.3), (0.8, 0.06, 0.1))
+    m.box("dark_plastic", (0, 0.92, -0.65), (0.5, 0.03, 0.4))  # dash / steering
+    m.cyl("steel", (0.0, 1.0, -0.62), (0.0, 1.18, -0.5), 0.015, seg=6)
     return m
 
 

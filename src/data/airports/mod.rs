@@ -244,59 +244,162 @@ pub fn nearest_wall(icao: &str, p: [f32; 2], max_d: f32) -> Option<[f32; 2]> {
     best.map(|b| b.0)
 }
 
+struct Bld {
+    pts: Vec<[f32; 2]>,
+    bb: [f32; 4],
+}
+
+/// Cached footprints of every large building / terminal at an airport (real-data airports only).
+fn bld_polys(icao: &str) -> std::sync::Arc<Vec<Bld>> {
+    use crate::data::real::geo::{load_geo, P_APRON};
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, OnceLock};
+    static C: OnceLock<Mutex<HashMap<String, Arc<Vec<Bld>>>>> = OnceLock::new();
+    let m = C.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut g = m.lock().unwrap();
+    g.entry(icao.to_string())
+        .or_insert_with(|| {
+            Arc::new(
+                load_geo(icao)
+                    .map(|geo| {
+                        geo.polys
+                            .iter()
+                            .filter(|p| p.kind != P_APRON && p.pts.len() >= 3 && big_poly(p))
+                            .map(|p| {
+                                let mut bb = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+                                for q in &p.pts {
+                                    bb = [bb[0].min(q[0]), bb[1].min(q[1]), bb[2].max(q[0]), bb[3].max(q[1])];
+                                }
+                                Bld { pts: p.pts.clone(), bb }
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            )
+        })
+        .clone()
+}
+
+/// True if (x,z) is inside a building footprint or within `m` metres of a wall.
+fn near_bld(bds: &[Bld], x: f32, z: f32, m: f32) -> bool {
+    for b in bds {
+        if x < b.bb[0] - m || x > b.bb[2] + m || z < b.bb[1] - m || z > b.bb[3] + m {
+            continue;
+        }
+        let mut inside = false;
+        let n = b.pts.len();
+        let mut j = n - 1;
+        for i in 0..n {
+            let (pi, pj) = (b.pts[i], b.pts[j]);
+            if (pi[1] > z) != (pj[1] > z) && x < (pj[0] - pi[0]) * (z - pi[1]) / (pj[1] - pi[1]) + pi[0] {
+                inside = !inside;
+            }
+            j = i;
+        }
+        if inside {
+            return true;
+        }
+        for i in 0..n {
+            let (a, c) = (b.pts[i], b.pts[(i + 1) % n]);
+            let (dx, dz) = (c[0] - a[0], c[1] - a[1]);
+            let l2 = (dx * dx + dz * dz).max(1e-6);
+            let t = (((x - a[0]) * dx + (z - a[1]) * dz) / l2).clamp(0.0, 1.0);
+            let (qx, qz) = (a[0] + dx * t, a[1] + dz * t);
+            if (x - qx).powi(2) + (z - qz).powi(2) < m * m {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Does an aircraft of this length/wingspan fit the stand: fuselage, both wings and the tailplane clear of
+/// every building, and clear of the neighbouring stands' (assumed narrow-body) wings? Nose wheel on the node.
+pub fn gate_fit(ap: &AirportDef, node: &TaxiNodeDef, len: f32, span: f32) -> bool {
+    let bds = bld_polys(ap.icao);
+    let r = node.heading_deg.to_radians();
+    let f = [r.sin(), -r.cos()];
+    let rg = [r.cos(), r.sin()];
+    let c = [node.pos[0] - f[0] * len * 0.34, node.pos[1] - f[1] * len * 0.34];
+    let at = |a: f32, lat: f32| [c[0] + f[0] * a + rg[0] * lat, c[1] + f[1] * a + rg[1] * lat];
+    if !bds.is_empty() {
+        for k in 0..=8 {
+            let a = (k as f32 / 8.0 - 0.5) * len;
+            let m = if k == 8 { 4.5 } else { 3.2 };
+            let p = at(a, 0.0);
+            if near_bld(&bds, p[0], p[1], m) {
+                return false;
+            }
+        }
+        for sgn in [-1.0f32, 1.0] {
+            for fr in [0.25f32, 0.5, 0.75, 1.0] {
+                let le = 0.11 * len - fr * 0.5 * span * 0.55;
+                let te = le - 0.16 * len * (1.0 - 0.75 * fr);
+                for a in [le, te] {
+                    let p = at(a, sgn * fr * 0.5 * span);
+                    if near_bld(&bds, p[0], p[1], 1.6) {
+                        return false;
+                    }
+                }
+            }
+            let p = at(-0.43 * len, sgn * 0.17 * span);
+            if near_bld(&bds, p[0], p[1], 1.2) {
+                return false;
+            }
+        }
+    }
+    // neighbouring stands on the same ramp (wing-tip to wing-tip with a narrow-body next door)
+    let nb_span = span.min(36.0);
+    for q in ap.taxi_nodes.iter().filter(|q| matches!(q.kind, TaxiNodeKind::Gate | TaxiNodeKind::RemoteStand) && q.id != node.id) {
+        let (dx, dz) = (q.pos[0] - node.pos[0], q.pos[1] - node.pos[1]);
+        let (along, lat) = (dx * f[0] + dz * f[1], (dx * rg[0] + dz * rg[1]).abs());
+        let dh = ((q.heading_deg - node.heading_deg + 540.0) % 360.0 - 180.0).abs();
+        if dh < 45.0 && along.abs() < 0.45 * len && lat < span * 0.5 + nb_span * 0.5 + 3.0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Gates a regional jet at least physically fits (all gates if the data has none that do), skipping any
+/// stand that is, or is adjacent to, one in `occupied` (positions of stands already in use).
+pub fn usable_gates(ap: &AirportDef, occupied: &[String]) -> Vec<String> {
+    use crate::data::airlines::AircraftType as T;
+    let occ: Vec<[f32; 2]> = occupied.iter().filter_map(|id| ap.taxi_nodes.iter().find(|n| n.id == *id)).map(|n| n.pos).collect();
+    let free = |n: &&TaxiNodeDef| !occ.iter().any(|p| (p[0] - n.pos[0]).powi(2) + (p[1] - n.pos[1]).powi(2) < 48.0 * 48.0);
+    let fits: Vec<String> = ap.gate_nodes().filter(|n| gate_fit(ap, n, T::E190.length_m(), T::E190.wingspan_m())).filter(free).map(|n| n.id.to_string()).collect();
+    if !fits.is_empty() {
+        return fits;
+    }
+    let any: Vec<String> = ap.gate_nodes().filter(free).map(|n| n.id.to_string()).collect();
+    if any.is_empty() { ap.gate_nodes().map(|n| n.id.to_string()).collect() } else { any }
+}
+
+/// Largest of `fleet` (at most `want`'s size) that fits the stand; the smallest fleet type if none does.
+pub fn fit_type(ap: &AirportDef, gate_id: &str, want: crate::data::airlines::AircraftType, fleet: &[crate::data::airlines::AircraftType]) -> crate::data::airlines::AircraftType {
+    let Some(node) = ap.taxi_nodes.iter().find(|n| n.id == gate_id) else { return want };
+    if gate_fit(ap, node, want.length_m(), want.wingspan_m()) {
+        return want;
+    }
+    let mut cands: Vec<_> = fleet.iter().copied().filter(|t| t.wingspan_m() < want.wingspan_m()).collect();
+    cands.sort_by(|a, b| b.wingspan_m().partial_cmp(&a.wingspan_m()).unwrap_or(std::cmp::Ordering::Equal));
+    for t in &cands {
+        if gate_fit(ap, node, t.length_m(), t.wingspan_m()) {
+            return *t;
+        }
+    }
+    cands.last().copied().unwrap_or(want)
+}
+
 /// Real OSM stand positions often sit right against the terminal wall. Pull each gate node back along
 /// its own heading until a generic widebody (fuselage + wingtips) clears every building footprint.
 fn clear_stands(ap: &AirportDef) -> Option<Vec<TaxiNodeDef>> {
-    use crate::data::real::geo::{load_geo, P_APRON};
-    let geo = load_geo(ap.icao)?;
-    struct Bd {
-        pts: Vec<[f32; 2]>,
-        bb: [f32; 4],
+    let bds_arc = bld_polys(ap.icao);
+    if bds_arc.is_empty() {
+        return None;
     }
-    let bds: Vec<Bd> = geo
-        .polys
-        .iter()
-        .filter(|p| p.kind != P_APRON && p.pts.len() >= 3 && big_poly(p))
-        .map(|p| {
-            let mut bb = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
-            for q in &p.pts {
-                bb = [bb[0].min(q[0]), bb[1].min(q[1]), bb[2].max(q[0]), bb[3].max(q[1])];
-            }
-            Bd { pts: p.pts.clone(), bb }
-        })
-        .collect();
-    let near = |x: f32, z: f32, m: f32| -> bool {
-        for b in &bds {
-            if x < b.bb[0] - m || x > b.bb[2] + m || z < b.bb[1] - m || z > b.bb[3] + m {
-                continue;
-            }
-            // inside?
-            let mut inside = false;
-            let n = b.pts.len();
-            let mut j = n - 1;
-            for i in 0..n {
-                let (pi, pj) = (b.pts[i], b.pts[j]);
-                if (pi[1] > z) != (pj[1] > z) && x < (pj[0] - pi[0]) * (z - pi[1]) / (pj[1] - pi[1]) + pi[0] {
-                    inside = !inside;
-                }
-                j = i;
-            }
-            if inside {
-                return true;
-            }
-            for i in 0..n {
-                let (a, c) = (b.pts[i], b.pts[(i + 1) % n]);
-                let (dx, dz) = (c[0] - a[0], c[1] - a[1]);
-                let l2 = (dx * dx + dz * dz).max(1e-6);
-                let t = (((x - a[0]) * dx + (z - a[1]) * dz) / l2).clamp(0.0, 1.0);
-                let (qx, qz) = (a[0] + dx * t, a[1] + dz * t);
-                if (x - qx).powi(2) + (z - qz).powi(2) < m * m {
-                    return true;
-                }
-            }
-        }
-        false
-    };
+    let bds: &[Bld] = &bds_arc;
+    let near = |x: f32, z: f32, m: f32| near_bld(bds, x, z, m);
     // (blocked fuselage samples, blocked wing samples)
     let score = |pos: [f32; 2], hdg: f32, remote: bool| -> (u32, u32) {
         let (l, span) = if remote { (40.0f32, 36.0f32) } else { (64.0, 42.0) };
@@ -541,6 +644,22 @@ mod dump_meta {
                 "latitude_deg": ap.latitude_deg, "elevation_ft": ap.elevation_ft,
             });
             std::fs::write(path, serde_json::to_string_pretty(&v).unwrap()).unwrap();
+        }
+    }
+}
+
+#[cfg(test)]
+mod fit_tests {
+    use super::*;
+    use crate::data::airlines::AircraftType as T;
+    #[test]
+    #[ignore]
+    fn gate_fit_stats() {
+        for ap in all_airports() {
+            let ap = find_airport(ap.icao).unwrap();
+            let gates: Vec<_> = ap.gate_nodes().collect();
+            let cnt = |t: T| gates.iter().filter(|n| gate_fit(ap, n, t.length_m(), t.wingspan_m())).count();
+            println!("{} gates={} E190={} A320={} B787={} B777={} A380={}", ap.icao, gates.len(), cnt(T::E190), cnt(T::A320), cnt(T::B787), cnt(T::B777), cnt(T::A380));
         }
     }
 }

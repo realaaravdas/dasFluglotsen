@@ -177,3 +177,10 @@ The web/WASM build is no longer a target; work focuses on the native desktop app
 - Airline liveries: fuselage/tail mask texture layers (11-15) tinted per airline (primary/secondary colour plus one of 4 patterns chosen from the airline ICAO). Gear retracts in flight (`|gear` material suffix).
 - Honest limits: procedurally generated (not artist-made or scanned), no real logos or lettering, no articulated control surfaces or spinning fans yet. Vehicles are simpler than aircraft.
 - `DFL_SHOWCASE=1` with `--shoot` renders a model line-up for review.
+
+### Update: high-detail animated models, shopfronts, per-type stands
+- Aircraft models are ~55k triangles each and animated by the engine through glTF node tags (`g:<channel>,k,pivot,axis`): landing gear retract/extend with gear doors, slats, flaps (inboard/outboard), spoilers on rollout, ailerons, elevators, rudder, spinning 18-blade fans, C172 propeller. `Pose::for_aircraft` derives them from flight phase, altitude, speed, bank and pitch. `DFL_SHOWCASE=1 DFL_POSE=gear,flap,spoiler,roll` previews them.
+- Vehicles gained wheel arches, grilles, lamps, mirrors, wipers, door outlines, hazard bumpers.
+- Terminals: landside ground floors are shopfronts (new texture layer 16, lit at night) under canopies with columns, pilaster fins on the bay lines, single-ply roof membrane texture (layer 17).
+- Stands: `gate_fit` checks each aircraft's fuselage, wings and tailplane against building footprints and neighbouring stands; spawning downsizes the type to what fits and avoids occupied/adjacent stands.
+- Still open: taxiing widebodies on tight real taxiways is not wing-checked; no moving wheels on vehicles; buildings remain extruded footprints.

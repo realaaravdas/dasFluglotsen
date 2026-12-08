@@ -214,6 +214,8 @@ pub fn spawn_aircraft<R: Rng>(
     };
 
     let ac_type = airline.fleet[rng.gen_range(0..airline.fleet.len())];
+    // park only what physically fits the stand (buildings + neighbouring wings)
+    let ac_type = if ap.icao.is_empty() { ac_type } else { crate::data::airports::fit_type(ap, &gate_id, ac_type, airline.fleet) };
     let flight_num: u16 = rng.gen_range(101..2999);
     let callsign = format!("{}{}", airline.icao, flight_num);
     let heavy_suffix = if ac_type.is_super() {

@@ -178,11 +178,17 @@ impl Simulation {
         self.tower.sync_to_airport(ap, self.state.current_tower_idx);
 
         // Populate initial lively traffic: 1 Close Final + 1 Mid Approach + 1 Active Taxiing + 1 Takeoff Hold/Roll + 3 Parked Jets
-        let gates: Vec<_> = ap.gate_nodes().map(|n| n.id.to_string()).collect();
+        let mut used_gates: Vec<String> = Vec::new();
+        let mut take_gate = |ap: &AirportDef, used: &mut Vec<String>| -> String {
+            let g = crate::data::airports::usable_gates(ap, used);
+            let id = g[(used.len() * 7 + 1) % g.len()].clone();
+            used.push(id.clone());
+            id
+        };
 
         // 1. Short Final Approach + Active Midfield Landing Rollout right in front of the cab window!
         {
-            let gid = gates[0].clone();
+            let gid = take_gate(ap, &mut used_gates);
             let rw_idx = if ap.runways.len() > 2 { 2 } else { 0 };
             let rw = &ap.runways[rw_idx % ap.runways.len()];
             let (a_pt, _) = ap.runway_endpoints(rw);
@@ -204,7 +210,7 @@ impl Simulation {
 
         // 1b. Active Landing Rollout along Primary Runway Center right in front of the Tower!
         {
-            let gid = gates[0].clone();
+            let gid = take_gate(ap, &mut used_gates);
             let rw = &ap.runways[0];
             let mut ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, true, 0, gid);
             let rad = rw.heading_deg.to_radians();
@@ -219,7 +225,7 @@ impl Simulation {
 
         // 2. Mid Inbound Approach
         {
-            let gid = gates[1 % gates.len()].clone();
+            let gid = take_gate(ap, &mut used_gates);
             let rw_idx = 1 % ap.runways.len();
             let ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, true, rw_idx, gid);
             self.next_ac_id += 1;
@@ -228,7 +234,7 @@ impl Simulation {
 
         // 3. Active Taxiing Departure moving along visible apron/taxiway toward Runway 0
         {
-            let gid = gates[2 % gates.len()].clone();
+            let gid = take_gate(ap, &mut used_gates);
             let mut ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, false, 0, gid.clone());
             let rw = &ap.runways[0];
             let route = find_taxi_path(ap, &gid, rw.node_a);
@@ -249,7 +255,7 @@ impl Simulation {
 
         // 4. Departure Holding Short / Ready on Runway 1 for Immediate Departure Action!
         if ap.runways.len() > 1 {
-            let gid = gates[3 % gates.len()].clone();
+            let gid = take_gate(ap, &mut used_gates);
             let rw_idx = 1 % ap.runways.len();
             let rw = &ap.runways[rw_idx];
             let (a_pt, _) = ap.runway_endpoints(rw);
@@ -266,7 +272,7 @@ impl Simulation {
 
         // 5..7. Parked Airliners at Gates around the Terminal Concourses
         for i in 0..3 {
-            let gid = gates[(i + 1) % gates.len()].clone();
+            let gid = take_gate(ap, &mut used_gates);
             let rw = i % ap.runways.len();
             let mut ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, false, rw, gid);
             ac.turnaround_timer_s = 10.0 + i as f32 * 8.0;
@@ -1076,7 +1082,8 @@ impl Simulation {
         let max_ac = if self.state.mode == GameMode::Landing { 5 } else { 7 };
         if self.spawn_timer_s <= 0.0 && self.aircraft.len() < max_ac {
             self.spawn_timer_s = self.rng.gen_range(10.0..18.0);
-            let gates: Vec<_> = ap.gate_nodes().map(|n| n.id.to_string()).collect();
+            let used: Vec<String> = self.aircraft.iter().map(|a| a.assigned_gate_id.clone()).collect();
+            let gates: Vec<_> = crate::data::airports::usable_gates(ap, &used);
             let gid = gates[self.rng.gen_range(0..gates.len())].clone();
             let rw = self.rng.gen_range(0..ap.runways.len());
             let inbound = self.rng.gen_bool(0.55);

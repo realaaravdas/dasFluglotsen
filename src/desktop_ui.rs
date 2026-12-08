@@ -540,13 +540,12 @@ fn draw_landing_window(
                             }
                             let selected = ui_state.selected_freeform_icao == ap.icao;
                             let label = format!(
-                                "{} ({}) — {}, {}  |  {} RWY  •  {}",
+                                "{} ({}) — {}, {}  •  {} RWY",
                                 ap.icao,
                                 ap.iata,
                                 ap.city,
                                 ap.country,
-                                ap.runways.len(),
-                                ap.famous_for
+                                ap.runways.len()
                             );
                             if ui.selectable_label(selected, label).clicked() {
                                 ui_state.selected_freeform_icao = ap.icao.to_string();

@@ -81,7 +81,7 @@ fn cloud_cover(n: vec3<f32>, t: f32, oct: i32) -> f32 {
     let ca = cos(ang);
     let sa = sin(ang);
     let q = vec3(n.x * ca - n.z * sa, n.y, n.x * sa + n.z * ca);
-    let base = fbm(q * 3.1, 5);
+    let base = fbm(q * 4.2, 5);
     let det = fbm(q * 11.0 + vec3(3.0), oct);
     let band = 0.5 + 0.5 * sin(lat * 6.0 + base * 4.0);
     var c = base * 0.95 + det * 0.5 + band * 0.1 - 0.86;
@@ -128,12 +128,12 @@ fn atmosphere(ro: vec3<f32>, rd: vec3<f32>, t0: f32, t1: f32, sun: vec3<f32>, su
         let cs = dot(normalize(p), sun);
         // approximate optical depth towards the sun (sets the red sunsets)
         let sl = 1.0 / max(cs + 0.12, 0.045);
-        let ls = exp(-(beta_r * exp(-h / 0.0105) * sl * 0.22) - beta_m * 0.5 * exp(-h / 0.0042) * sl * 0.22);
+        let ls = exp(-(beta_r * exp(-h / 0.0105) * sl * 0.07) - beta_m * 0.5 * exp(-h / 0.0042) * sl * 0.07);
         let shadow = smoothstep(-0.28, 0.08, cs);
-        let att = exp(-(beta_r * od) * 0.7 - beta_m * 0.6 * od * 0.6);
+        let att = exp(-(beta_r * od) * 0.16 - beta_m * 0.12 * od);
         acc += att * ls * shadow * (beta_r * dr * ph_r * 1.2 + vec3(beta_m * dm * ph_m * 1.2));
     }
-    let tr = exp(-(beta_r * od) * 0.7);
+    let tr = exp(-(beta_r * od) * 0.16);
     return vec4(acc * 1.9, (tr.x + tr.y + tr.z) / 3.0);
 }
 

@@ -222,17 +222,19 @@ impl DesktopApp {
         let textures_delta = full_output.textures_delta;
         let elapsed = (now - self.start_time).as_secs_f32();
 
+        // upload egui texture deltas up-front: if the swapchain is momentarily unavailable the render call returns
+        // early and the (one-shot) font atlas upload would otherwise be lost, leaving every glyph a solid box
+        for (id, deltas) in &textures_delta.set {
+            for delta in deltas {
+                egui_renderer.update_texture(renderer.device(), renderer.queue(), *id, delta);
+            }
+        }
         let use_globe = self.sim.state.mode == GameMode::Landing || self.ui_state.globe_open;
         let overlay = |device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, target_view: &wgpu::TextureView, _format: wgpu::TextureFormat, width: u32, height: u32| {
                 let screen_desc = egui_wgpu::ScreenDescriptor {
                     size_in_pixels: [width.max(1), height.max(1)],
                     pixels_per_point: full_output.pixels_per_point,
                 };
-                for (id, deltas) in &textures_delta.set {
-                    for delta in deltas {
-                        egui_renderer.update_texture(device, queue, *id, delta);
-                    }
-                }
                 let user_cmds = egui_renderer.update_buffers(
                     device,
                     queue,

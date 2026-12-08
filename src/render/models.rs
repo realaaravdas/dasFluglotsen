@@ -8,7 +8,53 @@ use crate::render::mesh::{MeshData, Vertex, MESH_COUNT};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+/// Animation channel driving a part (see `tools/make_models.py` `Model.group`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ch {
+    Gear,
+    GDoor,
+    Flap,
+    Slat,
+    Roll,
+    Pitch,
+    Yaw,
+    Spoiler,
+    Spin,
+}
+
+/// Rotation of a part about `pivot`/`axis` (model space) by `k * channel value`.
+#[derive(Clone, Copy)]
+pub struct Anim {
+    pub ch: Ch,
+    pub pivot: [f32; 3],
+    pub axis: [f32; 3],
+    pub k: f32,
+}
+
+fn parse_anim(name: &str) -> Option<Anim> {
+    let rest = name.strip_prefix("g:")?;
+    let f: Vec<&str> = rest.split(',').collect();
+    if f.len() < 8 {
+        return None;
+    }
+    let ch = match f[0] {
+        "gear" => Ch::Gear,
+        "gdoor" => Ch::GDoor,
+        "flap" => Ch::Flap,
+        "slat" => Ch::Slat,
+        "roll" => Ch::Roll,
+        "pitch" => Ch::Pitch,
+        "yaw" => Ch::Yaw,
+        "spoiler" => Ch::Spoiler,
+        "spin" => Ch::Spin,
+        _ => return None,
+    };
+    let n = |i: usize| f[i].parse::<f32>().unwrap_or(0.0);
+    Some(Anim { ch, k: n(1), pivot: [n(2), n(3), n(4)], axis: [n(5), n(6), n(7)] })
+}
+
 pub struct Part {
+    pub anim: Option<Anim>,
     pub mesh: MeshData,
     pub slot: String,
     pub gear: bool,
@@ -70,7 +116,9 @@ fn load() -> ModelLib {
         let Ok(g) = gltf::Gltf::from_slice(&bytes) else { continue };
         let blob = g.blob.clone();
         let mut parts = Vec::new();
-        for mesh in g.document.meshes() {
+        for node in g.document.nodes() {
+            let Some(mesh) = node.mesh() else { continue };
+            let anim = node.name().and_then(parse_anim);
             for prim in mesh.primitives() {
                 let reader = prim.reader(|b| if b.index() == 0 { blob.as_deref() } else { None });
                 let (Some(pos), Some(idx)) = (reader.read_positions(), reader.read_indices()) else { continue };
@@ -88,6 +136,7 @@ fn load() -> ModelLib {
                 let pbr = mat.pbr_metallic_roughness();
                 let bc = pbr.base_color_factor();
                 parts.push(Part {
+                    anim,
                     mesh: MeshData { vertices: verts, indices },
                     slot,
                     gear,

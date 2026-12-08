@@ -1,5 +1,5 @@
 pub const TEX_SIZE: u32 = 512;
-pub const TEX_LAYERS: u32 = 16;
+pub const TEX_LAYERS: u32 = 18;
 
 #[inline]
 fn hash2(x: i32, y: i32, seed: u32) -> f32 {
@@ -343,6 +343,77 @@ fn sample_layer_pbr(layer: u32, u: f32, v: f32) -> TexelPbr {
                 };
                 return_texel([r, g, b, if blinds { 0.4 } else { 1.0 }], if blinds { 0.55 } else { 0.06 }, 0.5, 1.0, 0.0)
             }
+        }
+        // 16: ground-floor shopfront tile (two bays wide, one storey high, v=0 top): lit fascia sign band, dark-anodised
+        // frames, an automatic double door in the left bay, merchandise window in the right bay, stone kick plate.
+        // alpha < 0.7 marks lit interior / sign surfaces (the shader makes them glow at night).
+        16 => {
+            let bay = (u * 2.0).floor() as i32;
+            let lu = (u * 2.0).fract();
+            let hb = hash2(bay, 7, 1103);
+            let frame = |g: f32| return_texel([g, g * 1.02, g * 1.06, 1.0], 0.45, 0.35, 0.7, 1.4);
+            if v < 0.16 {
+                // fascia sign band: tinted panel with a lettering-like dark strip
+                let strip = lu > 0.14 && lu < 0.86 && (v - 0.08).abs() < 0.028;
+                let tint = [[0.95, 0.35, 0.22], [0.15, 0.45, 0.85], [0.95, 0.80, 0.20], [0.20, 0.65, 0.40]][(hb * 4.0) as usize % 4];
+                if strip {
+                    let notch = ((lu * 38.0).fract() - 0.5).abs() < 0.14;
+                    let k = if notch { 0.97 } else { 0.18 };
+                    return_texel([k, k, k * 0.96, 0.4], 0.4, 0.4, 1.0, 0.0)
+                } else {
+                    return_texel([tint[0] * 0.8, tint[1] * 0.8, tint[2] * 0.8, 0.4], 0.45, 0.4, 1.0, 0.0)
+                }
+            } else if v < 0.185 || lu < 0.025 || lu > 0.975 {
+                frame(0.15 + hash2(bay, 3, 1109) * 0.03)
+            } else if v > 0.93 {
+                let n = value_noise_tile(u * 2.0, v, 24, 1117);
+                let g = 0.42 + n * 0.12;
+                return_texel([g, g * 0.97, g * 0.92, 1.0], 0.55, 0.5, 0.8, 2.2)
+            } else if bay % 2 == 0 {
+                // entrance bay: double doors with push bars
+                let door = lu > 0.12 && lu < 0.88;
+                let mid = (lu - 0.5).abs() < 0.012;
+                let bar = (v > 0.56 && v < 0.585) && ((lu > 0.40 && lu < 0.47) || (lu > 0.53 && lu < 0.60));
+                let rail = v > 0.36 && v < 0.375;
+                let tr = v > 0.185 && v < 0.215;
+                if !door || mid || bar || tr || (door && rail) {
+                    frame(0.16 + if bar { 0.55 } else { 0.0 })
+                } else {
+                    let g = 0.55 + (1.0 - v) * 0.2;
+                    return_texel([g * 1.0, g * 0.84, g * 0.58, 0.45], 0.05, 0.5, 1.0, 0.0)
+                }
+            } else {
+                // display window: warm interior, shelves, goods silhouettes
+                let shelf = (v - 0.55).abs() < 0.012 || (v - 0.74).abs() < 0.012;
+                let gh = hash2((lu * 6.0).floor() as i32, ((v * 8.0).floor()) as i32, 1123);
+                if shelf {
+                    frame(0.22)
+                } else if gh > 0.62 && v > 0.40 && v < 0.93 {
+                    let c = [[0.85, 0.30, 0.25], [0.25, 0.55, 0.85], [0.90, 0.80, 0.35], [0.35, 0.75, 0.50]][(gh * 7.0) as usize % 4];
+                    return_texel([c[0] * 0.8, c[1] * 0.8, c[2] * 0.8, 0.45], 0.4, 0.5, 1.0, 0.0)
+                } else {
+                    let g = 0.50 + (1.0 - v) * 0.22;
+                    return_texel([g, g * 0.86, g * 0.62, 0.45], 0.05, 0.5, 1.0, 0.0)
+                }
+            }
+        }
+        // 17: single-ply roof membrane: light grey sheet with heat-welded seams every ~2 m, tar patches, drain stains
+        17 => {
+            let seam = (u * 6.0).fract();
+            let line = seam < 0.018 || seam > 0.982;
+            let n = value_noise_tile(u, v, 16, 1201);
+            let n2 = value_noise_tile(u, v, 64, 1213);
+            let stain = value_noise_tile(u, v, 6, 1217);
+            let patch = hash2((u * 3.0).floor() as i32, (v * 3.0).floor() as i32, 1223) > 0.88
+                && ((u * 3.0).fract() > 0.2 && (u * 3.0).fract() < 0.7 && (v * 3.0).fract() > 0.3 && (v * 3.0).fract() < 0.6);
+            let mut g = 0.66 + n * 0.08 + n2 * 0.04 - stain * 0.10;
+            if line {
+                g -= 0.12;
+            }
+            if patch {
+                g = 0.16 + n2 * 0.05;
+            }
+            return_texel([g, g * 0.99, g * 0.96, 1.0], if patch { 0.95 } else { 0.72 }, 0.5 + if line { -0.2 } else { 0.0 }, if line { 0.7 } else { 1.0 }, 1.6)
         }
         // 9: Layered Slate / Terracotta Roof Shingles
         _ => {

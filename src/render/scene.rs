@@ -913,10 +913,15 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
     if std::env::var("DFL_SHOWCASE").is_ok() {
         let types = ["A320", "B737", "B777", "B787", "A350", "A380", "B747F", "MD11F", "E190", "C172"];
         let pal = [[[0.1, 0.3, 0.7], [0.9, 0.8, 0.1], [0.1, 0.3, 0.7]], [[0.8, 0.1, 0.1], [0.9, 0.9, 0.9], [0.8, 0.1, 0.1]], [[0.05, 0.4, 0.3], [0.9, 0.7, 0.1], [0.05, 0.4, 0.3]], [[0.15, 0.15, 0.2], [0.85, 0.1, 0.2], [0.15, 0.15, 0.2]]];
+        let pv: Vec<f32> = std::env::var("DFL_POSE").unwrap_or_default().split(',').filter_map(|x| x.parse().ok()).collect();
+        let mut pose = Pose::STATIC;
+        if pv.len() >= 4 {
+            pose = Pose { gear: pv[0], flap: pv[1], slat: (pv[1] * 1.8).min(1.0), spoiler: pv[2], roll: pv[3], pitch: pv.get(4).copied().unwrap_or(0.0), yaw: 0.0, spin: time_s * 20.0 };
+        }
         for (i, t) in types.iter().enumerate() {
             let x = -300.0 + i as f32 * 85.0;
             let lv = Livery { primary: pal[i % 4][0], secondary: pal[i % 4][1], tail: pal[i % 4][2], pattern: i as u32 };
-            push_model(batches, t, make_transform(Vec3::new(x, 0.0, -200.0), 90.0, 0.0, 0.0, Vec3::ONE), Some(&lv), true, night);
+            push_model(batches, t, make_transform(Vec3::new(x, 0.0, -200.0), 90.0, 0.0, 0.0, Vec3::ONE), Some(&lv), &pose, night);
         }
         let vehs = ["tug", "stair_truck", "pax_bus", "bag_tractor", "bag_cart", "fuel_truck", "cargo_loader", "toilet_truck", "deice_truck", "fire_truck", "ambulance", "shuttle_van", "crew_buggy", "person", "suitcase"];
         for (i, n) in vehs.iter().enumerate() {
@@ -5018,7 +5023,7 @@ fn push_ground_vehicle(batches: &mut SceneBatches, v: &crate::sim::ground::Groun
         let (fx, fz) = (r.sin(), -r.cos());
         let tilt = -(v.lift_height_m / 2.9) * 17.0;
         let belt_c = Vec3::new(pos.x + fx * 4.1, 1.5 + v.lift_height_m * 0.62, pos.z + fz * 4.1);
-        push_model(batches, "loader_belt", make_transform(Vec3::new(pos.x + fx * 1.6, 1.45, pos.z + fz * 1.6), v.heading_deg, tilt, 0.0, Vec3::ONE), None, true, 0.0);
+        push_model(batches, "loader_belt", make_transform(Vec3::new(pos.x + fx * 1.6, 1.45, pos.z + fz * 1.6), v.heading_deg, tilt, 0.0, Vec3::ONE), None, &Pose::STATIC, 0.0);
         if v.job == VehJob::Working {
             for k in 0..3 {
                 let t = ((time_s * 0.28 + k as f32 / 3.0 + v.id as f32 * 0.13).fract()) * 2.0 - 1.0;
@@ -5100,7 +5105,7 @@ fn push_aircraft(batches: &mut SceneBatches, ac: &Aircraft, time_s: f32, night: 
     // authored model: pivot about the fuselage axis so pitch/bank look right
     let model_xf = Mat4::from_translation(root) * make_transform(Vec3::ZERO, ac.heading_deg, ac.pitch_deg, ac.bank_deg, Vec3::ONE) * Mat4::from_translation(Vec3::new(0.0, -body_y, 0.0));
     if model.is_some() {
-        push_model(batches, ac.aircraft_type.model_name(), model_xf, Some(&livery_for(ac)), ac.gear_down, night);
+        push_model(batches, ac.aircraft_type.model_name(), model_xf, Some(&livery_for(ac)), &Pose::for_aircraft(ac, time_s), night);
     }
 
     let rad = ac.heading_deg.to_radians();
@@ -5110,7 +5115,7 @@ fn push_aircraft(batches: &mut SceneBatches, ac: &Aircraft, time_s: f32, night: 
     let rz = rad.sin();
 
     // Soft ground contact shadow when close to ground
-    if ac.pos[1] < 24.0 {
+    if model.is_none() && ac.pos[1] < 24.0 {
         let fade = 0.45 * (1.0 - ac.pos[1] / 24.0);
         batches.push(
             MeshKind::Box,
@@ -6044,7 +6049,7 @@ fn push_gate_fleet(batches: &mut SceneBatches, ap: &AirportDef, sim: &Simulation
             let lr = lh.to_radians();
             let (lfx, lfz) = (lr.sin(), -lr.cos());
             let belt_c = loader_pos + Vec3::new(lfx * 4.0, 2.2, lfz * 4.0);
-            push_model(batches, "loader_belt", make_transform(loader_pos + Vec3::new(lfx * 1.6, 1.45, lfz * 1.6), lh, -15.0, 0.0, Vec3::ONE), None, true, 0.0);
+            push_model(batches, "loader_belt", make_transform(loader_pos + Vec3::new(lfx * 1.6, 1.45, lfz * 1.6), lh, -15.0, 0.0, Vec3::ONE), None, &Pose::STATIC, 0.0);
             let _ = belt_c;
             let cart_dir_h = g.heading_deg;
             let tractor = at(-l * 0.16 + 9.5, l * 0.048 + 12.5);
@@ -6149,10 +6154,91 @@ const LIVERY_LAYER0: u32 = 11;
 const LIVERY_TAIL_LAYER: u32 = 15;
 
 /// Draw every part of an authored model with the given world transform. Returns false if the model is not loaded.
-fn push_model(batches: &mut SceneBatches, name: &str, xf: Mat4, livery: Option<&Livery>, gear_down: bool, night: f32) -> bool {
+/// Animation state of an aircraft model: every channel 0..1 (control inputs -1..1), `spin` in radians.
+#[derive(Clone, Copy)]
+pub struct Pose {
+    pub gear: f32,
+    pub flap: f32,
+    pub slat: f32,
+    pub spoiler: f32,
+    pub roll: f32,
+    pub pitch: f32,
+    pub yaw: f32,
+    pub spin: f32,
+}
+
+impl Pose {
+    pub const STATIC: Pose = Pose { gear: 1.0, flap: 0.0, slat: 0.0, spoiler: 0.0, roll: 0.0, pitch: 0.0, yaw: 0.0, spin: 0.0 };
+
+    pub fn for_aircraft(ac: &Aircraft, time_s: f32) -> Pose {
+        use crate::sim::aircraft::FlightPhase as P;
+        let alt = ac.pos[1];
+        let sstep = |a: f32, b: f32, x: f32| {
+            let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        let airborne_up = matches!(ac.phase, P::Climbout | P::GoAround | P::Departed | P::TakeoffRoll);
+        let gear = if ac.gear_down { 1.0 } else if airborne_up { 1.0 - sstep(3.0, 45.0, alt) } else { 0.0 };
+        let flap = match ac.phase {
+            P::InboundApproach => 0.35,
+            P::FinalApproach => 0.9,
+            P::LandingRollout => if ac.speed_kts > 50.0 { 1.0 } else { 0.0 },
+            P::TakeoffRoll | P::LineUpAndWait => 0.45,
+            P::Climbout | P::GoAround => 0.45 * (1.0 - sstep(60.0, 320.0, alt)),
+            _ => 0.0,
+        };
+        let spoiler = if matches!(ac.phase, P::LandingRollout) { sstep(45.0, 85.0, ac.speed_kts) } else { 0.0 };
+        let rate = match ac.phase {
+            P::AtGateTurnaround => 0.0,
+            P::Pushback => 3.0,
+            P::TaxiToGate | P::TaxiToDeIce | P::TaxiToRunway | P::HoldShort | P::DeIcing | P::LineUpAndWait => 9.0,
+            _ => 38.0,
+        };
+        Pose {
+            gear,
+            flap,
+            slat: (flap * 1.8).min(1.0),
+            spoiler,
+            roll: (ac.bank_deg / 30.0).clamp(-1.0, 1.0),
+            pitch: (ac.pitch_deg / 15.0).clamp(-1.0, 1.0),
+            yaw: 0.0,
+            spin: time_s * rate + ac.id as f32 * 1.7,
+        }
+    }
+}
+
+fn push_model(batches: &mut SceneBatches, name: &str, xf: Mat4, livery: Option<&Livery>, pose: &Pose, night: f32) -> bool {
+    use crate::render::models::Ch;
     let Some(md) = crate::render::models::get(name) else { return false };
     for part in &md.parts {
-        if part.gear && !gear_down {
+        let mut pxf = xf;
+        if let Some(a) = &part.anim {
+            let val = match a.ch {
+                Ch::Gear => pose.gear,
+                Ch::GDoor => pose.gear * (1.0 - pose.gear) * 4.0,
+                Ch::Flap => pose.flap,
+                Ch::Slat => pose.slat,
+                Ch::Roll => pose.roll,
+                Ch::Pitch => pose.pitch,
+                Ch::Yaw => pose.yaw,
+                Ch::Spoiler => pose.spoiler,
+                Ch::Spin => pose.spin,
+            };
+            let angle = match a.ch {
+                Ch::Gear => a.k * (1.0 - pose.gear),
+                _ => a.k * val,
+            };
+            if a.ch == Ch::Gear && pose.gear < 0.02 {
+                continue; // fully stowed
+            }
+            if a.ch == Ch::GDoor && val < 0.01 {
+                continue; // closed doors are flush with the belly
+            }
+            let piv = Vec3::from(a.pivot);
+            pxf = xf * Mat4::from_translation(piv) * Mat4::from_axis_angle(Vec3::from(a.axis).normalize_or_zero(), angle) * Mat4::from_translation(-piv);
+        }
+        let xf = pxf;
+        if part.gear && pose.gear < 0.5 {
             continue;
         }
         let mut base = part.base;
@@ -6200,7 +6286,7 @@ fn push_model(batches: &mut SceneBatches, name: &str, xf: Mat4, livery: Option<&
 }
 
 fn push_veh_model(batches: &mut SceneBatches, name: &str, pos: Vec3, heading_deg: f32) -> bool {
-    push_model(batches, name, make_transform(pos, heading_deg, 0.0, 0.0, Vec3::ONE), None, true, 0.0)
+    push_model(batches, name, make_transform(pos, heading_deg, 0.0, 0.0, Vec3::ONE), None, &Pose::STATIC, 0.0)
 }
 
 fn livery_for(ac: &Aircraft) -> Livery {

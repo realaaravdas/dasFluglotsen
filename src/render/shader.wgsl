@@ -687,7 +687,7 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     let l = normalize(u.sun_dir.xyz);
     let h = normalize(l + v);
 
-    let layer_idx = clamp(i32(in.tex_params.x + 0.5), 0, 15);
+    let layer_idx = clamp(i32(in.tex_params.x + 0.5), 0, 17);
     let tiled_uv = in.uv * in.tex_params.yz;
     let tex_sample = textureSample(t_albedo, s_albedo, tiled_uv, layer_idx);
     let pbr_sample = textureSample(t_pbr, s_albedo, tiled_uv, layer_idx);
@@ -724,7 +724,7 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     }
 
     // Layers 11-15: airline livery masks (R primary, G secondary, B grey); emissive.rgb carries the secondary colour
-    if layer_idx >= 11 && tex_blend > 0.2 {
+    if layer_idx >= 11 && layer_idx <= 15 && tex_blend > 0.2 {
         let m = tex_sample.rgb;
         var c = vec3<f32>(0.93, 0.94, 0.95);
         let body = in.base_color_alpha.rgb;
@@ -745,6 +745,12 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     if layer_idx == 10 && tex_sample.a < 0.7 {
         let night = smoothstep(0.25, 0.8, u.env_params.y);
         emissive += vec3<f32>(1.0, 0.82, 0.52) * tex_sample.rgb * night * 2.2;
+    }
+
+    // Layer 16 shopfronts: lit interiors and fascia signs glow at night
+    if layer_idx == 16 && tex_sample.a < 0.7 {
+        let night = smoothstep(0.2, 0.7, u.env_params.y);
+        emissive += tex_sample.rgb * (night * 2.6 + 0.05);
     }
 
     // Layer 5 aircraft cabin windows

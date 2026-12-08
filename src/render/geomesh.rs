@@ -309,7 +309,7 @@ fn pip(pts: &[[f32; 2]], x: f32, z: f32) -> bool {
 
 /// Curtain-wall facade: one textured quad per storey per wall (texture carries mullions, glass, spandrels),
 /// a parapet with coping, and rooftop plant for large roofs.
-fn extrude_banded(solid: &mut Acc, _glass: &mut Acc, roof: &mut Acc, pts: &[[f32; 2]], y0: f32, y1: f32, floor_h: f32) {
+fn extrude_banded(solid: &mut Acc, shop: &mut Acc, roof: &mut Acc, pts: &[[f32; 2]], y0: f32, y1: f32, floor_h: f32, aprons: &[&[[f32; 2]]], terminal: bool) {
     let ccw = poly_area(pts) > 0.0;
     let n = pts.len();
     let floors = (((y1 - y0) / floor_h).floor() as i32).max(1);
@@ -327,14 +327,49 @@ fn extrude_banded(solid: &mut Acc, _glass: &mut Acc, roof: &mut Acc, pts: &[[f32
         // whole number of bays per wall so mullions meet at the corners
         let bays = (len / bay).round().max(1.0);
         let (u0, u1) = (0.0, bays / 2.0);
+        // landside walls (no apron within 22 m in front) get a shopfront ground floor, canopy and columns;
+        // airside walls keep the plain curtain wall (boarding bridges dock there).
+        let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+        let probe = [mid[0] + nrm.x * 22.0, mid[1] + nrm.z * 22.0];
+        let landside = len > 9.0 && !aprons.iter().any(|ap| ap.len() > 2 && pip(ap, probe[0], probe[1]));
         for f in 0..floors {
             let ya = y0 + f as f32 * fh;
             let yb = ya + fh;
-            solid.quad(
+            let acc: &mut Acc = if f == 0 && landside { &mut *shop } else { &mut *solid };
+            acc.quad(
                 [[a[0], ya, a[1]], [b[0], ya, b[1]], [b[0], yb, b[1]], [a[0], yb, a[1]]],
                 [[u0, 1.0], [u1, 1.0], [u1, 0.0], [u0, 0.0]],
                 nrm,
             );
+        }
+        let dirv = Vec3::new(dx, 0.0, dz) / len;
+        if landside {
+            // canopy slab over the entrance zone
+            let depth = if terminal { 3.6 } else { 2.4 };
+            let yc = y0 + fh - 0.45;
+            let (ox, oz) = (nrm.x * depth, nrm.z * depth);
+            let t = 0.32;
+            let pa = [a[0] + ox, a[1] + oz];
+            let pb = [b[0] + ox, b[1] + oz];
+            roof.quad([[a[0], yc + t, a[1]], [b[0], yc + t, b[1]], [pb[0], yc + t, pb[1]], [pa[0], yc + t, pa[1]]], [[0.0, 0.0], [len / 12.0, 0.0], [len / 12.0, 0.3], [0.0, 0.3]], Vec3::Y);
+            roof.quad([[a[0], yc, a[1]], [b[0], yc, b[1]], [pb[0], yc, pb[1]], [pa[0], yc, pa[1]]], [[0.0, 0.0], [len / 12.0, 0.0], [len / 12.0, 0.3], [0.0, 0.3]], -Vec3::Y);
+            roof.quad([[pa[0], yc, pa[1]], [pb[0], yc, pb[1]], [pb[0], yc + t, pb[1]], [pa[0], yc + t, pa[1]]], [[0.0, 0.0], [len / 12.0, 0.0], [len / 12.0, 0.05], [0.0, 0.05]], nrm);
+            // slim columns along the canopy edge
+            let ncol = ((len / 7.0).floor() as i32).max(1);
+            for k in 0..ncol {
+                let s_ = (k as f32 + 0.5) * len / ncol as f32;
+                let cxz = [a[0] + dirv.x * s_ + ox * 0.93, a[1] + dirv.z * s_ + oz * 0.93];
+                add_box(roof, [cxz[0], y0, cxz[1]], 0.34, yc - y0, 0.34, 0.0);
+            }
+        }
+        if terminal && len > 12.0 {
+            // vertical pilaster fins on the bay lines give the facade depth and long shadows
+            let yaw = dz.atan2(dx).to_degrees();
+            for k in 1..(bays as i32) {
+                let s_ = k as f32 * len / bays;
+                let c = [a[0] + dirv.x * s_ + nrm.x * 0.22, a[1] + dirv.z * s_ + nrm.z * 0.22];
+                add_box(roof, [c[0], y0 + if landside { fh } else { 0.0 }, c[1]], 0.30, (y1 - y0) - if landside { fh } else { 0.0 }, 0.5, yaw);
+            }
         }
         // parapet: coping wall standing on the roof edge, slightly inset
         let ph = 1.1;
@@ -507,6 +542,7 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
         [0.74, 0.76, 0.78], [0.82, 0.70, 0.55], [0.58, 0.60, 0.64], [0.90, 0.86, 0.72],
     ];
     const ROOF_PALETTE: [[f32; 3]; 4] = [[0.30, 0.18, 0.15], [0.26, 0.27, 0.29], [0.42, 0.40, 0.38], [0.20, 0.22, 0.26]];
+    let apron_polys: Vec<&[[f32; 2]]> = geo.polys.iter().filter(|p| p.kind == P_APRON).map(|p| &p.pts[..]).collect();
     let mut walls: HashMap<usize, Acc> = HashMap::new();
     let mut roofs: HashMap<usize, Acc> = HashMap::new();
     for p in geo.polys.iter().filter(|p| p.kind != P_APRON) {
@@ -544,7 +580,7 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
             let mut solid = walls.remove(&wall_slot).unwrap_or_default();
             let mut glass = walls.remove(&(wall_slot + 20)).unwrap_or_default();
             let racc = roofs.entry(roof_slot).or_default();
-            extrude_banded(&mut solid, &mut glass, racc, &p.pts, gmin - 0.4, top, floor_h);
+            extrude_banded(&mut solid, &mut glass, racc, &p.pts, gmin - 0.4, top, floor_h, &apron_polys, p.kind == P_TERMINAL);
             walls.insert(wall_slot, solid);
             walls.insert(wall_slot + 20, glass);
         } else {
@@ -556,11 +592,7 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
     for (slot, acc) in walls {
         let mat = match slot {
             100 => identity_mat([0.92, 0.95, 1.0], 0.5, 0.45, 0.0, 10, 1.0, 1.0, ([0.0; 3], 0.0)),
-            120..=122 => identity_mat([0.92, 0.95, 1.0], 0.5, 0.45, 0.0, 10, 1.0, 1.0, ([0.0; 3], 0.0)),
-            123..=125 => {
-                let tints = [[0.80, 0.90, 1.0], [0.86, 0.98, 0.95], [0.78, 0.84, 1.0]];
-                identity_mat(tints[slot - 123], 0.5, 0.45, 0.0, 10, 1.0, 1.0, ([0.0; 3], 0.0))
-            }
+            120..=125 => identity_mat([1.0, 1.0, 1.0], 0.5, 0.35, 0.0, 16, 1.0, 1.0, ([0.0; 3], 0.0)),
             101 => identity_mat([0.70, 0.72, 0.75], 0.55, 0.45, 0.0, 7, 1.0, 0.5, ([0.0; 3], 0.0)),
             102 => identity_mat([0.58, 0.58, 0.58], 0.9, 0.0, 0.0, 2, 1.0, 0.9, ([0.0; 3], 0.0)),
             103..=105 => {
@@ -573,9 +605,9 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
     }
     for (slot, acc) in roofs {
         let mat = match slot {
-            200 => identity_mat([0.72, 0.74, 0.77], 0.7, 0.1, 0.0, 2, 1.0, 0.6, ([0.0; 3], 0.0)),
+            200 | 203 => identity_mat([1.0, 1.0, 1.0], 0.7, 0.1, 0.0, 17, 1.0, 1.0, ([0.0; 3], 0.0)),
             201 => identity_mat([0.58, 0.60, 0.63], 0.5, 0.5, 0.0, 7, 1.0, 0.5, ([0.0; 3], 0.0)),
-            202 | 203 => identity_mat([0.38, 0.38, 0.40], 0.9, 0.0, 0.0, 2, 1.0, 0.8, ([0.0; 3], 0.0)),
+            202 => identity_mat([0.38, 0.38, 0.40], 0.9, 0.0, 0.0, 2, 1.0, 0.8, ([0.0; 3], 0.0)),
             s => identity_mat(ROOF_PALETTE[(s - 204) % 4], 0.85, 0.0, 0.0, 9, 1.0, 0.7, ([0.0; 3], 0.0)),
         };
         push(acc, mat, true);

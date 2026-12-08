@@ -294,8 +294,8 @@ fn sample_layer_pbr(layer: u32, u: f32, v: f32) -> TexelPbr {
                     let k = 0.50 + 0.12 * slat + 0.05 * streak;
                     (k * 1.0, k * 0.96, k * 0.86)
                 } else {
-                    let k = 0.10 + 0.26 * sky * sky + streak * 0.05;
-                    (k * 0.80, k * 1.05, k * 1.30 + 0.01)
+                    let k = 0.20 + 0.40 * sky * sky + streak * 0.07 + hb * 0.05;
+                    (k * 0.78, k * 1.0, k * 1.22 + 0.02)
                 };
                 return_texel([r, g, b, if blinds { 0.4 } else { 1.0 }], if blinds { 0.55 } else { 0.06 }, 0.5, 1.0, 0.0)
             }

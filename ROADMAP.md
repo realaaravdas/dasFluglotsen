@@ -163,3 +163,11 @@ The web/WASM build is no longer a target; work focuses on the native desktop app
 - **Ramp life** (`src/sim/ground.rs`): service vehicles drive the real taxi graph. Tugs are dispatched ahead of departure, couple a tow bar, push the aircraft 30 m with a speed ramp, release and return. Baggage tractors tow three articulated carts to the aircraft; ramp handlers carry suitcases from the carts onto the belt loader; fuel/lav/stair/bus units dock by aircraft geometry; crew buggies patrol between stands. Parked fleet at real stands has its own animated crew (`push_gate_fleet`).
 - **Tower**: carpeted cab, equipment racks with live status LEDs, strip bench with crash phone, troffer light panels; cab radius 9 m on surveyed airports.
 - **Honest limits**: survey-grade data (about metre accuracy) and 4K NASA imagery, not photogrammetry; buildings are extruded footprints; aircraft/vehicles are still low-poly.
+
+## Terminal facades, stands and boarding bridges (latest pass)
+
+- Terminals and tall buildings now use a tiled curtain-wall texture (layer 10: mullions, transoms, spandrels, sky-reflective glass, some blinds-drawn bays that glow at night), whole bays per wall so mullions meet at corners, parapets with coping and rooftop plant boxes.
+- `find_airport` returns a cached copy of the airport whose gate nodes are pulled back along their heading until the nose clears real building footprints (`clear_stands`), so aircraft no longer poke through terminal walls.
+- Simulated aircraft now taxi onto the stand with the fuselage centre 0.34 L behind the stand node (nose wheel on the node) and creep in straight before squaring up.
+- Boarding bridges are drawn per parked aircraft from the nearest terminal wall to the forward-left door (rotunda, two telescoping sections, wheeled column, docking hood). The baked OSM jet-bridge boxes are no longer drawn.
+- Still true: buildings are extruded OSM footprints, not photogrammetry; aircraft and vehicles are low-poly.

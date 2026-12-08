@@ -143,3 +143,15 @@
 - **WebGPU Demo Build (Windows)**: `powershell -ExecutionPolicy Bypass -File .\build.ps1` → `dist/`
 - **WebGPU Demo Build (Linux/macOS / Cloudflare Pages Build Command)**: `./build.sh`
 - **Cloudflare Pages Build Output Directory**: `dist` (Framework Preset: None — Static HTML + WASM)
+
+
+---
+
+## Direction Update: Desktop-Only, Real-Data Airports
+The web/WASM build is no longer a target; work focuses on the native desktop app. The "all procedural" constraint is lifted.
+
+- **Real-data pipeline** (`tools/`): `bake_airport.py ICAO` pulls OurAirports runway thresholds, OpenStreetMap (taxiways, aprons, terminals, buildings with heights, roads, rail, land use, water) and AWS Terrarium DEM, and emits `assets/real/ICAO.geo`, `_lc.png`, `_dem.png` plus `src/data/real/<icao>.rs`. `bake_textures.py` fetches CC0 Poly Haven PBR materials into `assets/textures/`. Per-airport metadata lives in `tools/meta/ICAO.json`.
+- **Renderer**: `src/render/geomesh.rs` builds terrain/buildings/ribbons from baked data; land-cover raster drives shader water/forest/urban; photo PBR layers with full mip chains.
+- **Status**: KSFO converted (survey-grade, ~meter accuracy, not photogrammetry). The other 27 airports still use hand-authored layouts; run the baker per airport to convert.
+- **Debug env vars**: `DFL_HOUR, DFL_ICAO, DFL_WEATHER, DFL_YAW, DFL_PITCH, DFL_NOUI, DFL_LANDING, DFL_FF, DFL_CAPTURE` with `--shoot N`.
+- **Attribution**: map data © OpenStreetMap contributors (ODbL); textures CC0 (Poly Haven); elevation from AWS Terrain Tiles.

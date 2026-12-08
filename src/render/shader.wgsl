@@ -9,6 +9,7 @@ struct Uniforms {
     fog_color_density: vec4<f32>, // xyz = base weather fog color, w = density
     env_params: vec4<f32>,        // x = time_s, y = night_factor, z = aurora_strength, w = wet_ground
     cab_light_pos: vec4<f32>,     // xyz = tower cab practical light pos, w = radius
+    geo_params: vec4<f32>,        // x = land-cover half extent (0 = none), y = sea level y, z = real-world airport flag
 };
 
 @group(0) @binding(0)
@@ -23,6 +24,8 @@ var t_shadow: texture_depth_2d;
 var s_shadow: sampler_comparison;
 @group(0) @binding(5)
 var t_pbr: texture_2d_array<f32>;
+@group(0) @binding(6)
+var t_landcover: texture_2d<f32>;
 
 // ---- Noise & Filmic Tone Mapping ----
 fn hash21(p: vec2<f32>) -> f32 {
@@ -403,6 +406,34 @@ fn ggx_spec(ndoth: f32, ndotv: f32, ndotl: f32, rough: f32, f0: vec3<f32>) -> ve
     return (d * f * gv * gl) / max(4.0 * ndotv * ndotl, 0.001);
 }
 
+struct WaterOut {
+    n: vec3<f32>,
+    albedo: vec3<f32>,
+    rough: f32,
+}
+
+fn water_surface(p: vec2<f32>, dist: f32) -> WaterOut {
+    var o: WaterOut;
+    let t = u.env_params.x;
+    let wx = sin(p.x * 0.09 + p.y * 0.03 + t * 1.4) * 0.055
+        + cos(p.y * 0.17 - p.x * 0.06 - t * 1.9) * 0.045
+        + sin(p.x * 0.42 + t * 2.7) * 0.024
+        + cos((p.x + p.y) * 0.85 - t * 3.4) * 0.014;
+    let wz = cos(p.y * 0.11 - p.x * 0.04 + t * 1.2) * 0.055
+        + sin((p.x + p.y) * 0.08 - t * 1.7) * 0.045
+        + cos(p.y * 0.46 + t * 2.5) * 0.024
+        + sin((p.x - p.y) * 0.88 + t * 3.1) * 0.014;
+    let chop = noise2d(p * 0.9 + vec2<f32>(t * 0.7, -t * 0.4)) - 0.5;
+    let chop2 = noise2d(p * 2.6 + vec2<f32>(-t * 1.1, t * 0.9)) - 0.5;
+    let amp = 1.0 - smoothstep(150.0, 1800.0, dist) * 0.8;
+    let wfade = 1.0 - smoothstep(250.0, 2500.0, dist) * 0.92;
+    o.n = normalize(vec3<f32>(wx * wfade + chop * 0.05 * amp, 1.0, wz * wfade + chop2 * 0.04 * amp));
+    let depth_mix = smoothstep(0.35, 0.7, fbm4(p * 0.0035 + vec2<f32>(2.0, 6.0)));
+    o.albedo = mix(vec3<f32>(0.020, 0.115, 0.215), vec3<f32>(0.055, 0.215, 0.26), depth_mix * 0.7);
+    o.rough = mix(0.035, 0.16, smoothstep(300.0, 3500.0, dist));
+    return o;
+}
+
 // ---------------- Procedural land cover: farmland patchwork, hedgerows, rural roads, forests, mowed airfield ----------------
 struct GroundOut {
     albedo: vec3<f32>,
@@ -441,7 +472,7 @@ fn tuft_height(p: vec2<f32>) -> f32 {
     return noise2d(p * 2.3) * 0.5 + noise2d(p * 7.1) * 0.32 + noise2d(p * 19.0) * 0.18;
 }
 
-fn shade_ground(wp: vec3<f32>, dist: f32, base: vec3<f32>, n_in: vec3<f32>, wet: f32) -> GroundOut {
+fn shade_ground(wp: vec3<f32>, dist: f32, base: vec3<f32>, n_in: vec3<f32>, wet: f32, lc: vec4<f32>, lc_ok: bool) -> GroundOut {
     var o: GroundOut;
     let p = wp.xz;
     let lum = dot(base, vec3<f32>(0.3, 0.55, 0.15));
@@ -454,7 +485,9 @@ fn shade_ground(wp: vec3<f32>, dist: f32, base: vec3<f32>, n_in: vec3<f32>, wet:
     let micro_n = noise2d(p * 0.9);
 
     // Land use masks
-    let field_w = smoothstep(1000.0, 1900.0, radius) * (1.0 - smoothstep(35.0, 130.0, wp.y));
+    let field_proc = smoothstep(1000.0, 1900.0, radius) * (1.0 - smoothstep(35.0, 130.0, wp.y));
+    // With baked real land cover only mapped farmland gets crop fields; open land stays meadow
+    let field_w = select(field_proc, smoothstep(0.3, 0.7, lc.a) * (1.0 - lc.b), lc_ok);
     let vor = voronoi_cell(p / 235.0 + vec2<f32>(3.7, 1.9));
     let crop = vor.z;
     let rowdir_a = vor.w * 6.2831;
@@ -525,8 +558,9 @@ fn shade_ground(wp: vec3<f32>, dist: f32, base: vec3<f32>, n_in: vec3<f32>, wet:
         let forest_noise = fbm4(p * 0.0012 + vec2<f32>(17.0, 5.0));
         let slope = clamp(1.0 - n_in.y, 0.0, 1.0);
         let tree_line = 1.0 - smoothstep(170.0, 280.0, wp.y);
-        let woodland = smoothstep(0.54, 0.64, forest_noise + slope * 0.35 + 0.12 * smoothstep(20.0, 140.0, wp.y))
+        let woodland_proc = smoothstep(0.54, 0.64, forest_noise + slope * 0.35 + 0.12 * smoothstep(20.0, 140.0, wp.y))
             * tree_line * smoothstep(850.0, 1500.0, radius);
+        let woodland = select(woodland_proc, smoothstep(0.35, 0.65, lc.r) * tree_line, lc_ok);
         let speck = noise2d(p * 0.45) * 0.55 + noise2d(p * 1.55) * 0.3 + noise2d(p * 5.2) * 0.15;
         let conifer = smoothstep(0.35, 0.65, noise2d(p * 0.0042 + 40.0));
         let canopy_lo = mix(vec3<f32>(0.055, 0.115, 0.045), vec3<f32>(0.035, 0.085, 0.045), conifer);
@@ -541,6 +575,14 @@ fn shade_ground(wp: vec3<f32>, dist: f32, base: vec3<f32>, n_in: vec3<f32>, wet:
         // Alpine meadow / scree above tree line
         let alpine = smoothstep(150.0, 260.0, wp.y);
         col = mix(col, vec3<f32>(0.30, 0.34, 0.21) * (0.9 + meso_n * 0.3), alpine * 0.6 * (1.0 - woodland));
+    }
+
+    if lc_ok && !is_desert && !is_snow {
+        // Built-up ground between buildings & roads: yards, lawns, gravel and concrete patches
+        let yard = mix(vec3<f32>(0.21, 0.31, 0.14), vec3<f32>(0.40, 0.39, 0.37), smoothstep(0.35, 0.65, fbm4(p * 0.09)));
+        let urban = smoothstep(0.3, 0.7, lc.b) * (1.0 - smoothstep(0.35, 0.65, lc.r));
+        col = mix(col, yard * (0.9 + micro_n * 0.2), urban);
+        rough = mix(rough, 0.85, urban);
     }
 
     // Exposed rock on steep slopes
@@ -651,6 +693,13 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     let pbr_sample = textureSample(t_pbr, s_albedo, tiled_uv, layer_idx);
     let tex_blend = clamp(in.tex_params.w, 0.0, 1.0);
 
+    // Baked real-world land cover (R forest, G water, B built-up, A farmland); none when half-extent is 0
+    let lc_half = u.geo_params.x;
+    let lc_uv = in.world_pos.xz / max(2.0 * lc_half, 1.0) + vec2<f32>(0.5);
+    let lc_in = lc_half > 0.0 && lc_uv.x > 0.0 && lc_uv.x < 1.0 && lc_uv.y > 0.0 && lc_uv.y < 1.0;
+    let lcv = select(vec4<f32>(0.0), textureSampleLevel(t_landcover, s_albedo, clamp(lc_uv, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0), lc_in);
+    let lc_ok = lc_in;
+
     // True tangent-space PBR normal perturbation via cotangent frame
     let n_map_xy = pbr_sample.xy * 2.0 - vec2<f32>(1.0, 1.0);
     let norm_str = tex_blend * (1.0 - smoothstep(180.0, 1400.0, dist)) * select(0.92, 0.0, layer_idx == 8);
@@ -692,31 +741,27 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         albedo = pv.rgb;
         rough = mix(rough, pv.a, 0.85);
     } else if pmode == 2 {
-        let gr = shade_ground(in.world_pos, dist, albedo, n, u.env_params.w);
+        let gr = shade_ground(in.world_pos, dist, albedo, n, u.env_params.w, lcv, lc_ok);
         albedo = gr.albedo;
         rough = gr.rough;
         n = gr.n;
         ao *= gr.ao;
+        if u.geo_params.z > 0.5 {
+            // sea & lakes: land-cover mask inside the raster, sea-level test beyond it
+            let wm = select(1.0 - smoothstep(u.geo_params.y + 0.6, u.geo_params.y + 2.5, in.world_pos.y), smoothstep(0.35, 0.65, lcv.g), lc_ok);
+            if wm > 0.01 {
+                let ws = water_surface(in.world_pos.xz, dist);
+                albedo = mix(albedo, ws.albedo, wm);
+                rough = mix(rough, ws.rough, wm);
+                n = normalize(mix(n, ws.n, wm));
+                ao = mix(ao, 1.0, wm);
+            }
+        }
     } else if pmode == 4 {
-        // 5-octave directional Gerstner-inspired ocean swell + capillary shimmer
-        let t = u.env_params.x;
-        let p = in.world_pos.xz;
-        let wx = sin(p.x * 0.09 + p.y * 0.03 + t * 1.4) * 0.055
-            + cos(p.y * 0.17 - p.x * 0.06 - t * 1.9) * 0.045
-            + sin(p.x * 0.42 + t * 2.7) * 0.024
-            + cos((p.x + p.y) * 0.85 - t * 3.4) * 0.014;
-        let wz = cos(p.y * 0.11 - p.x * 0.04 + t * 1.2) * 0.055
-            + sin((p.x + p.y) * 0.08 - t * 1.7) * 0.045
-            + cos(p.y * 0.46 + t * 2.5) * 0.024
-            + sin((p.x - p.y) * 0.88 + t * 3.1) * 0.014;
-        let chop = noise2d(p * 0.9 + vec2<f32>(t * 0.7, -t * 0.4)) - 0.5;
-        let chop2 = noise2d(p * 2.6 + vec2<f32>(-t * 1.1, t * 0.9)) - 0.5;
-        let amp = 1.0 - smoothstep(150.0, 1800.0, dist) * 0.8;
-        let wfade = 1.0 - smoothstep(250.0, 2500.0, dist) * 0.92;
-        n = normalize(vec3<f32>(wx * wfade + chop * 0.05 * amp, 1.0, wz * wfade + chop2 * 0.04 * amp));
-        let depth_mix = smoothstep(0.35, 0.7, fbm4(p * 0.0035 + vec2<f32>(2.0, 6.0)));
-        albedo = mix(vec3<f32>(0.020, 0.115, 0.215), vec3<f32>(0.055, 0.215, 0.26), depth_mix * 0.7);
-        rough = mix(0.035, 0.16, smoothstep(300.0, 3500.0, dist));
+        let wsurf = water_surface(in.world_pos.xz, dist);
+        n = wsurf.n;
+        albedo = wsurf.albedo;
+        rough = wsurf.rough;
     }
 
     // True sRGB-to-Linear Albedo Decode so AgX Filmic Tone Mapping receives accurate physical reflectance

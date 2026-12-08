@@ -1,3 +1,4 @@
+pub mod geomesh;
 pub mod iconic;
 pub mod mesh;
 pub mod scene;
@@ -58,6 +59,14 @@ mod gpu {
         fog_color_density: [f32; 4],
         env_params: [f32; 4],
         cab_light_pos: [f32; 4], // xyz = active tower cab ceiling light pos, w = radius
+        geo_params: [f32; 4],    // x = land-cover half extent (0 = none), y = sea level y, z = real-world airport flag
+    }
+
+    struct GpuGeo {
+        vbuf: wgpu::Buffer,
+        ibuf: wgpu::Buffer,
+        index_count: u32,
+        cast_shadow: bool,
     }
 
     struct GpuMesh {
@@ -103,6 +112,15 @@ mod gpu {
 
         uniform_buf: wgpu::Buffer,
         uniform_bg: wgpu::BindGroup,
+        bg_layout: wgpu::BindGroupLayout,
+        albedo_view: wgpu::TextureView,
+        pbr_view: wgpu::TextureView,
+        albedo_sampler: wgpu::Sampler,
+        shadow_sampler: wgpu::Sampler,
+        geo_icao: String,
+        geo_gpu: Vec<GpuGeo>,
+        geo_inst_buf: Option<wgpu::Buffer>,
+        geo_params: [f32; 4],
 
         sky_pipeline: wgpu::RenderPipeline,
         world_opaque_pipeline: wgpu::RenderPipeline,
@@ -426,38 +444,43 @@ mod gpu {
 
             // 10-Layer Dual PBR Texture Arrays (Albedo + Tangent-Normal/Roughness/AO)
             let pbr_res = if quality.downlevel_limits { 512 } else { 1024 };
-            let (albedo_bytes, pbr_bytes) = generate_pbr_texture_arrays(pbr_res);
+            let (mut albedo_bytes, mut pbr_bytes) = generate_pbr_texture_arrays(pbr_res);
+            crate::render::textures::apply_photo_layers(pbr_res, &mut albedo_bytes, &mut pbr_bytes);
             let tex_size = wgpu::Extent3d {
                 width: pbr_res,
                 height: pbr_res,
                 depth_or_array_layers: TEX_LAYERS,
             };
+            let mip_levels = pbr_res.ilog2() + 1;
             let create_tex_array = |label: &str, data: &[u8]| {
                 let tex = device.create_texture(&wgpu::TextureDescriptor {
                     label: Some(label),
                     size: tex_size,
-                    mip_level_count: 1,
+                    mip_level_count: mip_levels,
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
                     format: wgpu::TextureFormat::Rgba8Unorm,
                     usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                     view_formats: &[],
                 });
-                queue.write_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &tex,
-                        mip_level: 0,
-                        origin: wgpu::Origin3d::ZERO,
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    data,
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(pbr_res * 4),
-                        rows_per_image: Some(pbr_res),
-                    },
-                    tex_size,
-                );
+                for (lvl, bytes) in crate::render::textures::build_mip_chain(data, pbr_res, TEX_LAYERS).iter().enumerate() {
+                    let ls = (pbr_res >> lvl).max(1);
+                    queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &tex,
+                            mip_level: lvl as u32,
+                            origin: wgpu::Origin3d::ZERO,
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        bytes,
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(ls * 4),
+                            rows_per_image: Some(ls),
+                        },
+                        wgpu::Extent3d { width: ls, height: ls, depth_or_array_layers: TEX_LAYERS },
+                    );
+                }
                 tex.create_view(&wgpu::TextureViewDescriptor {
                     dimension: Some(wgpu::TextureViewDimension::D2Array),
                     ..Default::default()
@@ -624,8 +647,37 @@ mod gpu {
                         },
                         count: None,
                     },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 6,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
                 ],
             });
+            let lc_view = {
+                let t = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("landcover_default"),
+                    size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                });
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo { texture: &t, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                    &[0u8, 0, 0, 0],
+                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4), rows_per_image: Some(1) },
+                    wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                );
+                t.create_view(&wgpu::TextureViewDescriptor::default())
+            };
 
             let uniform_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("uniform_bg"),
@@ -654,6 +706,10 @@ mod gpu {
                     wgpu::BindGroupEntry {
                         binding: 5,
                         resource: wgpu::BindingResource::TextureView(&pbr_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: wgpu::BindingResource::TextureView(&lc_view),
                     },
                 ],
             });
@@ -802,6 +858,15 @@ mod gpu {
                 shadow_pipeline,
                 uniform_buf,
                 uniform_bg,
+                bg_layout,
+                albedo_view,
+                pbr_view,
+                albedo_sampler,
+                shadow_sampler,
+                geo_icao: String::new(),
+                geo_gpu: Vec::new(),
+                geo_inst_buf: None,
+                geo_params: [0.0, 0.0, 0.0, 0.0],
                 sky_pipeline,
                 world_opaque_pipeline,
                 world_trans_pipeline,
@@ -811,6 +876,77 @@ mod gpu {
                 staged_instances: Vec::with_capacity(staged_cap),
                 capture_frames: 0,
             })
+        }
+
+        /// (Re)load baked real-world geometry/terrain/land-cover when the active airport changes.
+        fn ensure_geo(&mut self, icao: &str, elev_ft: i32) {
+            if self.geo_icao == icao {
+                return;
+            }
+            self.geo_icao = icao.to_string();
+            self.geo_gpu.clear();
+            self.geo_inst_buf = None;
+            self.geo_params = [0.0; 4];
+            let mut lc_size = 1u32;
+            let mut lc_bytes: Vec<u8> = vec![0, 0, 0, 0];
+            if let Some(world) = crate::render::geomesh::build_world(icao, elev_ft) {
+                let mut insts: Vec<InstanceRaw> = Vec::new();
+                for b in world.batches {
+                    let vbuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("geo_vbuf"),
+                        contents: bytemuck::cast_slice(&b.verts),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    });
+                    let ibuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("geo_ibuf"),
+                        contents: bytemuck::cast_slice(&b.idx),
+                        usage: wgpu::BufferUsages::INDEX,
+                    });
+                    self.geo_gpu.push(GpuGeo { vbuf, ibuf, index_count: b.idx.len() as u32, cast_shadow: b.cast_shadow });
+                    insts.push(b.mat);
+                }
+                self.geo_inst_buf = Some(self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("geo_instances"),
+                    contents: bytemuck::cast_slice(&insts),
+                    usage: wgpu::BufferUsages::VERTEX,
+                }));
+                self.geo_params = [0.0, world.sea_y, 1.0, 0.0];
+                if let Some(lc) = world.landcover {
+                    lc_size = lc.size;
+                    lc_bytes = lc.rgba;
+                    self.geo_params[0] = crate::data::real::geo::LC_HALF_EXTENT_M;
+                }
+            }
+            let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("landcover"),
+                size: wgpu::Extent3d { width: lc_size, height: lc_size, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                &lc_bytes,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(lc_size * 4), rows_per_image: Some(lc_size) },
+                wgpu::Extent3d { width: lc_size, height: lc_size, depth_or_array_layers: 1 },
+            );
+            let lc_view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            self.uniform_bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("uniform_bg"),
+                layout: &self.bg_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: self.uniform_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.albedo_view) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.albedo_sampler) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&self.shadow_view) },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.shadow_sampler) },
+                    wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.pbr_view) },
+                    wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&lc_view) },
+                ],
+            });
         }
 
         pub fn device(&self) -> &wgpu::Device {
@@ -871,6 +1007,7 @@ mod gpu {
             ),
         {
             let ap = sim.current_airport();
+            self.ensure_geo(ap.icao, ap.elevation_ft);
             let (cam_pos, look_at, fov_deg, roll_deg) = if sim.state.mode == GameMode::Landing {
                 let ang = time_s * 0.14;
                 let r = 560.0;
@@ -936,6 +1073,7 @@ mod gpu {
                 fog_color_density: [fog_col[0], fog_col[1], fog_col[2], fog_density],
                 env_params: [time_s, night, sim.env.aurora_strength, wet],
                 cab_light_pos: [active_tw.pos[0], active_tw.cab_height_m + 3.0, active_tw.pos[2] - 1.8, (active_tw.cab_radius_m * 1.45).max(12.0)],
+                geo_params: self.geo_params,
             };
             self.queue
                 .write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
@@ -1046,6 +1184,18 @@ mod gpu {
                         spass.draw_indexed(0..self.meshes[i].index_count, 0, s..e);
                     }
                 }
+                if let Some(ib) = &self.geo_inst_buf {
+                    let stride = std::mem::size_of::<InstanceRaw>() as u64;
+                    for (gi, g) in self.geo_gpu.iter().enumerate() {
+                        if !g.cast_shadow {
+                            continue;
+                        }
+                        spass.set_vertex_buffer(0, g.vbuf.slice(..));
+                        spass.set_vertex_buffer(1, ib.slice(gi as u64 * stride..(gi as u64 + 1) * stride));
+                        spass.set_index_buffer(g.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                        spass.draw_indexed(0..g.index_count, 0, 0..1);
+                    }
+                }
             }
 
             // Pass 2: Main Atmospheric Sky + Shadowed PBR World + Transparent Glass/Particles -> HDR Rgba16Float
@@ -1099,6 +1249,16 @@ mod gpu {
                             wgpu::IndexFormat::Uint16,
                         );
                         rpass.draw_indexed(0..self.meshes[i].index_count, 0, s..e);
+                    }
+                }
+
+                if let Some(ib) = &self.geo_inst_buf {
+                    let stride = std::mem::size_of::<InstanceRaw>() as u64;
+                    for (gi, g) in self.geo_gpu.iter().enumerate() {
+                        rpass.set_vertex_buffer(0, g.vbuf.slice(..));
+                        rpass.set_vertex_buffer(1, ib.slice(gi as u64 * stride..(gi as u64 + 1) * stride));
+                        rpass.set_index_buffer(g.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                        rpass.draw_indexed(0..g.index_count, 0, 0..1);
                     }
                 }
 

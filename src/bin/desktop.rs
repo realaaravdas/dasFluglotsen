@@ -262,6 +262,10 @@ impl DesktopApp {
             self.smoke_frames += 1;
             if self.smoke_frames == 1 {
                 self.sim.tower.cutscene = CutsceneKind::None;
+                if let Some(ff) = std::env::var("DFL_FF").ok().and_then(|v| v.parse::<f32>().ok()) {
+                    let mut t = 0.0;
+                    while t < ff { self.sim.tick(0.25); t += 0.25; }
+                }
                 if let Ok(v) = std::env::var("DFL_YAW") { if let Ok(y) = v.parse::<f32>() { self.sim.tower.yaw_deg = y; } }
                 if let Ok(v) = std::env::var("DFL_PITCH") { if let Ok(y) = v.parse::<f32>() { self.sim.tower.pitch_deg = y; } }
             }

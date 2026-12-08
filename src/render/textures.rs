@@ -455,3 +455,71 @@ mod tests {
         }
     }
 }
+
+/// Replace selected procedural layers with baked CC0 photo-scanned PBR materials (see tools/bake_textures.py).
+/// Photo albedo is luminance-matched to the procedural layer it replaces so existing material tints stay valid.
+pub fn apply_photo_layers(size: u32, albedo: &mut [u8], pbr: &mut [u8]) {
+    if size != 1024 {
+        return;
+    }
+    let Some(root) = crate::data::real::geo::assets_root() else { return };
+    let dir = root.join("textures");
+    let layer_bytes = (size * size * 4) as usize;
+    let load = |name: String| -> Option<Vec<u8>> {
+        let f = std::fs::File::open(dir.join(name)).ok()?;
+        let mut dec = png::Decoder::new(std::io::BufReader::new(f));
+        dec.set_transformations(png::Transformations::IDENTITY);
+        let mut r = dec.read_info().ok()?;
+        let mut buf = vec![0u8; r.output_buffer_size()];
+        let info = r.next_frame(&mut buf).ok()?;
+        (info.width == size && info.height == size && info.color_type == png::ColorType::Rgba && buf.len() >= layer_bytes).then_some(buf)
+    };
+    let lum_mean = |d: &[u8]| -> f32 {
+        let mut s = 0.0f64;
+        for p in d.chunks_exact(4).step_by(7) {
+            s += (0.2126 * p[0] as f64 + 0.7152 * p[1] as f64 + 0.0722 * p[2] as f64) / 255.0;
+        }
+        (s / (d.len() / 4 / 7) as f64) as f32
+    };
+    for layer in [0usize, 1, 2, 9] {
+        let (Some(mut a), Some(p)) = (load(format!("L{layer}_albedo.png")), load(format!("L{layer}_pbr.png"))) else { continue };
+        let base = layer * layer_bytes;
+        let target = lum_mean(&albedo[base..base + layer_bytes]);
+        let have = lum_mean(&a).max(0.01);
+        let k = (target / have).clamp(0.35, 3.0);
+        for px in a.chunks_exact_mut(4) {
+            for c in 0..3 {
+                px[c] = (px[c] as f32 * k).min(255.0) as u8;
+            }
+        }
+        albedo[base..base + layer_bytes].copy_from_slice(&a[..layer_bytes]);
+        pbr[base..base + layer_bytes].copy_from_slice(&p[..layer_bytes]);
+    }
+}
+
+/// Full box-filtered mip chain for a layer-major RGBA8 array. Level 0 is `data` itself.
+pub fn build_mip_chain(data: &[u8], size: u32, layers: u32) -> Vec<Vec<u8>> {
+    let mut levels = vec![data.to_vec()];
+    let mut s = size as usize;
+    while s > 1 {
+        let ns = s / 2;
+        let prev = levels.last().unwrap();
+        let mut next = vec![0u8; ns * ns * 4 * layers as usize];
+        for l in 0..layers as usize {
+            let pb = l * s * s * 4;
+            let nb = l * ns * ns * 4;
+            for y in 0..ns {
+                for x in 0..ns {
+                    for c in 0..4 {
+                        let i = |xx: usize, yy: usize| prev[pb + (yy * s + xx) * 4 + c] as u32;
+                        let v = i(2 * x, 2 * y) + i(2 * x + 1, 2 * y) + i(2 * x, 2 * y + 1) + i(2 * x + 1, 2 * y + 1);
+                        next[nb + (y * ns + x) * 4 + c] = ((v + 2) / 4) as u8;
+                    }
+                }
+            }
+        }
+        levels.push(next);
+        s = ns;
+    }
+    levels
+}

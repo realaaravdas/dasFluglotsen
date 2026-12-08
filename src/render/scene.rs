@@ -23,6 +23,8 @@ pub(crate) const TEX_HOUSE_ROOF: u32 = 9;
 pub struct SceneBatches {
     pub opaque: [Vec<InstanceRaw>; MESH_COUNT],
     pub transparent: [Vec<InstanceRaw>; MESH_COUNT],
+    /// When true, `push` drops instances (used to skip procedural stand-ins that real-world geometry replaces).
+    pub suppress: bool,
 }
 
 impl SceneBatches {
@@ -30,6 +32,7 @@ impl SceneBatches {
         Self {
             opaque: Default::default(),
             transparent: Default::default(),
+            suppress: false,
         }
     }
 
@@ -44,6 +47,9 @@ impl SceneBatches {
 
     #[inline]
     pub(crate) fn push(&mut self, kind: MeshKind, item: InstanceRaw, trans: bool) {
+        if self.suppress {
+            return;
+        }
         let idx = kind as usize;
         if trans {
             self.transparent[idx].push(item);
@@ -58,6 +64,9 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
     let ap = sim.current_airport();
     let night = sim.env.night_factor;
     let snow = sim.state.weather == WeatherType::Snow;
+    // Airports with baked real-world data replace the procedural terrain, pads, taxiways, terminals & landmarks
+    let real = crate::data::real::has_geo(ap.icao);
+    batches.suppress = real;
 
     // 1. Natural Terrain Basin + 360-degree Sculpted Horizon Mountain/Hill Ring
     let ground_rgb = if snow {
@@ -147,6 +156,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
         );
     }
 
+    batches.suppress = false;
     // 2. Textured Runways, Reclaimed Peninsula Embankment Pads, Markings, Edge Lights & Rabbit-Strobe Lights
     for rw in ap.runways {
         // Concrete seawall / shoulder pad around runways (clean riprap embankment at bay airports)
@@ -157,6 +167,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
         } else {
             [0.28, 0.34, 0.24]
         };
+        batches.suppress = real;
         batches.push(
             MeshKind::Box,
             inst_tex(
@@ -181,6 +192,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
             ),
             false,
         );
+        batches.suppress = false;
         batches.push(
             MeshKind::Box,
             inst_tex(
@@ -428,6 +440,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
     }
 
     // 3. Textured Taxiways & Blue Edge Lights
+    batches.suppress = real;
     for edge in ap.taxi_edges {
         if edge.taxiway.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
             continue;
@@ -505,6 +518,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
         }
     }
 
+    batches.suppress = false;
     // 3b. Hold-Short Runway Guard Wig-Wag Lights, Signage & Airfield Windsock
     let wigwag_a = ((time_s * 3.4).sin() > 0.0) as u8 as f32;
     let wigwag_b = 1.0 - wigwag_a;
@@ -582,10 +596,13 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
     }
 
     // 4. Terminals & Famous Architectural Silhouettes + Populated Gate Aircraft Fleets & Jetbridges
+    batches.suppress = real;
     for term in ap.terminals {
         push_terminal(batches, term, night);
     }
+    batches.suppress = false;
     push_populated_terminal_fleet(batches, ap, &sim.aircraft, night, time_s);
+    batches.suppress = real;
 
     // 4b. Dense Real-World Airport Infrastructure (Hangars, Fuel Tank Farm, ASR-9 Radar, Parking Garage, ULD Yards, Floodlight Masts)
     push_airport_infrastructure(batches, ap, night, snow, time_s);
@@ -594,6 +611,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
     push_landmarks(batches, ap, time_s, night, snow);
     crate::render::iconic::push_airport_iconic_landmarks(batches, ap, night, snow, time_s);
     push_pine_forests(batches, ap, snow);
+    batches.suppress = false;
 
     // 6. Ambient Surrounding Traffic (Highway cars, Harbor ships, Maglev train)
     for ent in &sim.env.ambient_entities {

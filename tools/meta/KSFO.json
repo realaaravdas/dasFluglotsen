@@ -1,0 +1,12 @@
+{
+  "iata": "SFO",
+  "name": "San Francisco International Airport",
+  "city": "San Francisco, CA",
+  "country": "United States",
+  "region": "US",
+  "difficulty": 4,
+  "unlock_cost": 1200,
+  "special_feature": "SimultaneousParallel",
+  "description": "Twin parallel intersecting runways jutting into San Francisco Bay. Famous for simultaneous offset approaches through marine fog.",
+  "famous_for": "Simultaneous parallel landings on 28L & 28R + iconic twisted glass tower"
+}

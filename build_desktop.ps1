@@ -9,6 +9,7 @@ New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $exeSrc = Join-Path $PSScriptRoot "target\release\das_fluglotsen_desktop.exe"
 $exeDst = Join-Path $outDir "das_fluglotsen_desktop.exe"
 Copy-Item -Force $exeSrc $exeDst
+Copy-Item -Recurse -Force (Join-Path $PSScriptRoot "assets") (Join-Path $outDir "assets")
 
 @"
 dasFluglotsen — Native Desktop Distribution (Ultra GPU Edition)

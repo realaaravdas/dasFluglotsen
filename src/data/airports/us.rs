@@ -7,75 +7,8 @@ use TaxiNodeKind::*;
 use TerminalStyle::*;
 
 pub static US_AIRPORTS: &[AirportDef] = &[
-    // 1. KSFO — San Francisco International Airport
-    AirportDef {
-        icao: "KSFO", iata: "SFO",
-        name: "San Francisco International Airport", city: "San Francisco, CA", country: "United States",
-        region: US, difficulty: 4, unlock_cost: 1200, latitude_deg: 37.6213, elevation_ft: 13,
-        description: "Twin parallel intersecting runways jutting into San Francisco Bay. Famous for simultaneous offset approaches through marine fog.",
-        famous_for: "Simultaneous parallel landings on 28L & 28R + iconic twisted glass tower",
-        special_feature: SimultaneousParallel,
-        runways: &[
-            rw!("28R/10L", "28R", "10L", 284.0, 220.0, -310.0, 3460.0, 60.0, true, Some("28L/10R"), 3.0, false, "RW28R_A", "RW28R_B"),
-            rw!("28L/10R", "28L", "10R", 284.0, 165.0, -85.0, 3230.0, 60.0, true, Some("28R/10L"), 3.0, false, "RW28L_A", "RW28L_B"),
-            rw!("01R/19L", "01R", "19L", 14.0, 360.0, -140.0, 2630.0, 60.0, true, Some("01L/19R"), 3.0, false, "RW01R_A", "RW01R_B"),
-            rw!("01L/19R", "01L", "19R", 14.0, 130.0, -195.0, 2330.0, 60.0, true, Some("01R/19L"), 3.0, false, "RW01L_A", "RW01L_B"),
-        ],
-        taxi_nodes: &[
-            tnode!("G_B12", -480.0, 260.0, Gate, 14.0, false),
-            tnode!("G_C4", -340.0, 320.0, Gate, 284.0, false),
-            tnode!("G_E8", -220.0, 230.0, Gate, 14.0, false),
-            tnode!("G_G92", -110.0, 340.0, Gate, 104.0, false),
-            tnode!("G_G94", -125.0, 175.0, Gate, 14.0, false),
-            tnode!("G_F14", -495.0, 195.0, Gate, 14.0, false),
-            tnode!("R_CARGO", -680.0, 60.0, RemoteStand, 14.0, true),
-            tnode!("DEICE_1", -520.0, 120.0, DeIcePad, 104.0, false),
-            tnode!("TW_A1", -480.0, 160.0, Taxi, 0.0, false),
-            tnode!("TW_A2", -220.0, 140.0, Taxi, 0.0, false),
-            tnode!("TW_B1", 120.0, 140.0, Taxi, 0.0, false),
-            tnode!("TW_B2", 920.0, 80.0, Taxi, 0.0, false),
-            tnode!("TW_C1", 1520.0, 220.0, HoldShort, 284.0, false),
-            tnode!("TW_C2", -1100.0, -40.0, Taxi, 0.0, false),
-            tnode!("TW_F1", 60.0, -190.0, Taxi, 0.0, false),
-            tnode!("RW28R_A", 1898.0, -728.0, RunwayEnd, 284.0, false),
-            tnode!("RW28R_B", -1458.0, 108.0, RunwayEnd, 104.0, false),
-            tnode!("RW28L_A", 1732.0, -476.0, RunwayEnd, 284.0, false),
-            tnode!("RW28L_B", -1402.0, 306.0, RunwayEnd, 104.0, false),
-            tnode!("RW01R_A", 42.0, 1136.0, RunwayEnd, 14.0, false),
-            tnode!("RW01R_B", 678.0, -1416.0, RunwayEnd, 194.0, false),
-            tnode!("RW01L_A", -152.0, 935.0, RunwayEnd, 14.0, false),
-            tnode!("RW01L_B", 412.0, -1325.0, RunwayEnd, 194.0, false),
-        ],
-        taxi_edges: &[
-            tedge!("G_B12", "TW_A1", "B"), tedge!("G_C4", "TW_A1", "C"), tedge!("G_E8", "TW_A2", "A"),
-            tedge!("G_G94", "TW_A2", "G"), tedge!("G_F14", "TW_A1", "F"),
-            tedge!("G_G92", "TW_A2", "G"), tedge!("R_CARGO", "DEICE_1", "W"), tedge!("DEICE_1", "TW_A1", "A"),
-            tedge!("TW_A1", "TW_A2", "A"), tedge!("TW_A1", "TW_C2", "A"), tedge!("TW_A2", "TW_B1", "B"),
-            tedge!("TW_B1", "TW_B2", "B"), tedge!("TW_B2", "TW_C1", "C"),
-            tedge!("TW_C1", "RW28L_A", "C"), tedge!("TW_C1", "RW28R_A", "M"), tedge!("RW28L_A", "RW28R_A", "M"),
-            tedge!("TW_C2", "RW28L_B", "A"), tedge!("TW_C2", "RW28R_B", "M"),
-            tedge!("TW_B1", "TW_F1", "F"), tedge!("TW_F1", "RW01L_A", "F"), tedge!("TW_F1", "RW01R_A", "T"),
-            tedge!("RW01L_A", "RW01R_A", "Z"), tedge!("TW_F1", "RW01L_B", "F"), tedge!("TW_B2", "RW01R_B", "E"),
-            tedge!("RW28R_A", "RW28R_B", "28R"), tedge!("RW28L_A", "RW28L_B", "28L"),
-            tedge!("RW01R_A", "RW01R_B", "01R"), tedge!("RW01L_A", "RW01L_B", "01L"),
-        ],
-        terminals: &[
-            term!("Boarding Area G (Intl Pier)", -85.0, 125.0, 190.0, 14.0, 48.0, 14.0, Crescent, [0.76, 0.82, 0.88]),
-            term!("Boarding Area F (T3 Pier)", -525.0, 145.0, 195.0, 14.0, 46.0, 284.0, Concourse, [0.78, 0.83, 0.88]),
-            term!("International Terminal", -190.0, 410.0, 260.0, 22.0, 82.0, 14.0, Crescent, [0.85, 0.88, 0.92]),
-            term!("Terminal 2 & 3", -450.0, 350.0, 230.0, 19.0, 76.0, 284.0, Concourse, [0.82, 0.85, 0.89]),
-        ],
-        towers: &[tower!("SFO_MAIN", "SFO Twisted Glass Tower", -305.0, 290.0, 68.0, 12.0, true)],
-        landmarks: &[
-            lmark!(WaterBay, 3000.0, -600.0, 5200.0, 1.0, 7600.0, 0.0),
-            lmark!(WaterBay, 950.0, -2450.0, 4600.0, 1.0, 3800.0, 0.0),
-            lmark!(Highway, -900.0, 900.0, 3800.0, 1.0, 28.0, 284.0),
-            lmark!(ResidentialHouses, -1550.0, 120.0, 950.0, 12.0, 1800.0, 14.0),
-            lmark!(CitySkyline, -600.0, -3400.0, 1200.0, 270.0, 1000.0, 0.0),
-            lmark!(MountainRange, -3200.0, 600.0, 1600.0, 380.0, 5200.0, 14.0),
-            lmark!(HarborShips, 1900.0, -500.0, 400.0, 20.0, 400.0, 0.0),
-        ],
-    },
+    // 1. KSFO — generated from real survey data (see tools/bake_airport.py)
+    crate::data::real::ksfo::KSFO,
 
     // 2. KLAX — Los Angeles International Airport
     AirportDef {

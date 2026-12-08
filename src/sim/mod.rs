@@ -1593,7 +1593,8 @@ mod tests {
         sim.start_freeform("KSFO", Some(18.0), Some(WeatherType::Clear));
         assert!(!sim.aircraft.is_empty());
         let ap = sim.current_airport();
-        let route = find_taxi_path(ap, "G_B12", "RW28R_A");
+        let gate = ap.gate_nodes().next().expect("gate").id;
+        let route = find_taxi_path(ap, gate, ap.runways[0].node_a);
         assert!(route.len() >= 3, "Expected valid taxi route at KSFO: {:?}", route);
 
         for _ in 0..300 {

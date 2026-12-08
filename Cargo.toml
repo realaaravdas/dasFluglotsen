@@ -19,6 +19,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 base64 = "0.22"
 rand = "0.8"
+earcutr = "0.4"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wgpu = { version = "30.0.2", features = ["webgpu", "webgl"] }
@@ -43,6 +44,7 @@ features = [
 wgpu = { version = "30.0.2", features = ["dx12", "vulkan", "metal", "wgsl"] }
 winit = "0.30.13"
 pollster = "1.0.3"
+png = "0.17"
 egui = "0.38.0"
 egui-wgpu = { version = "0.38.0", default-features = false, features = ["winit"] }
 egui-winit = { version = "0.38.0", default-features = false, features = ["clipboard"] }

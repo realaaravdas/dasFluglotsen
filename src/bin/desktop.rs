@@ -285,7 +285,7 @@ impl DesktopApp {
 
         if let Some(n) = self.shoot_frames {
             self.smoke_frames += 1;
-            if self.smoke_frames == 1 {
+            if self.smoke_frames == 1 && std::env::var("DFL_CUTSCENE").is_err() {
                 self.sim.tower.cutscene = CutsceneKind::None;
                 if let Some(ff) = std::env::var("DFL_FF").ok().and_then(|v| v.parse::<f32>().ok()) {
                     let mut t = 0.0;
@@ -293,6 +293,27 @@ impl DesktopApp {
                 }
                 if let Ok(v) = std::env::var("DFL_YAW") { if let Ok(y) = v.parse::<f32>() { self.sim.tower.yaw_deg = y; } }
                 if let Ok(v) = std::env::var("DFL_PITCH") { if let Ok(y) = v.parse::<f32>() { self.sim.tower.pitch_deg = y; } }
+            }
+            // Debug: DFL_CUTSCENE=entry|shuttle|ending, DFL_CUTSCENE_T=<nominal seconds> freezes a cutscene mid-way.
+            if let Ok(kind) = std::env::var("DFL_CUTSCENE") {
+                let want = match kind.as_str() {
+                    "entry" => CutsceneKind::TowerEntry,
+                    "shuttle" => CutsceneKind::TowerShuttle,
+                    _ => CutsceneKind::StoryEnding,
+                };
+                if self.sim.tower.cutscene != want {
+                    match want {
+                        CutsceneKind::TowerEntry => self.sim.tower.start_tower_entry_cutscene(),
+                        CutsceneKind::TowerShuttle => {
+                            let ap = self.sim.current_airport();
+                            self.sim.tower.start_shuttle_cutscene(ap, 0, 1 % ap.towers.len());
+                        }
+                        _ => self.sim.tower.start_story_ending_cutscene(),
+                    }
+                }
+                let t = std::env::var("DFL_CUTSCENE_T").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+                // nominal seconds -> real seconds (nominal == real unless sped up)
+                self.sim.tower.cutscene_t = t.min(self.sim.tower.cutscene_duration - 0.05);
             }
             if self.smoke_frames >= n {
                 println!("shoot done {} frames", self.smoke_frames);

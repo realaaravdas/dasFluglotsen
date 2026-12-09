@@ -265,9 +265,18 @@ pub fn draw_desktop_ui(
 
     // 3. Anamorphic 2.39:1 Cinema Cutscene Overlay
     if snap.cutscene != CutsceneKind::None {
+        let screen = ctx.input(|i| i.content_rect());
+        let now = ctx.input(|i| i.time) as f32;
+        let el = snap.cutscene_elapsed_s;
+        let total = snap.cutscene_total_s.max(0.1);
+        // Letterbox bars slide in over the first ~0.9s and retract over the last ~0.5s.
+        let bar_full = ((screen.height() - screen.width() / 2.39) * 0.5).clamp(52.0, screen.height() * 0.2);
+        let bars_in = cine_ease(el / 0.9);
+        let bars_out = cine_ease((total - el) / 0.5);
+        let bar_h = (bar_full * bars_in.min(bars_out)).max(0.0);
+
         // Fullscreen dip-to-black veil drawn on Background layer so it fades the 3D world under the letterbox bars
         if snap.cutscene_fade > 0.01 {
-            let screen = ctx.input(|i| i.content_rect());
             let painter = ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Background,
                 egui::Id::unique("cutscene_fade_veil"),
@@ -277,18 +286,31 @@ pub fn draw_desktop_ui(
         }
 
         let skip_requested = ctx.input(|i| i.key_pressed(egui::Key::Space));
+        let shot_n = snap.cutscene_shot_idx as usize;
+        let shot_total_n = snap.cutscene_shot_count as usize;
+        let mut do_skip = skip_requested;
 
         egui::Panel::top("cutscene_top")
-            .exact_size(48.0)
+            .exact_size(bar_h)
             .frame(
                 egui::Frame::NONE
-                    .fill(Color32::from_rgba_unmultiplied(6, 9, 14, 242))
-                    .inner_margin(egui::Margin::symmetric(24, 10))
-                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22))),
+                    .fill(Color32::from_rgba_unmultiplied(4, 6, 10, 250))
+                    .inner_margin(egui::Margin::symmetric(24, 8))
+                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18))),
             )
             .show(root_ui, |ui| {
+                if bar_h < 36.0 {
+                    return;
+                }
                 ui.horizontal_centered(|ui| {
-                    ui.label(RichText::new("●").color(Color32::from_rgb(245, 158, 11)).size(12.0));
+                    let rec_on = (now * 1.6).fract() < 0.65;
+                    ui.label(
+                        RichText::new("\u{25cf} REC")
+                            .color(if rec_on { Color32::from_rgb(239, 68, 68) } else { Color32::from_rgb(110, 40, 40) })
+                            .monospace()
+                            .strong()
+                            .size(11.0),
+                    );
                     egui::Frame::NONE
                         .fill(Color32::from_rgba_unmultiplied(30, 41, 59, 230))
                         .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(148, 163, 184, 75)))
@@ -296,7 +318,7 @@ pub fn draw_desktop_ui(
                         .inner_margin(egui::Margin::symmetric(8, 3))
                         .show(ui, |ui| {
                             ui.label(
-                                RichText::new(&snap.cutscene_shot_tag)
+                                RichText::new(format!("CAM {:02}/{:02} \u{2022} {}", shot_n, shot_total_n, snap.cutscene_shot_tag))
                                     .color(Color32::from_rgb(186, 230, 253))
                                     .monospace()
                                     .strong()
@@ -306,30 +328,32 @@ pub fn draw_desktop_ui(
                     ui.add_space(6.0);
                     ui.label(RichText::new(&snap.cutscene_title).color(Color32::WHITE).strong().size(13.5));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("Skip Cutscene [Space] >>").clicked() || skip_requested {
-                            if sim.tower.cutscene == CutsceneKind::TowerShuttle {
-                                let count = sim.current_airport().towers.len();
-                                let target = sim.tower.shuttle_target_tower % count;
-                                sim.state.current_tower_idx = target;
-                                let cr = sim.current_airport().towers[target].cab_radius_m;
-                                sim.tower.sync_to_cab_radius(cr);
-                            }
-                            sim.tower.elevator_door_open = 0.0;
-                            sim.tower.cutscene = CutsceneKind::None;
+                        if ui.button("Skip Cutscene [Space] >>").clicked() {
+                            do_skip = true;
                         }
+                        let frames = (el * 24.0) as u32;
+                        ui.label(
+                            RichText::new(format!("TC {:02}:{:02}:{:02}", frames / 1440, (frames / 24) % 60, frames % 24))
+                                .color(Color32::from_rgb(148, 163, 184))
+                                .monospace()
+                                .size(11.0),
+                        );
                     });
                 });
             });
 
         egui::Panel::bottom("cutscene_bottom")
-            .exact_size(68.0)
+            .exact_size(bar_h)
             .frame(
                 egui::Frame::NONE
-                    .fill(Color32::from_rgba_unmultiplied(6, 9, 14, 242))
-                    .inner_margin(egui::Margin::symmetric(24, 10))
-                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22))),
+                    .fill(Color32::from_rgba_unmultiplied(4, 6, 10, 250))
+                    .inner_margin(egui::Margin::symmetric(24, 8))
+                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18))),
             )
             .show(root_ui, |ui| {
+                if bar_h < 36.0 {
+                    return;
+                }
                 ui.vertical_centered(|ui| {
                     let bar_w = (ui.available_width() * 0.56).clamp(240.0, 620.0);
                     let (rect, _) = ui.allocate_exact_size(Vec2::new(bar_w, 4.0), egui::Sense::hover());
@@ -339,6 +363,15 @@ pub fn draw_desktop_ui(
                         Vec2::new(rect.width() * snap.cutscene_progress.clamp(0.0, 1.0), rect.height()),
                     );
                     ui.painter().rect_filled(fill_rect, 2.0, Color32::from_rgb(56, 189, 248));
+                    // shot boundary ticks
+                    for &c in &snap.cutscene_cuts {
+                        let x = rect.left() + rect.width() * c;
+                        ui.painter().rect_filled(
+                            egui::Rect::from_min_size(Pos2::new(x - 1.0, rect.top() - 2.0), Vec2::new(2.0, 8.0)),
+                            0.0,
+                            Color32::from_rgba_unmultiplied(4, 6, 10, 230),
+                        );
+                    }
                     ui.add_space(7.0);
                     ui.label(
                         RichText::new(&snap.cutscene_subtitle)
@@ -347,6 +380,20 @@ pub fn draw_desktop_ui(
                     );
                 });
             });
+
+        draw_cutscene_fx(&ctx, &snap, screen, bar_h, now);
+
+        if do_skip {
+            if sim.tower.cutscene == CutsceneKind::TowerShuttle {
+                let count = sim.current_airport().towers.len();
+                let target = sim.tower.shuttle_target_tower % count;
+                sim.state.current_tower_idx = target;
+                let cr = sim.current_airport().towers[target].cab_radius_m;
+                sim.tower.sync_to_cab_radius(cr);
+            }
+            sim.tower.elevator_door_open = 0.0;
+            sim.tower.cutscene = CutsceneKind::None;
+        }
     } else if !snap.computer_open {
         // 4. First-Person Tower HUD + 3D World Aircraft Spatial Tags & Direct Clearance Bar
         draw_tower_hud(&ctx, sim, ui_state, &snap);
@@ -1561,4 +1608,231 @@ fn draw_globe_panel(ctx: &egui::Context, sim: &mut Simulation, ui_state: &mut De
                 ui_state.globe_launch = None;
             }
         });
+}
+
+
+#[inline]
+fn cine_ease(t: f32) -> f32 {
+    let x = t.clamp(0.0, 1.0);
+    x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
+}
+
+fn cine_hash(mut x: u32) -> u32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846ca68b);
+    x ^ (x >> 16)
+}
+
+/// Letter-spaced text that settles from wide tracking to tight tracking. Returns the drawn width.
+fn tracked_text(
+    painter: &egui::Painter,
+    centre: Pos2,
+    text: &str,
+    size: f32,
+    spacing: f32,
+    color: Color32,
+    max_w: f32,
+) {
+    let font = FontId::proportional(size);
+    let galleys: Vec<_> = text
+        .chars()
+        .map(|c| painter.layout_no_wrap(c.to_string(), font.clone(), color))
+        .collect();
+    let n = galleys.len().max(1) as f32;
+    let base: f32 = galleys.iter().map(|g| g.size().x).sum();
+    let mut sp = spacing;
+    if base + sp * (n - 1.0) > max_w {
+        sp = ((max_w - base) / (n - 1.0).max(1.0)).max(0.0);
+    }
+    let total = base + sp * (n - 1.0);
+    let mut x = centre.x - total * 0.5;
+    for g in galleys {
+        let w = g.size().x;
+        painter.galley(Pos2::new(x, centre.y - g.size().y * 0.5), g, color);
+        x += w + sp;
+    }
+}
+
+/// Film look + per-shot graphics: vignette, grain, heat haze, title card, lower third, end card, skip hint.
+fn draw_cutscene_fx(ctx: &egui::Context, snap: &crate::sim::UiSnapshot, screen: egui::Rect, bar_h: f32, now: f32) {
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("cutscene_fx")));
+    let view = egui::Rect::from_min_max(
+        Pos2::new(screen.left(), screen.top() + bar_h),
+        Pos2::new(screen.right(), screen.bottom() - bar_h),
+    );
+    if view.height() < 8.0 {
+        return;
+    }
+    let t = snap.cutscene_shot_time_s;
+    let dur = snap.cutscene_shot_dur_s.max(0.1);
+    let fade_in = cine_ease((t - 0.35) / 0.6);
+    let fade_out = cine_ease((dur - t) / 0.55);
+    let vis = fade_in.min(fade_out);
+
+    // vignette (gradient ring, transparent in the middle)
+    {
+        let mut m = egui::Mesh::default();
+        let inset = Vec2::new(view.width() * 0.26, view.height() * 0.30);
+        let inner = view.shrink2(inset);
+        let outer_c = [view.left_top(), view.right_top(), view.right_bottom(), view.left_bottom()];
+        let inner_c = [inner.left_top(), inner.right_top(), inner.right_bottom(), inner.left_bottom()];
+        let breathe = 1.0 + 0.04 * (now * 0.7).sin();
+        let c0 = Color32::from_rgba_unmultiplied(0, 0, 0, (150.0 * breathe) as u8);
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            let a = m.vertices.len() as u32;
+            m.colored_vertex(outer_c[i], c0);
+            m.colored_vertex(outer_c[j], c0);
+            m.colored_vertex(inner_c[j], Color32::TRANSPARENT);
+            m.colored_vertex(inner_c[i], Color32::TRANSPARENT);
+            m.add_triangle(a, a + 1, a + 2);
+            m.add_triangle(a, a + 2, a + 3);
+        }
+        painter.add(egui::Shape::mesh(m));
+    }
+
+    // film grain, re-rolled at 24 fps
+    {
+        let frame = (now * 24.0) as u32;
+        for i in 0..260u32 {
+            let h = cine_hash(frame.wrapping_mul(2654435761).wrapping_add(i * 977));
+            let x = view.left() + (h & 0xffff) as f32 / 65535.0 * view.width();
+            let y = view.top() + (h >> 16) as f32 / 65535.0 * view.height();
+            let a = 5 + (h % 14) as u8;
+            let col = if h & 0x100 != 0 {
+                Color32::from_rgba_unmultiplied(255, 255, 255, a)
+            } else {
+                Color32::from_rgba_unmultiplied(0, 0, 0, a + 6)
+            };
+            painter.rect_filled(egui::Rect::from_min_size(Pos2::new(x, y), Vec2::splat(1.6)), 0.0, col);
+        }
+    }
+
+    // heat haze: faint shimmering bands low in the frame
+    if snap.cutscene_shimmer > 0.01 {
+        let s = snap.cutscene_shimmer.clamp(0.0, 1.0);
+        let bands = 9;
+        for b in 0..bands {
+            let fy = 0.52 + 0.40 * (b as f32 / bands as f32);
+            let y0 = view.top() + view.height() * fy;
+            let amp = 2.0 + 5.0 * (b as f32 / bands as f32);
+            let mut pts = Vec::with_capacity(48);
+            for i in 0..=47 {
+                let fx = i as f32 / 47.0;
+                let x = view.left() + view.width() * fx;
+                let w = (fx * 23.0 + now * (2.2 + b as f32 * 0.35) + b as f32 * 1.7).sin()
+                    + 0.5 * (fx * 57.0 - now * 3.1 + b as f32).sin();
+                pts.push(Pos2::new(x, y0 + w * amp));
+            }
+            let a = (9.0 * s) as u8 + 2;
+            painter.add(egui::Shape::line(pts, Stroke::new(3.0 + b as f32 * 0.6, Color32::from_rgba_unmultiplied(255, 244, 220, a))));
+        }
+    }
+
+    // animated title card
+    if snap.cutscene_title_card {
+        let e = cine_ease((t - 0.2) / 1.4);
+        let a = (255.0 * vis.max(if t < dur - 0.55 { cine_ease((t - 0.2) / 0.5) } else { 0.0 }).min(fade_out)) as u8;
+        let cy = view.top() + view.height() * 0.40;
+        let cx = view.center().x;
+        let line_w = view.width() * 0.46 * e;
+        let accent = Color32::from_rgba_unmultiplied(56, 189, 248, a);
+        painter.line_segment([Pos2::new(cx - line_w * 0.5, cy - 38.0), Pos2::new(cx + line_w * 0.5, cy - 38.0)], Stroke::new(2.0, accent));
+        painter.line_segment([Pos2::new(cx - line_w * 0.5, cy + 40.0), Pos2::new(cx + line_w * 0.5, cy + 40.0)], Stroke::new(2.0, accent));
+        let size = (view.height() * 0.085).clamp(22.0, 46.0);
+        tracked_text(&painter, Pos2::new(cx, cy), &snap.cutscene_title, size, lerp_f(size * 0.9, size * 0.12, e), Color32::from_rgba_unmultiplied(248, 250, 252, a), view.width() * 0.92);
+        let sa = (a as f32 * cine_ease((t - 0.9) / 0.6)) as u8;
+        painter.text(
+            Pos2::new(cx, cy + 62.0),
+            egui::Align2::CENTER_CENTER,
+            &snap.cutscene_subtitle,
+            FontId::proportional(14.0),
+            Color32::from_rgba_unmultiplied(186, 230, 253, sa),
+        );
+    }
+
+    // per-shot lower third with airport-specific data
+    if !snap.cutscene_lower_third.is_empty() && !snap.cutscene_end_card {
+        let slide = cine_ease((t - 0.45) / 0.55);
+        let a_all = vis;
+        let x0 = view.left() + 52.0 - (1.0 - slide) * 46.0;
+        let lines = &snap.cutscene_lower_third;
+        let head = !snap.cutscene_title_card;
+        let line_h = 19.0;
+        let h = lines.len() as f32 * line_h + if head { 30.0 } else { 0.0 } + 8.0;
+        let y1 = view.bottom() - 28.0;
+        let y0 = y1 - h;
+        let a = (255.0 * a_all) as u8;
+        painter.rect_filled(
+            egui::Rect::from_min_max(Pos2::new(x0 - 14.0, y0), Pos2::new(x0 + 560.0, y1)),
+            CornerRadius::same(2),
+            Color32::from_rgba_unmultiplied(6, 10, 18, (150.0 * a_all) as u8),
+        );
+        painter.rect_filled(
+            egui::Rect::from_min_max(Pos2::new(x0 - 14.0, y0), Pos2::new(x0 - 10.0, y1)),
+            0.0,
+            Color32::from_rgba_unmultiplied(56, 189, 248, a),
+        );
+        let mut y = y0 + 6.0;
+        if head {
+            let chars = ((t - 0.55) * 60.0).max(0.0) as usize;
+            let txt: String = snap.cutscene_title.chars().take(chars).collect();
+            painter.text(Pos2::new(x0, y), egui::Align2::LEFT_TOP, txt, FontId::proportional(17.0), Color32::from_rgba_unmultiplied(248, 250, 252, a));
+            y += 26.0;
+        }
+        for (i, l) in lines.iter().enumerate() {
+            let chars = ((t - 0.75 - i as f32 * 0.25) * 55.0).max(0.0) as usize;
+            let txt: String = l.chars().take(chars).collect();
+            painter.text(Pos2::new(x0, y), egui::Align2::LEFT_TOP, txt, FontId::monospace(11.5), Color32::from_rgba_unmultiplied(186, 230, 253, a));
+            y += line_h;
+        }
+    }
+
+    // closing stats end card
+    if snap.cutscene_end_card {
+        let a_all = cine_ease((t - 0.8) / 0.8);
+        let w = (view.width() * 0.34).clamp(300.0, 480.0);
+        let rows: [(&str, f32, bool); 6] = [
+            ("LANDINGS", snap.total_landings as f32, false),
+            ("TAKEOFFS", snap.total_takeoffs as f32, false),
+            ("EMERGENCIES HANDLED", snap.total_emergencies_handled as f32, false),
+            ("BAGS RESCUED", snap.total_bags_rescued as f32, false),
+            ("FINAL REPUTATION", snap.reputation, true),
+            ("AIRPORTS UNLOCKED", snap.unlocked_airports.len() as f32, false),
+        ];
+        let h = 74.0 + rows.len() as f32 * 26.0;
+        let rect = egui::Rect::from_center_size(Pos2::new(view.right() - w * 0.5 - 60.0, view.center().y), Vec2::new(w, h));
+        painter.rect_filled(rect, CornerRadius::same(6), Color32::from_rgba_unmultiplied(6, 10, 18, (190.0 * a_all) as u8));
+        painter.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0, Color32::from_rgba_unmultiplied(56, 189, 248, (160.0 * a_all) as u8)), egui::StrokeKind::Inside);
+        let aa = (255.0 * a_all) as u8;
+        painter.text(rect.left_top() + Vec2::new(20.0, 16.0), egui::Align2::LEFT_TOP, "CAREER COMPLETE", FontId::proportional(20.0), Color32::from_rgba_unmultiplied(248, 250, 252, aa));
+        painter.text(rect.left_top() + Vec2::new(20.0, 42.0), egui::Align2::LEFT_TOP, "Chief Air Traffic Controller", FontId::proportional(12.5), Color32::from_rgba_unmultiplied(186, 230, 253, aa));
+        for (i, (label, val, pct)) in rows.iter().enumerate() {
+            let k = cine_ease((t - 1.3 - i as f32 * 0.45) / 0.8);
+            let y = rect.top() + 74.0 + i as f32 * 26.0;
+            let a = (255.0 * k) as u8;
+            painter.text(Pos2::new(rect.left() + 20.0, y), egui::Align2::LEFT_CENTER, *label, FontId::monospace(12.0), Color32::from_rgba_unmultiplied(148, 163, 184, a));
+            let txt = if *pct { format!("{:.0}%", val * k) } else { format!("{:.0}", val * k) };
+            painter.text(Pos2::new(rect.right() - 20.0, y), egui::Align2::RIGHT_CENTER, txt, FontId::monospace(15.0), Color32::from_rgba_unmultiplied(248, 250, 252, a));
+        }
+    }
+
+    // skip hint
+    if snap.cutscene_elapsed_s > 1.2 {
+        let pulse = 0.55 + 0.35 * (now * 2.4).sin();
+        painter.text(
+            Pos2::new(view.right() - 24.0, view.bottom() - 14.0),
+            egui::Align2::RIGHT_BOTTOM,
+            "SPACE  \u{2014}  SKIP",
+            FontId::monospace(11.0),
+            Color32::from_rgba_unmultiplied(226, 232, 240, (200.0 * pulse) as u8),
+        );
+    }
+}
+
+#[inline]
+fn lerp_f(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
 }

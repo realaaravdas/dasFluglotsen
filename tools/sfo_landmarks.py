@@ -18,7 +18,7 @@ MATS.update({
     "sfo_truss": ((0.90, 0.91, 0.93, 1), 0.42, 0.45, (0, 0, 0)),
     "sfo_roof": ((0.86, 0.87, 0.88, 1), 0.58, 0.06, (0, 0, 0)),
     "sfo_concrete": ((0.76, 0.76, 0.74, 1), 0.85, 0.0, (0, 0, 0)),
-    "sfo_glass": ((0.055, 0.105, 0.14, 1), 0.05, 0.75, (1.0, 0.82, 0.55)),
+    "sfo_glass": ((0.07, 0.14, 0.20, 1), 0.06, 0.5, (1.0, 0.82, 0.55)),
     "sfo_skylight": ((0.22, 0.36, 0.45, 1), 0.06, 0.6, (0.75, 0.9, 1.0)),
     "sfo_mullion": ((0.72, 0.74, 0.77, 1), 0.35, 0.85, (0, 0, 0)),
     "sfo_letter": ((0.96, 0.97, 0.99, 1), 0.45, 0.10, (1.0, 1.0, 1.0)),
@@ -145,7 +145,7 @@ def curtain_wall(name, H, L=12.0):
     return m
 
 
-def fins(name, Hf=17.0, L=6.0, pitch=0.5, depth=2.2):
+def fins(name, Hf=15.0, L=6.0, pitch=0.5, depth=2.2):
     """Brise-soleil: vertical white bars hung on rails in front of the glass."""
     m = Model(name)
     n = int(round(L / pitch))
@@ -188,7 +188,7 @@ FONT = {
     "E": ["#####", "#....", "#....", "####.", "#....", "#....", "#####"],
     "L": ["#....", "#....", "#....", "#....", "#....", "#....", "#####"],
 }
-LETTER_PX = 0.7
+LETTER_PX = 0.95
 LETTER_PITCH = 6.0 * LETTER_PX
 TEXT = "SAN FRANCISCO INTERNATIONAL"
 

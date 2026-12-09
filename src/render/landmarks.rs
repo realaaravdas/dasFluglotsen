@@ -361,7 +361,7 @@ fn frontage(out: &mut Vec<Placed>, poly: &[Vec2], centre: Vec2, fins_and_text: b
     }
     if fins_and_text {
         let text = "SAN FRANCISCO INTERNATIONAL";
-        let pitch = 6.0 * 0.7;
+        let pitch = 6.0 * 0.95;
         let len = text.chars().count() as f32 * pitch;
         let s0 = ((total - len) * 0.5).max(0.0);
         for (i, c) in text.chars().enumerate() {
@@ -373,7 +373,7 @@ fn frontage(out: &mut Vec<Placed>, poly: &[Vec2], centre: Vec2, fins_and_text: b
             let n3 = v3(n2, 0.0);
             let t_text = (-n3).cross(Vec3::Y);
             let p = ch.pos(s) + n2 * (WALL_OFF + 2.2);
-            push(out, &format!("sfo_ltr_{c}"), mat(v3(p, 34.0), t_text, 1.0, 1.0, 1.0));
+            push(out, &format!("sfo_ltr_{c}"), mat(v3(p, 32.0), t_text, 1.0, 1.0, 1.0));
         }
     }
 }
@@ -480,7 +480,7 @@ fn emit(batches: &mut SceneBatches, def: &ModelDef, xf: Mat4, night: f32) {
             "sfo_glass" => {
                 estr = 0.05 + night * 0.7;
                 rough = 0.04;
-                metal = 0.8;
+                metal = 0.5;
             }
             "sfo_skylight" => estr = 0.08 + night * 0.9,
             "sfo_letter" => estr = 0.15 + night * 1.8,

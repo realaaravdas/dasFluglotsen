@@ -115,6 +115,17 @@ pub struct UiSnapshot {
     pub cutscene_shot_tag: String,
     pub cutscene_title: String,
     pub cutscene_subtitle: String,
+    pub cutscene_elapsed_s: f32,
+    pub cutscene_total_s: f32,
+    pub cutscene_shot_count: u8,
+    pub cutscene_shot_k: f32,
+    pub cutscene_shot_time_s: f32,
+    pub cutscene_shot_dur_s: f32,
+    pub cutscene_cuts: Vec<f32>,
+    pub cutscene_lower_third: Vec<String>,
+    pub cutscene_title_card: bool,
+    pub cutscene_end_card: bool,
+    pub cutscene_shimmer: f32,
     pub active_disaster: Option<String>,
     pub active_captions: Vec<crate::state::captions::CaptionEntry>,
     pub caption_history: Vec<crate::state::captions::CaptionEntry>,
@@ -582,7 +593,7 @@ impl Simulation {
             .start_shuttle_cutscene(ap, self.state.current_tower_idx, next_idx);
         let speed_boost = self.state.profile.upgrade_level(UpgradeId::HighSpeedShuttle);
         if speed_boost > 0 {
-            self.tower.cutscene_duration = 4.6;
+            self.tower.cutscene_duration *= 0.5;
         }
         self.state.push_caption(
             "Airside Shuttle",
@@ -963,13 +974,24 @@ impl Simulation {
 
         // Tower & Cutscene tick
         let prev_cutscene = self.tower.cutscene;
+        if prev_cutscene != CutsceneKind::None {
+            let h = self.state.time_of_day_hours;
+            self.tower.cutscene_env = tower::CutsceneEnv {
+                local_time: format!("{:02}:{:02}", h as u32 % 24, (h.fract() * 60.0) as u32),
+                weather: format!("{:?}", self.state.weather),
+                wind_dir: self.state.wind_dir_deg as i32,
+                wind_kts: self.state.wind_speed_kts as i32,
+                vis_m: self.state.visibility_m as i32,
+                atis: self.state.atis_letter.to_string(),
+            };
+        }
         self.tower.tick(ap, &mut self.state.current_tower_idx, dt);
         if self.tower.cutscene != CutsceneKind::None {
             let meta = self.tower.cutscene_meta(ap, self.state.current_tower_idx);
             if meta.shot_idx != self.tower.cutscene_last_shot {
                 self.tower.cutscene_last_shot = meta.shot_idx;
                 match (self.tower.cutscene, meta.shot_idx) {
-                    (CutsceneKind::TowerEntry, 3) => {
+                    (CutsceneKind::TowerEntry, 8) => {
                         self.state.push_caption(
                             "Chief Weber",
                             "WATCH SUP",
@@ -981,7 +1003,7 @@ impl Simulation {
                             4.5,
                         );
                     }
-                    (CutsceneKind::StoryEnding, 2) => {
+                    (CutsceneKind::StoryEnding, 3) => {
                         self.state.push_caption(
                             "Heritage Lead 1",
                             "VHF 118.1",
@@ -1613,6 +1635,17 @@ impl Simulation {
             cutscene_shot_tag: cmeta.shot_tag.to_string(),
             cutscene_title: cmeta.title,
             cutscene_subtitle: cmeta.subtitle,
+            cutscene_elapsed_s: self.tower.cutscene_t,
+            cutscene_total_s: self.tower.cutscene_duration,
+            cutscene_shot_count: cmeta.shot_count,
+            cutscene_shot_k: cmeta.shot_k,
+            cutscene_shot_time_s: cmeta.shot_time_s,
+            cutscene_shot_dur_s: cmeta.shot_dur_s,
+            cutscene_cuts: cmeta.cuts,
+            cutscene_lower_third: cmeta.lower_third,
+            cutscene_title_card: cmeta.title_card,
+            cutscene_end_card: cmeta.end_card,
+            cutscene_shimmer: cmeta.shimmer,
             active_disaster: self.active_disaster.as_ref().map(|d| d.kind.title().to_string()),
             active_captions: self.state.captions.active.clone(),
             caption_history: self.state.captions.history.iter().cloned().collect(),

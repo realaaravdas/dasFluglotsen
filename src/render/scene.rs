@@ -988,6 +988,10 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
     if !formation.is_empty() {
         push_ending_formation(batches, &formation, time_s, night);
     }
+    if sim.tower.cutscene != crate::sim::tower::CutsceneKind::None {
+        let props = sim.tower.cutscene_props(ap, sim.state.current_tower_idx);
+        push_cutscene_props(batches, ap, &props, time_s, night);
+    }
 
     // 13. Weather Particles (Rain / Snowflakes)
     if matches!(sim.state.weather, WeatherType::Rain | WeatherType::Thunderstorm | WeatherType::Snow) {
@@ -4584,6 +4588,34 @@ fn push_airside_shuttle_van(batches: &mut SceneBatches, pos: [f32; 3], heading_d
         ),
         false,
     );
+}
+
+/// Ambient cutscene dressing: arrivals/departures on the runway, kerbside traffic, ramp crews.
+fn push_cutscene_props(batches: &mut SceneBatches, ap: &AirportDef, props: &crate::sim::tower::CutsceneProps, time_s: f32, night: f32) {
+    use rand::SeedableRng;
+    use crate::sim::aircraft::FlightPhase;
+    for pa in &props.aircraft {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(pa.seed as u64 * 7919 + 13);
+        let mut ac = crate::sim::aircraft::spawn_aircraft(&mut rng, 9500 + pa.seed, ap, true, 0, String::new());
+        ac.aircraft_type = if pa.heavy { crate::data::airlines::AircraftType::B777 } else { crate::data::airlines::AircraftType::A320 };
+        ac.phase = if pa.rollout { FlightPhase::LandingRollout } else if pa.pos[1] > 3.0 && pa.heavy { FlightPhase::Climbout } else { FlightPhase::FinalApproach };
+        ac.pos = pa.pos;
+        ac.heading_deg = pa.hdg;
+        ac.pitch_deg = pa.pitch;
+        ac.bank_deg = pa.bank;
+        ac.gear_down = pa.gear_down;
+        ac.landing_lights = true;
+        ac.speed_kts = if pa.rollout { 80.0 } else { 140.0 };
+        push_aircraft(batches, &ac, time_s, night);
+    }
+    for v in &props.vehicles {
+        let lv = Livery { primary: v.paint, secondary: v.paint, tail: v.paint, pattern: 0 };
+        let xf = make_transform(Vec3::new(v.pos[0], v.pos[1], v.pos[2]), v.hdg, 0.0, 0.0, Vec3::ONE);
+        push_model(batches, v.model, xf, Some(&lv), &Pose::STATIC, night);
+    }
+    for p in &props.crew {
+        push_person(batches, Vec3::new(p.pos[0], p.pos[1], p.pos[2]), p.hdg, p.shirt, p.bob, p.carrying);
+    }
 }
 
 fn push_ending_formation(batches: &mut SceneBatches, poses: &[([f32; 3], f32, f32)], time_s: f32, night: f32) {

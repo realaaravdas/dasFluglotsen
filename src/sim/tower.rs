@@ -820,3 +820,942 @@ impl TowerSim {
         }
     }
 }
+
+// ======================================================================================
+// Cinematic director: data-driven shot tables, stage geometry, camera moves, ambient props
+// ======================================================================================
+
+type V3 = [f32; 3];
+
+#[inline]
+fn v_add(a: V3, b: V3) -> V3 {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+#[inline]
+fn v_sub(a: V3, b: V3) -> V3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+#[inline]
+fn v_mul(a: V3, s: f32) -> V3 {
+    [a[0] * s, a[1] * s, a[2] * s]
+}
+#[inline]
+fn v_len(a: V3) -> f32 {
+    (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
+}
+#[inline]
+fn v_norm(a: V3) -> V3 {
+    let l = v_len(a);
+    if l < 1e-5 {
+        [0.0, 0.0, -1.0]
+    } else {
+        v_mul(a, 1.0 / l)
+    }
+}
+#[inline]
+fn v_cross(a: V3, b: V3) -> V3 {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+#[inline]
+fn p3(xz: [f32; 2], y: f32) -> V3 {
+    [xz[0], y, xz[1]]
+}
+#[inline]
+fn xz_add(a: [f32; 2], b: [f32; 2], s: f32) -> [f32; 2] {
+    [a[0] + b[0] * s, a[1] + b[1] * s]
+}
+/// Unit forward vector on the ground plane for a compass heading (0 = -z/north, 90 = +x/east).
+#[inline]
+fn hdg_fwd(h: f32) -> [f32; 2] {
+    let r = h.to_radians();
+    [r.sin(), -r.cos()]
+}
+#[inline]
+fn hdg_rgt(h: f32) -> [f32; 2] {
+    let r = h.to_radians();
+    [r.cos(), r.sin()]
+}
+#[inline]
+fn hdg_of(d: [f32; 2]) -> f32 {
+    d[0].atan2(-d[1]).to_degrees()
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct CamPose {
+    pub pos: V3,
+    pub look: V3,
+    pub fov: f32,
+    pub roll: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cut {
+    /// Quick dip through black.
+    Dip,
+    /// Straight cut (matched action / continuous move).
+    Hard,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Info {
+    Airport,
+    Field,
+    Runways,
+    Conditions,
+    Tower,
+    Terminal,
+    Gates,
+}
+
+type CamFn = fn(&Ctx) -> CamPose;
+type TextFn = fn(&Ctx) -> (String, String);
+
+/// One entry of a cutscene's shot list. Everything about a shot lives here.
+struct ShotDef {
+    tag: &'static str,
+    /// Nominal length in seconds; real playback is rescaled to `cutscene_duration`.
+    dur: f32,
+    cut: Cut,
+    cam: CamFn,
+    text: TextFn,
+    info: &'static [Info],
+    /// Handheld micro-shake amplitude (0 = locked off).
+    shake: f32,
+    /// Heat-haze overlay strength 0..1.
+    shimmer: f32,
+    /// Elevator door open value at shot start, at ramp end, and the fraction of the shot the ramp takes.
+    door: [f32; 3],
+    title_card: bool,
+    end_card: bool,
+}
+
+struct Ctx<'a> {
+    ap: &'a AirportDef,
+    t: &'a crate::data::airports::TowerDef,
+    tw0: &'a crate::data::airports::TowerDef,
+    tw1: &'a crate::data::airports::TowerDef,
+    tower: &'a TowerSim,
+    st: &'a Stage,
+    env: &'a CutsceneEnv,
+    /// Nominal seconds since the cutscene began.
+    tt: f32,
+    /// Linear 0..1 within the shot, and its smootherstep.
+    k: f32,
+    ks: f32,
+    dur: f32,
+    start: f32,
+    idx: usize,
+}
+
+struct ShotLoc {
+    idx: usize,
+    start: f32,
+    dur: f32,
+    k: f32,
+}
+
+fn shot_total(table: &[ShotDef]) -> f32 {
+    table.iter().map(|s| s.dur).sum::<f32>().max(0.1)
+}
+
+fn shot_window(table: &[ShotDef], idx: usize) -> (f32, f32) {
+    let start: f32 = table.iter().take(idx).map(|s| s.dur).sum();
+    (start, table[idx].dur)
+}
+
+fn locate_shot(table: &[ShotDef], tt: f32) -> ShotLoc {
+    let mut acc = 0.0;
+    for (i, s) in table.iter().enumerate() {
+        if tt < acc + s.dur || i + 1 == table.len() {
+            let k = ((tt - acc) / s.dur.max(0.01)).clamp(0.0, 1.0);
+            return ShotLoc { idx: i, start: acc, dur: s.dur, k };
+        }
+        acc += s.dur;
+    }
+    ShotLoc { idx: 0, start: 0.0, dur: 1.0, k: 0.0 }
+}
+
+/// Layered-sine handheld camera: small angular jitter on the look point, tiny positional drift, and roll.
+fn apply_handheld(pose: &mut CamPose, tt: f32, amp: f32) {
+    if amp <= 0.0 {
+        return;
+    }
+    let n = |f: f32, ph: f32| (tt * f + ph).sin();
+    let sx = n(1.7, 0.0) + 0.55 * n(4.3, 1.3) + 0.25 * n(9.7, 0.4);
+    let sy = n(1.3, 2.1) + 0.50 * n(5.1, 0.7) + 0.25 * n(11.3, 1.9);
+    let sr = n(0.9, 0.5) + 0.40 * n(3.7, 2.4);
+    let fwd = v_sub(pose.look, pose.pos);
+    let dist = v_len(fwd).max(1.0);
+    let fwd = v_norm(fwd);
+    let mut right = v_cross(fwd, [0.0, 1.0, 0.0]);
+    if v_len(right) < 1e-3 {
+        right = [1.0, 0.0, 0.0];
+    }
+    let right = v_norm(right);
+    let up = v_cross(right, fwd);
+    // ~0.22 degrees of angular wobble at amp 1
+    let ang = 0.0038 * amp * dist;
+    pose.look = v_add(pose.look, v_add(v_mul(right, sx * ang), v_mul(up, sy * ang)));
+    pose.pos = v_add(pose.pos, v_add(v_mul(right, sx * 0.012 * amp), v_mul(up, sy * 0.016 * amp)));
+    pose.roll += sr * 0.32 * amp;
+}
+
+// ---------------------------------------------------------------- stage geometry ----
+
+/// Key airport geometry the camera rigs are laid out against (all derived from the AirportDef).
+struct Stage {
+    tw: V3,
+    cab_y: f32,
+    cab_r: f32,
+    apt: [f32; 2],
+    term_c: [f32; 2],
+    term_u: [f32; 2],
+    term_land: [f32; 2],
+    term_len: f32,
+    term_depth: f32,
+    term_name: &'static str,
+    gate: [f32; 2],
+    gate_fwd: [f32; 2],
+    gate_count: usize,
+    rw_a: [f32; 2],
+    rw_dir: [f32; 2],
+    rw_perp: [f32; 2],
+    rw_len: f32,
+    rw_hdg: f32,
+}
+
+impl Stage {
+    fn new(ap: &AirportDef, t: &crate::data::airports::TowerDef) -> Stage {
+        use crate::data::airports::TerminalStyle;
+        let tw2 = [t.pos[0], t.pos[2]];
+        // longest runway
+        let rw = ap.runways.iter().max_by(|a, b| a.length_m.partial_cmp(&b.length_m).unwrap_or(std::cmp::Ordering::Equal));
+        let (rw_a, rw_dir, rw_len, rw_hdg, rw_center) = match rw {
+            Some(r) => {
+                let d = hdg_fwd(r.heading_deg);
+                (xz_add(r.center, d, -r.length_m * 0.5), d, r.length_m, r.heading_deg, r.center)
+            }
+            None => {
+                let c = [tw2[0] + 420.0, tw2[1]];
+                (xz_add(c, [0.0, -1.0], 1500.0), [0.0, -1.0], 3000.0, 0.0, c)
+            }
+        };
+        let rw_perp = hdg_rgt(rw_hdg);
+        // biggest real terminal
+        let term = ap
+            .terminals
+            .iter()
+            .filter(|tm| !matches!(tm.style, TerminalStyle::ThemeBuilding))
+            .max_by(|a, b| (a.size[0] * a.size[2]).partial_cmp(&(b.size[0] * b.size[2])).unwrap_or(std::cmp::Ordering::Equal));
+        let (term_c, term_u, term_n, term_len, term_depth, term_name) = match term {
+            Some(tm) => {
+                let r = tm.yaw_deg.to_radians();
+                (tm.center, [r.cos(), r.sin()], [-r.sin(), r.cos()], tm.size[0].max(30.0), tm.size[2].max(14.0), tm.name)
+            }
+            None => (xz_add(tw2, [1.0, 0.0], -260.0), [0.0, 1.0], [1.0, 0.0], 220.0, 40.0, "MAIN TERMINAL"),
+        };
+        // apron side faces the runway; landside is the opposite face
+        let to_rw = [rw_center[0] - term_c[0], rw_center[1] - term_c[1]];
+        let side = if to_rw[0] * term_n[0] + to_rw[1] * term_n[1] >= 0.0 { 1.0 } else { -1.0 };
+        let term_land = [-term_n[0] * side, -term_n[1] * side];
+        // gate nearest to the terminal
+        let mut best: Option<(f32, [f32; 2], f32)> = None;
+        let mut gate_count = 0;
+        for g in ap.gate_nodes() {
+            gate_count += 1;
+            let d = (g.pos[0] - term_c[0]).powi(2) + (g.pos[1] - term_c[1]).powi(2);
+            if best.map(|b| d < b.0).unwrap_or(true) {
+                best = Some((d, g.pos, g.heading_deg));
+            }
+        }
+        let (gate, gate_fwd) = match best {
+            Some((_, p, h)) => (p, hdg_fwd(h)),
+            None => (xz_add(term_c, term_land, -(term_depth * 0.5 + 55.0)), [-term_land[0], -term_land[1]]),
+        };
+        let apt = [(tw2[0] + term_c[0] + rw_center[0]) / 3.0, (tw2[1] + term_c[1] + rw_center[1]) / 3.0];
+        Stage {
+            tw: t.pos,
+            cab_y: t.cab_height_m,
+            cab_r: t.cab_radius_m.max(4.8),
+            apt,
+            term_c,
+            term_u,
+            term_land,
+            term_len,
+            term_depth,
+            term_name,
+            gate,
+            gate_fwd,
+            gate_count,
+            rw_a,
+            rw_dir,
+            rw_perp,
+            rw_len,
+            rw_hdg,
+        }
+    }
+}
+
+// ----------------------------------------------------------------- ambient props ----
+
+#[derive(Debug, Clone)]
+pub struct PropAircraft {
+    pub pos: V3,
+    pub hdg: f32,
+    pub pitch: f32,
+    pub bank: f32,
+    pub gear_down: bool,
+    pub heavy: bool,
+    pub seed: u32,
+    pub rollout: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct PropVehicle {
+    pub model: &'static str,
+    pub pos: V3,
+    pub hdg: f32,
+    pub paint: [f32; 3],
+}
+
+#[derive(Debug, Clone)]
+pub struct PropPerson {
+    pub pos: V3,
+    pub hdg: f32,
+    pub shirt: [f32; 3],
+    pub bob: f32,
+    pub carrying: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CutsceneProps {
+    pub aircraft: Vec<PropAircraft>,
+    pub vehicles: Vec<PropVehicle>,
+    pub crew: Vec<PropPerson>,
+}
+
+/// Arrival that flares and lands on the shot's runway; touches down at `t_td` nominal seconds.
+fn landing_plane(st: &Stage, tt: f32, t_td: f32) -> PropAircraft {
+    let v = 68.0;
+    let dt = tt - t_td;
+    let touch_s = 380.0_f32.min(st.rw_len * 0.2);
+    let (s, alt, pitch, rollout) = if dt < 0.0 {
+        let x = -dt * v;
+        let flare = 0.35 + 0.65 * (x / 220.0).min(1.0);
+        (touch_s - x, x * 0.0524 * flare, if x < 220.0 { 4.2 } else { 2.6 }, false)
+    } else {
+        let tb = dt.min(15.6);
+        let s = touch_s + v * tb - 1.6 * tb * tb + (dt - tb) * 18.0;
+        (s, 0.0, -0.4 * (1.0 - (dt / 2.0).min(1.0)), true)
+    };
+    PropAircraft {
+        pos: [st.rw_a[0] + st.rw_dir[0] * s, alt, st.rw_a[1] + st.rw_dir[1] * s],
+        hdg: st.rw_hdg,
+        pitch,
+        bank: if rollout { 0.0 } else { (tt * 0.8).sin() * 1.2 },
+        gear_down: true,
+        heavy: false,
+        seed: 3,
+        rollout,
+    }
+}
+
+/// Departure that rolls and climbs out during the opening shots.
+fn departing_plane(st: &Stage, tt: f32) -> PropAircraft {
+    let a = 3.0;
+    let v_rot = 74.0;
+    let t_rot = v_rot / a;
+    let start_s = st.rw_len * 0.10;
+    let (s, alt, pitch, gear) = if tt < t_rot {
+        (start_s + 0.5 * a * tt * tt, 0.0, 0.0, true)
+    } else {
+        let dt = tt - t_rot;
+        let s = start_s + 0.5 * a * t_rot * t_rot + v_rot * dt + 1.2 * dt * dt;
+        let alt = (dt * dt * 1.6).min(dt * 9.0);
+        (s, alt, (dt * 6.0).min(11.0), alt < 16.0)
+    };
+    PropAircraft {
+        pos: [st.rw_a[0] + st.rw_dir[0] * s, alt, st.rw_a[1] + st.rw_dir[1] * s],
+        hdg: st.rw_hdg,
+        pitch,
+        bank: 0.0,
+        gear_down: gear,
+        heavy: true,
+        seed: 29,
+        rollout: false,
+    }
+}
+
+/// Kerbside traffic streaming along the landside face of the main terminal.
+fn kerb_traffic(st: &Stage, tt: f32, props: &mut CutsceneProps) {
+    const MODELS: [&str; 8] = ["car_taxi", "car_sedan", "bus_city", "car_suv", "car_hatch", "car_taxi", "car_sedan", "car_suv"];
+    const PAINT: [[f32; 3]; 8] = [
+        [0.95, 0.74, 0.08],
+        [0.10, 0.10, 0.12],
+        [0.12, 0.38, 0.74],
+        [0.85, 0.85, 0.88],
+        [0.62, 0.12, 0.12],
+        [0.95, 0.74, 0.08],
+        [0.20, 0.30, 0.55],
+        [0.30, 0.32, 0.34],
+    ];
+    let span = st.term_len + 260.0;
+    for i in 0..MODELS.len() {
+        let dir = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let lane = st.term_depth * 0.5 + 15.0 + (i % 4) as f32 * 3.6;
+        let speed = 7.0 + (i as f32 * 1.7) % 5.0;
+        let s = ((i as f32 * 61.0 + dir * speed * tt + 4000.0) % span) - span * 0.5;
+        let c = xz_add(xz_add(st.term_c, st.term_u, s), st.term_land, lane);
+        let hdg = hdg_of([st.term_u[0] * dir, st.term_u[1] * dir]);
+        props.vehicles.push(PropVehicle { model: MODELS[i], pos: p3(c, 0.0), hdg, paint: PAINT[i] });
+    }
+}
+
+/// Ramp crew, a bag tractor train and a few wavers around the gate.
+fn apron_crew(st: &Stage, tt: f32, wave: bool, props: &mut CutsceneProps) {
+    let g = st.gate;
+    let f = st.gate_fwd;
+    let r = [-f[1], f[0]];
+    let spots = [(14.0, 6.0), (6.0, -8.0), (-4.0, 10.0), (20.0, -4.0), (30.0, 12.0)];
+    let shirts = [[1.0, 0.55, 0.05], [0.95, 0.85, 0.10], [0.95, 0.40, 0.10], [0.92, 0.90, 0.20], [1.0, 0.6, 0.1]];
+    for (i, &(along, side)) in spots.iter().enumerate() {
+        let w = (tt * 1.4 + i as f32 * 1.1).sin();
+        let p = xz_add(xz_add(g, f, along + w * 0.6), r, side);
+        props.crew.push(PropPerson {
+            pos: p3(p, 0.0),
+            hdg: hdg_of([-f[0] * 0.8 + r[0] * 0.2, -f[1] * 0.8 + r[1] * 0.2]) + if wave { 180.0 } else { 0.0 },
+            shirt: shirts[i % shirts.len()],
+            bob: if wave { w.abs() * 0.25 } else { 0.0 },
+            carrying: !wave && i == 2,
+        });
+    }
+    // bag train rolling along the stand lead-in
+    let lane = ((tt * 4.2) % 120.0) - 60.0;
+    let tractor = xz_add(xz_add(g, f, 38.0), r, lane);
+    let hdg = hdg_of(r);
+    props.vehicles.push(PropVehicle { model: "bag_tractor", pos: p3(tractor, 0.0), hdg, paint: [0.9, 0.9, 0.92] });
+    for c in 1..=2 {
+        let p = xz_add(tractor, r, -4.6 * c as f32);
+        props.vehicles.push(PropVehicle { model: "bag_cart", pos: p3(p, 0.0), hdg, paint: [0.8, 0.8, 0.85] });
+    }
+}
+
+// ------------------------------------------------------------------ shuttle / ending ----
+
+const SHUTTLE_VAN_T0: f32 = 6.5;
+const SHUTTLE_VAN_T1: f32 = 20.5;
+const SHUTTLE_OVERHEAD_T: f32 = 12.5;
+const ENTRY_RUNWAY_SHOT: usize = 3;
+const ENDING_PASS_T: f32 = 20.5;
+const FORMATION_SPEED: f32 = 90.0;
+
+fn van_pose_at(from_t: &crate::data::airports::TowerDef, to_t: &crate::data::airports::TowerDef, tt: f32) -> (V3, f32) {
+    let p0 = [from_t.pos[0], 0.0, from_t.pos[2] + from_t.cab_radius_m + 5.5];
+    let p2 = [to_t.pos[0], 0.0, to_t.pos[2] + to_t.cab_radius_m + 5.5];
+    let dx = p2[0] - p0[0];
+    let dz = p2[2] - p0[2];
+    let len = (dx * dx + dz * dz).sqrt().max(1.0);
+    let nx = -dz / len;
+    let nz = dx / len;
+    let arc_offset = 48.0_f32.min(len * 0.25);
+    let p1 = [0.5 * (p0[0] + p2[0]) + nx * arc_offset, 0.0, 0.5 * (p0[2] + p2[2]) + nz * arc_offset];
+    let k = smootherstep((tt - SHUTTLE_VAN_T0) / (SHUTTLE_VAN_T1 - SHUTTLE_VAN_T0));
+    let pos = quad_bezier3(p0, p1, p2, k);
+    let next = quad_bezier3(p0, p1, p2, (k + 0.015).min(1.0));
+    let prev = quad_bezier3(p0, p1, p2, (k - 0.015).max(0.0));
+    let tx = next[0] - prev[0];
+    let tz = next[2] - prev[2];
+    let hdg = if tx * tx + tz * tz > 0.0001 { tx.atan2(-tz).to_degrees() } else { dx.atan2(-dz).to_degrees() };
+    (pos, hdg)
+}
+
+/// Heritage three-ship: straight, constant-speed pass 105 m east of the tower, abeam at `ENDING_PASS_T`.
+fn formation_at(t: &crate::data::airports::TowerDef, tt: f32) -> Vec<(V3, f32, f32)> {
+    let d = {
+        let l = (0.07f32 * 0.07 + 1.0).sqrt();
+        [-0.07 / l, -1.0 / l]
+    };
+    let hdg = hdg_of(d);
+    let r = hdg_rgt(hdg);
+    let s = (tt - ENDING_PASS_T) * FORMATION_SPEED;
+    let alt = (t.cab_height_m + 24.0 + (tt - ENDING_PASS_T) * 1.1).max(22.0);
+    let lead = [t.pos[0] + r[0] * 105.0 + d[0] * s, alt, t.pos[2] + r[1] * 105.0 + d[1] * s];
+    let bank = (tt * 0.7).sin() * 10.0;
+    let breathe = (tt * 1.3).sin() * 1.5;
+    let wing = |side: f32| -> V3 {
+        [
+            lead[0] + r[0] * (27.0 + breathe) * side - d[0] * 22.0,
+            lead[1] - 3.2 + (tt * 1.1 + side).sin() * 0.6,
+            lead[2] + r[1] * (27.0 + breathe) * side - d[1] * 22.0,
+        ]
+    };
+    vec![(lead, hdg, bank), (wing(-1.0), hdg, bank * 0.85), (wing(1.0), hdg, bank * 0.85)]
+}
+
+fn lead_of(c: &Ctx, tt: f32) -> (V3, f32) {
+    let f = formation_at(c.t, tt);
+    (f[0].0, f[0].1)
+}
+
+// ------------------------------------------------------------------ info lines ----
+
+fn info_lines(c: &Ctx, info: &[Info]) -> Vec<String> {
+    let ap = c.ap;
+    let mut out = Vec::new();
+    for i in info {
+        match i {
+            Info::Airport => out.push(format!("{} / {}   {}, {}", ap.icao, ap.iata, ap.city, ap.country)),
+            Info::Field => out.push(format!(
+                "ELEV {} ft ({:.0} m)   LAT {:.2}\u{b0}{}   {} RWY   {} TWR",
+                ap.elevation_ft,
+                ap.elevation_ft as f32 * 0.3048,
+                ap.latitude_deg.abs(),
+                if ap.latitude_deg >= 0.0 { "N" } else { "S" },
+                ap.runways.len(),
+                ap.towers.len()
+            )),
+            Info::Runways => {
+                let list: Vec<String> = ap
+                    .runways
+                    .iter()
+                    .take(3)
+                    .map(|r| format!("{}/{} {} m", r.designator_a, r.designator_b, r.length_m as i32))
+                    .collect();
+                if list.is_empty() {
+                    out.push("NO PUBLISHED RUNWAYS".to_string());
+                } else {
+                    out.push(format!("RWY {}", list.join("   ")));
+                }
+            }
+            Info::Conditions => {
+                let e = c.env;
+                if !e.local_time.is_empty() {
+                    out.push(format!(
+                        "LOCAL {}   {}   WIND {:03}/{} KT   VIS {} m   ATIS {}",
+                        e.local_time,
+                        e.weather.to_uppercase(),
+                        e.wind_dir.rem_euclid(360),
+                        e.wind_kts,
+                        e.vis_m,
+                        e.atis
+                    ));
+                }
+            }
+            Info::Tower => out.push(format!("{}   CAB {:.0} m AGL   RADIUS {:.1} m", c.t.name, c.t.cab_height_m, c.t.cab_radius_m)),
+            Info::Terminal => out.push(format!("{}   {:.0} m CONCOURSE   {} TERMINALS", c.st.term_name, c.st.term_len, ap.terminals.len())),
+            Info::Gates => out.push(format!("{} STANDS ON FIELD   {} TAXI NODES", c.st.gate_count, ap.taxi_nodes.len())),
+        }
+    }
+    out
+}
+
+// ------------------------------------------------------------------ shot tables ----
+
+macro_rules! shot {
+    ($tag:expr, $dur:expr, $cut:expr, $cam:expr, $text:expr, $info:expr, shake: $shake:expr, shimmer: $shim:expr, door: $door:expr, title: $title:expr, end: $end:expr) => {
+        ShotDef {
+            tag: $tag,
+            dur: $dur,
+            cut: $cut,
+            cam: $cam,
+            text: $text,
+            info: $info,
+            shake: $shake,
+            shimmer: $shim,
+            door: $door,
+            title_card: $title,
+            end_card: $end,
+        }
+    };
+}
+
+const D0: [f32; 3] = [0.0, 0.0, 1.0];
+
+const ENTRY_SHOTS: &[ShotDef] = &[
+    shot!("AERIAL ESTABLISHING ORBIT \u{2022} 35MM", 5.5, Cut::Dip, entry_aerial,
+        |c| (format!("{} ({})", c.ap.name.to_uppercase(), c.ap.icao), format!("{}, {} \u{2014} {}", c.ap.city, c.ap.country, c.ap.famous_for)),
+        &[Info::Airport, Info::Field, Info::Conditions], shake: 0.25, shimmer: 0.0, door: D0, title: true, end: false),
+    shot!("LANDSIDE CRANE PASS \u{2022} 40MM", 4.0, Cut::Dip, entry_landside,
+        |c| ("LANDSIDE \u{2014} TERMINAL FORECOURT".to_string(), format!("Kerbside traffic streams past {} as the next bank builds.", c.st.term_name)),
+        &[Info::Terminal], shake: 0.35, shimmer: 0.0, door: D0, title: false, end: false),
+    shot!("APRON TRACKING SHOT \u{2022} 32MM", 4.5, Cut::Dip, entry_apron,
+        |_| ("APRON \u{2014} GATE ROW".to_string(), "Ground crews turn the aircraft while bag trains roll along the stand lead-ins.".to_string()),
+        &[Info::Gates], shake: 0.45, shimmer: 0.0, door: D0, title: false, end: false),
+    shot!("RUNWAY LONG LENS \u{2022} 400MM", 5.0, Cut::Dip, entry_runway,
+        |c| (format!("RUNWAY {} \u{2014} TOUCHDOWN ZONE", c.ap.runways.first().map(|r| r.designator_a).unwrap_or("--")),
+             "Heat haze boils off the concrete as an arrival flares and settles onto the numbers.".to_string()),
+        &[Info::Runways, Info::Conditions], shake: 0.55, shimmer: 0.8, door: D0, title: false, end: false),
+    shot!("TOWER BASE LOOK-UP \u{2022} 18MM", 3.5, Cut::Dip, entry_base,
+        |c| (c.t.name.to_uppercase(), format!("{:.0} m of concrete shaft separate the apron from the glass cab.", c.t.cab_height_m)),
+        &[Info::Tower], shake: 0.2, shimmer: 0.0, door: D0, title: false, end: false),
+    shot!("SHAFT HELIX CRANE \u{2022} 50MM", 4.0, Cut::Hard, entry_helix,
+        |_| ("THE ASCENT".to_string(), "Past perimeter louvers and radar housings, up to the 360\u{b0} cab.".to_string()),
+        &[], shake: 0.2, shimmer: 0.0, door: D0, title: false, end: false),
+    shot!("CAB GLASS RACK FOCUS \u{2022} 85\u{2192}35MM", 3.5, Cut::Hard, entry_glass,
+        |_| ("THE CAB".to_string(), "Controllers already on position behind the glass \u{2014} the watch never stops.".to_string()),
+        &[], shake: 0.3, shimmer: 0.0, door: D0, title: false, end: false),
+    shot!("ELEVATOR DOOR REVEAL \u{2022} 24MM", 4.5, Cut::Dip, entry_elevator,
+        |_| ("CONTROL TOWER CAB \u{2014} SHIFT CHANGE".to_string(), "Elevator doors open. Watch Supervisor & controllers waiting on position.".to_string()),
+        &[Info::Conditions], shake: 0.45, shimmer: 0.0, door: [0.0, 1.0, 0.35], title: false, end: false),
+    shot!("OVER-THE-SHOULDER HANDOFF \u{2022} 45MM", 4.5, Cut::Dip, entry_handoff,
+        |c| (format!("{} TOWER \u{2014} POSITION ACTIVE", c.ap.icao), "Shift briefed. STARS+ workstation online \u{2014} you have the tower.".to_string()),
+        &[], shake: 0.3, shimmer: 0.0, door: [1.0, 1.0, 1.0], title: false, end: false),
+    shot!("STEADICAM INTO POSITION \u{2022} 55MM", 3.0, Cut::Hard, entry_glide,
+        |c| (format!("{} \u{2014} {}", c.ap.icao, c.ap.name.to_uppercase()), "Cleared in. Good luck, controller.".to_string()),
+        &[], shake: 0.0, shimmer: 0.0, door: [1.0, 0.0, 1.0], title: true, end: false),
+];
+
+const SHUTTLE_SHOTS: &[ShotDef] = &[
+    shot!("DEPARTURE DESCENT \u{2022} 48MM", 3.5, Cut::Hard, shuttle_descent,
+        |c| (format!("AIRSIDE SHUTTLE DISPATCH \u{2014} {}", c.ap.icao), format!("Descending {} to board the waiting airside crew van.", c.tw0.name)),
+        &[Info::Tower], shake: 0.25, shimmer: 0.0, door: D0, title: true, end: false),
+    shot!("VAN BOARDING ORBIT \u{2022} 35MM", 3.0, Cut::Dip, shuttle_boarding,
+        |c| ("CREW VAN \u{2014} BOARDING".to_string(), format!("Badge check at the gate, then out across the ramp toward {}.", c.tw1.name)),
+        &[Info::Conditions], shake: 0.35, shimmer: 0.0, door: D0, title: false, end: false),
+    shot!("APRON LOW CHASE \u{2022} 40MM", 4.5, Cut::Dip, shuttle_chase,
+        |c| (format!("APRON TRANSFER \u{2192} {}", c.tw1.name.to_uppercase()), format!("Crossing active apron service lanes toward {}.", c.tw1.name)),
+        &[Info::Gates], shake: 0.5, shimmer: 0.0, door: D0, title: false, end: false),
+    shot!("HEAVY OVERHEAD PASS \u{2022} 24MM", 3.0, Cut::Dip, shuttle_overhead,
+        |_| ("HEAVY OVERHEAD".to_string(), "A widebody thunders low over the service road \u{2014} windows rattle.".to_string()),
+        &[Info::Runways], shake: 0.6, shimmer: 0.3, door: D0, title: false, end: false),
+    shot!("WINDSHIELD POV \u{2022} 64MM", 3.5, Cut::Dip, shuttle_windshield,
+        |_| ("CLEAR OF ACTIVE TAXIWAYS".to_string(), "Rolling beneath the approach path toward the destination tower base.".to_string()),
+        &[], shake: 0.4, shimmer: 0.0, door: D0, title: false, end: false),
+    shot!("FRONT BUMPER TRACK \u{2022} 28MM", 3.0, Cut::Dip, shuttle_front_track,
+        |_| ("FINAL APPROACH TO THE BASE".to_string(), "Tyres hum on wet concrete; the shaft fills the windscreen.".to_string()),
+        &[], shake: 0.5, shimmer: 0.0, door: D0, title: false, end: false),
+    shot!("DESTINATION ASCENSION \u{2022} 52MM", 3.5, Cut::Dip, shuttle_ascent,
+        |c| (format!("ARRIVING \u{2014} {}", c.tw1.name.to_uppercase()), format!("Express lift ascending {:.0} m to assume tower control.", c.tw1.cab_height_m)),
+        &[], shake: 0.2, shimmer: 0.0, door: D0, title: false, end: false),
+];
+
+const ENDING_SHOTS: &[ShotDef] = &[
+    shot!("HERITAGE FORMATION INBOUND \u{2022} 600MM", 4.5, Cut::Dip, ending_inbound,
+        |_| ("CHIEF AIR TRAFFIC CONTROLLER".to_string(), "Three-ship formation inbound along the final corridor in your honor.".to_string()),
+        &[Info::Airport, Info::Conditions], shake: 0.55, shimmer: 0.9, door: D0, title: true, end: false),
+    shot!("RUNWAY-LEVEL HEAD-ON \u{2022} 24MM", 5.5, Cut::Dip, ending_headon,
+        |_| ("LOW PASS".to_string(), "Tower, Heritage flight \u{2014} the whole ramp feels this one.".to_string()),
+        &[], shake: 0.5, shimmer: 0.2, door: D0, title: false, end: false),
+    shot!("WINGMAN AIR-TO-AIR \u{2022} 50MM", 4.5, Cut::Dip, ending_wingman,
+        |_| ("GRAND FINALE FLYOVER".to_string(), "Lead One: 'Tower, thank you for keeping every soul safe. Wings level!'".to_string()),
+        &[], shake: 0.4, shimmer: 0.0, door: D0, title: false, end: false),
+    shot!("HIGH REAR CHASE \u{2022} 35MM", 3.5, Cut::Dip, ending_rear_chase,
+        |c| (format!("{} \u{2014} FROM ABOVE", c.ap.icao), "Three ships, one heading \u{2014} the airport laid out beneath them.".to_string()),
+        &[], shake: 0.3, shimmer: 0.0, door: D0, title: false, end: false),
+    shot!("CONTROL CAB WIDE \u{2022} 24MM", 3.0, Cut::Dip, ending_cab_wide,
+        |c| (format!("{} \u{2014} MISSION ACCOMPLISHED", c.ap.icao), "The watch team gathers at the glass as the jets thunder past the cab.".to_string()),
+        &[Info::Tower], shake: 0.35, shimmer: 0.0, door: D0, title: false, end: false),
+    shot!("CAB SALUTE CLOSE-UP \u{2022} 85MM", 2.5, Cut::Hard, ending_salute,
+        |c| (c.tower.colleagues.first().map(|x| x.name.to_uppercase()).unwrap_or_else(|| "WATCH TEAM".to_string()),
+             "A silent salute as the formation rolls abeam.".to_string()),
+        &[], shake: 0.3, shimmer: 0.0, door: D0, title: false, end: false),
+    shot!("RAMP CREWS LOOK UP \u{2022} 35MM", 3.0, Cut::Dip, ending_ramp,
+        |_| ("RAMP SALUTE".to_string(), "Headsets off and hands raised \u{2014} the apron stops for a moment.".to_string()),
+        &[Info::Gates], shake: 0.4, shimmer: 0.0, door: D0, title: false, end: false),
+    shot!("FORMATION RECEDING \u{2022} 800MM", 4.0, Cut::Dip, ending_recede,
+        |_| ("WINGS LEVEL".to_string(), "Afterburners flare to gold as the heritage flight climbs into the haze.".to_string()),
+        &[Info::Runways], shake: 0.5, shimmer: 1.0, door: D0, title: false, end: false),
+    shot!("HORIZON PULL-BACK ORBIT \u{2022} 28MM", 6.0, Cut::Dip, ending_pullback,
+        |c| (format!("{} \u{2014} ALL 28 GLOBAL AIRPORTS UNLOCKED", c.ap.icao), "From Arctic Pajala to Atlanta's five runways \u{2014} the skies are yours.".to_string()),
+        &[], shake: 0.15, shimmer: 0.0, door: D0, title: false, end: true),
+];
+
+// ------------------------------------------------------------------ entry cameras ----
+
+fn pose(pos: V3, look: V3, fov: f32, roll: f32) -> CamPose {
+    CamPose { pos, look, fov, roll }
+}
+
+fn entry_aerial(c: &Ctx) -> CamPose {
+    let st = c.st;
+    let ang = lerp(0.5, 2.3, c.ks);
+    let rad = lerp(760.0, 430.0, c.ks);
+    let h = lerp(320.0, 150.0, c.ks);
+    let pos = [st.apt[0] + ang.sin() * rad, h, st.apt[1] - ang.cos() * rad];
+    let focus = [lerp(st.apt[0], st.tw[0], 0.4), lerp(20.0, st.cab_y * 0.5, c.ks), lerp(st.apt[1], st.tw[2], 0.4)];
+    pose(pos, focus, lerp(56.0, 40.0, c.ks), (c.k * std::f32::consts::PI).sin() * -3.4)
+}
+
+fn entry_landside(c: &Ctx) -> CamPose {
+    let st = c.st;
+    let along = lerp(-0.5, 0.5, c.ks) * st.term_len;
+    let off = st.term_depth * 0.5 + lerp(78.0, 44.0, c.ks);
+    let base = xz_add(xz_add(st.term_c, st.term_u, along), st.term_land, off);
+    let y = lerp(36.0, 3.6, c.ks);
+    let aim = xz_add(xz_add(st.term_c, st.term_u, along + 90.0), st.term_land, st.term_depth * 0.35);
+    pose(p3(base, y), p3(aim, lerp(8.0, 7.0, c.ks)), lerp(32.0, 42.0, c.ks), lerp(2.5, -1.0, c.ks))
+}
+
+fn entry_apron(c: &Ctx) -> CamPose {
+    let st = c.st;
+    let f = st.gate_fwd;
+    let u = [-f[1], f[0]];
+    let run = lerp(-95.0, 95.0, c.k);
+    let pos = xz_add(xz_add(st.gate, f, 78.0), u, run);
+    let aim = xz_add(xz_add(st.gate, f, -14.0), u, run * 0.45 + 30.0);
+    pose(p3(pos, lerp(2.6, 4.2, c.ks)), p3(aim, 5.2), lerp(34.0, 40.0, c.ks), (c.k * std::f32::consts::TAU).sin() * 0.8)
+}
+
+fn entry_runway(c: &Ctx) -> CamPose {
+    let st = c.st;
+    let (s0, d0) = shot_window(ENTRY_SHOTS, ENTRY_RUNWAY_SHOT);
+    let t_td = s0 + d0 * 0.60;
+    let touch_s = 380.0_f32.min(st.rw_len * 0.2);
+    let cam_s = touch_s + 110.0;
+    let base = xz_add(xz_add(st.rw_a, st.rw_dir, cam_s), st.rw_perp, 150.0);
+    let pos = p3(base, 2.3);
+    // lag the tracking slightly so the aircraft drifts through frame like a real long lens operator
+    let plane = landing_plane(st, c.tt - 0.12, t_td);
+    let look = [plane.pos[0], plane.pos[1] + 3.0, plane.pos[2]];
+    // rack: start wide-ish, then compress on the flare
+    let fov = lerp(15.0, 8.0, smootherstep((c.k / 0.7).min(1.0)));
+    pose(pos, look, fov, 0.0)
+}
+
+fn entry_base(c: &Ctx) -> CamPose {
+    let st = c.st;
+    let toward = v_norm([st.apt[0] - st.tw[0], 0.0, st.apt[1] - st.tw[2]]);
+    let r = (st.cab_r * 3.4).max(30.0) - lerp(0.0, 8.0, c.ks);
+    let pos = [st.tw[0] + toward[0] * r, lerp(1.2, 3.0, c.ks), st.tw[2] + toward[2] * r];
+    let look = [st.tw[0], lerp(st.cab_y * 0.12, st.cab_y + 3.0, c.ks), st.tw[2]];
+    pose(pos, look, lerp(70.0, 54.0, c.ks), lerp(-4.0, 0.0, c.ks))
+}
+
+fn entry_helix(c: &Ctx) -> CamPose {
+    let st = c.st;
+    let ang = lerp(0.6, 2.6, c.ks);
+    let cr = (st.cab_r * 3.1).max(22.0);
+    let pos = [st.tw[0] + ang.sin() * cr, lerp(st.cab_y * 0.1, st.cab_y + 2.8, c.ks), st.tw[2] - ang.cos() * cr];
+    let look = [st.tw[0], lerp(st.cab_y * 0.5, st.cab_y + 1.8, c.ks), st.tw[2]];
+    pose(pos, look, lerp(50.0, 38.0, c.ks), lerp(4.5, 0.0, c.ks))
+}
+
+fn entry_glass(c: &Ctx) -> CamPose {
+    let st = c.st;
+    let ang = lerp(2.6, 4.0, c.ks);
+    let cr = st.cab_r * lerp(3.8, 2.6, c.ks);
+    let pos = [st.tw[0] + ang.sin() * cr, st.cab_y + lerp(2.6, 1.7, c.ks), st.tw[2] - ang.cos() * cr];
+    let look = [st.tw[0], st.cab_y + 1.5, st.tw[2]];
+    // rack-focus feel: long lens compresses to a normal lens as focus pulls onto the glass
+    pose(pos, look, lerp(24.0, 52.0, c.ks), lerp(-1.5, 1.0, c.ks))
+}
+
+fn entry_elevator(c: &Ctx) -> CamPose {
+    let st = c.st;
+    let bob = (c.k * std::f32::consts::PI * 5.0).sin() * 0.02;
+    let z = lerp(st.cab_r * 0.30, 0.35, c.ks);
+    let pos = [st.tw[0], st.cab_y + 1.68 + bob, st.tw[2] + z];
+    // start looking back at the doors, then whip round across the watch team to the panorama
+    let e = smootherstep(((c.k - 0.30) / 0.70).clamp(0.0, 1.0));
+    let a = lerp(std::f32::consts::PI, std::f32::consts::TAU, e);
+    let look = [pos[0] + a.sin() * 30.0, st.cab_y + lerp(1.55, 1.25, e), pos[2] - a.cos() * 30.0];
+    pose(pos, look, lerp(40.0, 54.0, c.ks), (e * std::f32::consts::PI).sin() * 1.4)
+}
+
+fn handoff_pose(c: &Ctx, ks: f32) -> CamPose {
+    let st = c.st;
+    let ply = c.tower.player_local_pos;
+    let yaw = c.tower.default_yaw_deg.to_radians();
+    let f = [yaw.sin(), -yaw.cos()];
+    let r = [yaw.cos(), yaw.sin()];
+    let back = lerp(-1.9, -0.4, ks);
+    let side = lerp(-0.85, -0.3, ks);
+    let pos = [
+        st.tw[0] + ply[0] + f[0] * back + r[0] * side,
+        st.cab_y + lerp(1.95, 1.72, ks),
+        st.tw[2] + ply[2] + f[1] * back + r[1] * side,
+    ];
+    let look = [st.tw[0] + ply[0] + f[0] * 4.0, st.cab_y + lerp(1.0, 1.2, ks), st.tw[2] + ply[2] + f[1] * 4.0];
+    pose(pos, look, lerp(48.0, 58.0, ks), 0.0)
+}
+
+fn entry_handoff(c: &Ctx) -> CamPose {
+    handoff_pose(c, c.ks)
+}
+
+fn entry_glide(c: &Ctx) -> CamPose {
+    let st = c.st;
+    let from = handoff_pose(c, 1.0);
+    let target = [st.tw[0] + c.tower.player_local_pos[0], st.cab_y + 1.68, st.tw[2] + c.tower.player_local_pos[2]];
+    let yaw = c.tower.yaw_deg.to_radians();
+    let pit = c.tower.pitch_deg.to_radians();
+    let final_look = [target[0] + yaw.sin() * pit.cos() * 100.0, target[1] + pit.sin() * 100.0, target[2] - yaw.cos() * pit.cos() * 100.0];
+    pose(lerp3(from.pos, target, c.ks), lerp3(from.look, final_look, c.ks), lerp(from.fov, 62.0, c.ks), 0.0)
+}
+
+// ---------------------------------------------------------------- shuttle cameras ----
+
+fn van_frame(c: &Ctx) -> (V3, [f32; 2], [f32; 2]) {
+    let (vp, vh) = van_pose_at(c.tw0, c.tw1, c.tt);
+    (vp, hdg_fwd(vh), hdg_rgt(vh))
+}
+
+fn shuttle_descent(c: &Ctx) -> CamPose {
+    let (vp, vf, vr) = van_frame(c);
+    let (from_t, k) = (c.tw0, c.ks);
+    let start = [from_t.pos[0] + from_t.cab_radius_m * 1.4, from_t.cab_height_m + 3.0, from_t.pos[2] + from_t.cab_radius_m * 1.6];
+    let end = [vp[0] + vr[0] * 9.5 - vf[0] * 7.0, 4.6, vp[2] + vr[1] * 9.5 - vf[1] * 7.0];
+    let look = lerp3(
+        [from_t.pos[0], from_t.cab_height_m * 0.72, from_t.pos[2]],
+        [vp[0] + vf[0] * 6.0, 1.5, vp[2] + vf[1] * 6.0],
+        k,
+    );
+    pose(lerp3(start, end, k), look, lerp(48.0, 40.0, k), lerp(2.2, -1.5, k))
+}
+
+fn shuttle_boarding(c: &Ctx) -> CamPose {
+    let (vp, vf, vr) = van_frame(c);
+    let a = lerp(-0.7, 1.6, c.ks);
+    let r = lerp(10.5, 7.5, c.ks);
+    let dx = vr[0] * a.sin() + vf[0] * a.cos();
+    let dz = vr[1] * a.sin() + vf[1] * a.cos();
+    let pos = [vp[0] + dx * r, lerp(1.3, 2.5, c.ks), vp[2] + dz * r];
+    let look = [vp[0] + vf[0] * 0.5, 1.5, vp[2] + vf[1] * 0.5];
+    pose(pos, look, lerp(34.0, 44.0, c.ks), lerp(-2.0, 1.5, c.ks))
+}
+
+fn shuttle_chase(c: &Ctx) -> CamPose {
+    let (vp, vf, vr) = van_frame(c);
+    let k = c.ks;
+    let bounce = (c.tt * 9.0).sin() * 0.05;
+    let side = lerp(6.8, -5.2, k);
+    let pos = [vp[0] - vf[0] * 11.5 + vr[0] * side, 2.55 + bounce, vp[2] - vf[1] * 11.5 + vr[1] * side];
+    let look = lerp3(
+        [vp[0] + vf[0] * 14.0, 1.8, vp[2] + vf[1] * 14.0],
+        [c.tw1.pos[0], 14.0, c.tw1.pos[2]],
+        k * 0.55,
+    );
+    pose(pos, look, lerp(40.0, 46.0, k), -3.8 * (1.0 - k * 0.6))
+}
+
+fn shuttle_overhead(c: &Ctx) -> CamPose {
+    let (vp, vf, vr) = van_frame(c);
+    let st = c.st;
+    let hdg = st.rw_hdg;
+    let dir = hdg_fwd(hdg);
+    let dt = c.tt - SHUTTLE_OVERHEAD_T;
+    let (op, _) = van_pose_at(c.tw0, c.tw1, SHUTTLE_OVERHEAD_T);
+    let plane = [op[0] + dir[0] * dt * 62.0, 46.0 + (dt * 0.4).max(-2.0), op[2] + dir[1] * dt * 62.0];
+    // camera rides alongside the van, offset from the flight line so we never look straight up
+    let pos = [vp[0] + vr[0] * 20.0 - vf[0] * 6.0, 1.2, vp[2] + vr[1] * 20.0 - vf[1] * 6.0];
+    pose(pos, plane, lerp(34.0, 52.0, c.ks), lerp(4.0, -2.0, c.ks))
+}
+
+fn shuttle_windshield(c: &Ctx) -> CamPose {
+    let (vp, vf, _) = van_frame(c);
+    let k = c.ks;
+    let bounce = (c.tt * 12.0).sin() * 0.035;
+    let pos = [vp[0] + vf[0] * 1.4, 2.15 + bounce, vp[2] + vf[1] * 1.4];
+    let look = [c.tw1.pos[0], lerp(10.0, c.tw1.cab_height_m * 0.85, k), c.tw1.pos[2]];
+    pose(pos, look, lerp(64.0, 56.0, k), (k * std::f32::consts::PI).sin() * 1.8)
+}
+
+fn shuttle_front_track(c: &Ctx) -> CamPose {
+    let (vp, vf, vr) = van_frame(c);
+    let k = c.ks;
+    let pos = [vp[0] + vf[0] * 9.5 + vr[0] * lerp(3.0, -2.2, k), 0.7, vp[2] + vf[1] * 9.5 + vr[1] * lerp(3.0, -2.2, k)];
+    let look = [vp[0] + vf[0] * 0.5, 1.5, vp[2] + vf[1] * 0.5];
+    pose(pos, look, lerp(28.0, 38.0, k), lerp(-2.5, 2.5, k))
+}
+
+fn shuttle_ascent(c: &Ctx) -> CamPose {
+    let to_t = c.tw1;
+    let k = c.ks;
+    let ang = lerp(0.55, -0.35, k);
+    let cr = to_t.cab_radius_m.max(4.8) * 1.65;
+    let h = lerp(4.2, to_t.cab_height_m + 3.2, k);
+    let pos = [to_t.pos[0] + ang.sin() * cr, h, to_t.pos[2] + ang.cos() * cr];
+    let look = [to_t.pos[0], lerp(to_t.cab_height_m + 1.0, to_t.cab_height_m * 0.8, k), to_t.pos[2]];
+    pose(pos, look, lerp(52.0, 62.0, k), lerp(-2.5, 0.0, k))
+}
+
+// ----------------------------------------------------------------- ending cameras ----
+
+fn ending_inbound(c: &Ctx) -> CamPose {
+    let (lead, _) = lead_of(c, c.tt);
+    let pos = [c.st.tw[0] - 110.0, lerp(10.0, 22.0, c.ks), c.st.tw[2] + 215.0];
+    pose(pos, lead, lerp(9.0, 13.0, c.ks), -1.5)
+}
+
+fn ending_headon(c: &Ctx) -> CamPose {
+    let t = c.t;
+    let f = formation_at(t, ENDING_PASS_T);
+    let d = {
+        let h = f[0].1;
+        hdg_fwd(h)
+    };
+    let r = hdg_rgt(f[0].1);
+    // camera sits on the flight line, 900 m before the abeam point, a little to the west
+    let anchor = [t.pos[0] + r[0] * 105.0, t.pos[2] + r[1] * 105.0];
+    let cam = [anchor[0] - d[0] * 900.0 - r[0] * 32.0, anchor[1] - d[1] * 900.0 - r[1] * 32.0];
+    let (lead, _) = lead_of(c, c.tt - 0.1);
+    pose(p3(cam, 1.8), lead, lerp(26.0, 52.0, c.ks), lerp(-1.5, 1.5, c.ks))
+}
+
+fn ending_wingman(c: &Ctx) -> CamPose {
+    let (lead, hdg) = lead_of(c, c.tt);
+    let f = hdg_fwd(hdg);
+    let r = hdg_rgt(hdg);
+    let side = lerp(38.0, 46.0, c.ks);
+    let pos = [lead[0] + r[0] * side - f[0] * lerp(24.0, 10.0, c.ks), lead[1] + lerp(5.0, 9.0, c.ks), lead[2] + r[1] * side - f[1] * lerp(24.0, 10.0, c.ks)];
+    let tower = [c.st.tw[0], c.st.cab_y + 3.0, c.st.tw[2]];
+    let look = lerp3(lead, tower, 0.30 + 0.25 * c.ks);
+    pose(pos, look, lerp(50.0, 56.0, c.ks), 7.5 * (1.0 - c.ks * 0.4))
+}
+
+fn ending_rear_chase(c: &Ctx) -> CamPose {
+    let (lead, hdg) = lead_of(c, c.tt);
+    let f = hdg_fwd(hdg);
+    let r = hdg_rgt(hdg);
+    let side = lerp(-34.0, 34.0, c.ks);
+    let pos = [lead[0] - f[0] * 135.0 + r[0] * side, lead[1] + lerp(70.0, 48.0, c.ks), lead[2] - f[1] * 135.0 + r[1] * side];
+    let look = [lead[0] + f[0] * 10.0, lead[1] - 6.0, lead[2] + f[1] * 10.0];
+    pose(pos, look, lerp(42.0, 36.0, c.ks), lerp(-3.0, 3.0, c.ks))
+}
+
+fn ending_cab_wide(c: &Ctx) -> CamPose {
+    let (lead, _) = lead_of(c, c.tt);
+    let pos = [c.st.tw[0], c.st.cab_y + 1.72, c.st.tw[2] - 1.2];
+    pose(pos, lead, lerp(58.0, 46.0, c.ks), 0.0)
+}
+
+fn ending_salute(c: &Ctx) -> CamPose {
+    let st = c.st;
+    let n = c.tower.colleagues.len().max(1);
+    let col = c.tower.colleagues.get(1 % n);
+    let (lx, lz) = col.map(|x| (x.local_pos[0], x.local_pos[2])).unwrap_or((-3.0, -2.0));
+    let who = [st.tw[0] + lx, st.cab_y + 1.62, st.tw[2] + lz];
+    // camera stands to the colleague's side, slowly pushing in; the roaring jets stay in the glass behind
+    let toward = v_norm([-lx, 0.0, -lz]);
+    let perp = [-toward[2], 0.0, toward[0]];
+    let d = lerp(1.9, 1.35, c.ks);
+    let pos = [who[0] + toward[0] * 0.9 + perp[0] * d, st.cab_y + 1.55, who[2] + toward[2] * 0.9 + perp[2] * d];
+    pose(pos, who, lerp(30.0, 24.0, c.ks), lerp(1.5, -0.5, c.ks))
+}
+
+fn ending_ramp(c: &Ctx) -> CamPose {
+    let st = c.st;
+    let (lead, _) = lead_of(c, c.tt);
+    let g = xz_add(st.gate, st.gate_fwd, 22.0);
+    pose(p3(g, 1.3), lead, lerp(44.0, 30.0, c.ks), lerp(-3.0, 0.0, c.ks))
+}
+
+fn ending_recede(c: &Ctx) -> CamPose {
+    let t = c.t;
+    let f = formation_at(t, ENDING_PASS_T);
+    let d = hdg_fwd(f[0].1);
+    let r = hdg_rgt(f[0].1);
+    let anchor = [t.pos[0] + r[0] * 105.0, t.pos[2] + r[1] * 105.0];
+    let cam = [anchor[0] - d[0] * 120.0 - r[0] * 60.0, anchor[1] - d[1] * 120.0 - r[1] * 60.0];
+    let (lead, _) = lead_of(c, c.tt);
+    pose(p3(cam, 2.2), lead, lerp(16.0, 7.0, c.ks), 0.0)
+}
+
+fn ending_pullback(c: &Ctx) -> CamPose {
+    let st = c.st;
+    let ang = lerp(-0.5, 0.95, c.ks);
+    let rad = lerp(150.0, 560.0, c.ks);
+    let pos = [st.tw[0] + ang.cos() * rad, st.cab_y + lerp(36.0, 190.0, c.ks), st.tw[2] + ang.sin() * rad];
+    let look = [st.tw[0], st.cab_y * 0.55, st.tw[2]];
+    pose(pos, look, lerp(48.0, 60.0, c.ks), lerp(2.0, 0.0, c.ks))
+}

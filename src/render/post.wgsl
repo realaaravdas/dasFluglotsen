@@ -1,21 +1,50 @@
+// Post-processing for dasFluglotsen: linear depth, screen-space AO + bounce GI, contact shadows, SSR on wet ground,
+// auto-exposure with eye adaptation, multi-mip HDR bloom, depth of field, camera motion blur, volumetric light shafts,
+// sun glare / lens flare, AgX tonemap with time-of-day grading, CAS sharpening, film grain.
+//
+// All passes share one bind group layout. Slot use per pass:
+//   t0 = main input, t1 = secondary (bloom chain / previous exposure), t_depth = raw MSAA depth,
+//   t_dlin = linear view depth (R32F, metres, load-only), t6 = AO/GI, t7 = exposure state (1x1: exposure, focus, sun visibility, avg luminance)
+
 struct PostOut {
     @builtin(position) clip_pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
 };
 
-@group(0) @binding(0)
-var t_hdr: texture_2d<f32>;
-@group(0) @binding(1)
-var t_bloom: texture_2d<f32>;
-@group(0) @binding(2)
-var s_linear: sampler;
+@group(0) @binding(0) var t0: texture_2d<f32>;
+@group(0) @binding(1) var t1: texture_2d<f32>;
+@group(0) @binding(2) var s_linear: sampler;
 
 struct PostParams {
-    sun: vec4<f32>,   // xy = sun screen uv, z = visibility, w = aspect
-    misc: vec4<f32>,  // x = time, y = night, z = exposure, w = overcast
+    prev_vp: mat4x4<f32>,
+    cam_pos: vec4<f32>,      // xyz, w = near
+    cam_right: vec4<f32>,    // xyz, w = far
+    cam_up: vec4<f32>,       // xyz, w = proj[0][0]
+    cam_fwd: vec4<f32>,      // xyz, w = proj[1][1]
+    sun_dir: vec4<f32>,      // xyz, w = quality (1 desktop, 0.5 web)
+    sun_color: vec4<f32>,    // rgb
+    sun: vec4<f32>,          // xy = sun screen uv, z = visibility, w = aspect
+    misc: vec4<f32>,         // x = time, y = night, z = manual exposure, w = overcast
+    misc2: vec4<f32>,        // x = dt, y = auto-exposure key, z = exposure min, w = exposure max
+    misc3: vec4<f32>,        // x = wet, y = fog density, z = dof strength, w = motion blur strength
+    grade: vec4<f32>,        // x = saturation, y = contrast, z = EV bias, w = AO/GI strength
+    wb: vec4<f32>,           // rgb white balance, w = vignette
+    shadow_tint: vec4<f32>,  // rgb, w = amount
+    high_tint: vec4<f32>,    // rgb, w = amount
+    screen: vec4<f32>,       // w, h, 1/w, 1/h
 };
-@group(0) @binding(3)
-var<uniform> pp: PostParams;
+@group(0) @binding(3) var<uniform> pp: PostParams;
+@group(0) @binding(4) var t_depth: texture_depth_2d;
+@group(0) @binding(5) var t_dlin: texture_2d<f32>;
+@group(0) @binding(6) var t6: texture_2d<f32>;
+@group(0) @binding(7) var t7: texture_2d<f32>;
+
+const DEPTH_SAMPLES: i32 = 1;
+const PI: f32 = 3.14159265;
+// debug/feature switches (DFL_POST_OFF bitmask): 1 = SSR, 2 = AO+GI, 4 = contact shadows, 8 = DoF+motion blur, 16 = shafts+glare
+fn off(bit: u32) -> bool { return (u32(pp.sun_color.w + 0.5) & bit) != 0u; }
+const TAU: f32 = 6.28318530;
+const LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 
 @vertex
 fn vs_post(@builtin(vertex_index) vid: u32) -> PostOut {
@@ -31,51 +60,367 @@ fn vs_post(@builtin(vertex_index) vid: u32) -> PostOut {
     return out;
 }
 
-@fragment
-fn fs_bloom_extract(in: PostOut) -> @location(0) vec4<f32> {
-    let dims = vec2<f32>(textureDimensions(t_hdr));
-    let px = 1.0 / max(dims, vec2<f32>(1.0));
-    // 4-tap box downsample to prevent shimmer on thin airport edge lights
-    let c0 = textureSampleLevel(t_hdr, s_linear, in.uv + vec2<f32>(-px.x, -px.y), 0.0).rgb;
-    let c1 = textureSampleLevel(t_hdr, s_linear, in.uv + vec2<f32>( px.x, -px.y), 0.0).rgb;
-    let c2 = textureSampleLevel(t_hdr, s_linear, in.uv + vec2<f32>(-px.x,  px.y), 0.0).rgb;
-    let c3 = textureSampleLevel(t_hdr, s_linear, in.uv + vec2<f32>( px.x,  px.y), 0.0).rgb;
-    let c = (c0 + c1 + c2 + c3) * 0.25;
+// ---------------------------------------------------------------------------------------------------------------
+// helpers
+// ---------------------------------------------------------------------------------------------------------------
+fn cam_far() -> f32 { return pp.cam_right.w; }
+fn cam_near() -> f32 { return pp.cam_pos.w; }
 
-    let lum = max(c.r, max(c.g, c.b));
-    let threshold = 1.05;
-    let knee = 0.40;
-    let rq = clamp(lum - threshold + knee, 0.0, 2.0 * knee);
-    let soft = (rq * rq) / max(4.0 * knee, 0.0001);
-    let weight = max(soft, lum - threshold) / max(lum, 0.0001);
-    let bloom = max(c * weight, vec3<f32>(0.0));
-    return vec4<f32>(min(bloom, vec3<f32>(12.0)), 1.0);
+fn ign(p: vec2<f32>) -> f32 {
+    return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
 }
 
-fn gaussian_blur(uv: vec2<f32>, dir: vec2<f32>) -> vec4<f32> {
-    let dims = vec2<f32>(textureDimensions(t_hdr));
-    let texel = dir / max(dims, vec2<f32>(1.0));
-    let w = array<f32, 5>(0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216);
-    var acc = textureSampleLevel(t_hdr, s_linear, uv, 0.0).rgb * w[0];
-    for (var i = 1; i < 5; i = i + 1) {
-        let off = texel * f32(i) * 1.45;
-        acc += textureSampleLevel(t_hdr, s_linear, uv + off, 0.0).rgb * w[i];
-        acc += textureSampleLevel(t_hdr, s_linear, uv - off, 0.0).rgb * w[i];
+fn hash12(p: vec2<f32>) -> f32 {
+    var p3 = fract(vec3<f32>(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+fn dl(p: vec2<i32>) -> f32 {
+    let d = vec2<i32>(textureDimensions(t_dlin));
+    return textureLoad(t_dlin, clamp(p, vec2<i32>(0), d - vec2<i32>(1)), 0).r;
+}
+
+fn dl_uv(uv: vec2<f32>) -> f32 {
+    let d = vec2<f32>(textureDimensions(t_dlin));
+    return dl(vec2<i32>(uv * d));
+}
+
+fn is_sky_z(z: f32) -> bool { return z > cam_far() * 0.98; }
+
+// view-space ray -> world position (precise: uses linear depth and the camera basis, no inverse matrix)
+fn world_from(uv: vec2<f32>, z: f32) -> vec3<f32> {
+    let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    return pp.cam_pos.xyz
+        + pp.cam_right.xyz * (ndc.x * z / pp.cam_up.w)
+        + pp.cam_up.xyz * (ndc.y * z / pp.cam_fwd.w)
+        + pp.cam_fwd.xyz * z;
+}
+
+// world position -> (uv.xy, view depth)
+fn project(p: vec3<f32>) -> vec3<f32> {
+    let rel = p - pp.cam_pos.xyz;
+    let z = max(dot(rel, pp.cam_fwd.xyz), 1e-3);
+    let x = dot(rel, pp.cam_right.xyz) / z * pp.cam_up.w;
+    let y = dot(rel, pp.cam_up.xyz) / z * pp.cam_fwd.w;
+    return vec3<f32>(x * 0.5 + 0.5, 0.5 - y * 0.5, z);
+}
+
+fn view_dir_at(uv: vec2<f32>) -> vec3<f32> {
+    let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    return normalize(
+        pp.cam_right.xyz * (ndc.x / pp.cam_up.w) + pp.cam_up.xyz * (ndc.y / pp.cam_fwd.w) + pp.cam_fwd.xyz
+    );
+}
+
+// Geometric normal from the depth buffer (picks the smaller finite difference per axis to survive silhouettes).
+fn normal_at(uv: vec2<f32>, zc: f32, step_px: f32) -> vec3<f32> {
+    let e = pp.screen.zw * step_px;
+    let zl = dl_uv(uv - vec2<f32>(e.x, 0.0));
+    let zr = dl_uv(uv + vec2<f32>(e.x, 0.0));
+    let zu = dl_uv(uv - vec2<f32>(0.0, e.y));
+    let zd = dl_uv(uv + vec2<f32>(0.0, e.y));
+    let pc = world_from(uv, zc);
+    var dx: vec3<f32>;
+    if abs(zl - zc) < abs(zr - zc) {
+        dx = pc - world_from(uv - vec2<f32>(e.x, 0.0), zl);
+    } else {
+        dx = world_from(uv + vec2<f32>(e.x, 0.0), zr) - pc;
     }
-    return vec4<f32>(acc, 1.0);
+    var dy: vec3<f32>;
+    if abs(zu - zc) < abs(zd - zc) {
+        dy = pc - world_from(uv - vec2<f32>(0.0, e.y), zu);
+    } else {
+        dy = world_from(uv + vec2<f32>(0.0, e.y), zd) - pc;
+    }
+    var n = normalize(cross(dx, dy));
+    if dot(n, pp.cam_pos.xyz - pc) < 0.0 {
+        n = -n;
+    }
+    return n;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// pass: linear depth (resolves MSAA depth by taking the nearest sample)
+// ---------------------------------------------------------------------------------------------------------------
+@fragment
+fn fs_depth_lin(in: PostOut) -> @location(0) vec4<f32> {
+    let p = vec2<i32>(in.clip_pos.xy);
+    var d = 1.0;
+    for (var s = 0; s < DEPTH_SAMPLES; s = s + 1) {
+        d = min(d, textureLoad(t_depth, p, s));
+    }
+    let n = cam_near();
+    let f = cam_far();
+    let z = n * f / max(f - d * (f - n), 1e-4);
+    return vec4<f32>(min(z, f), 0.0, 0.0, 1.0);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// pass: SSAO (alchemy-style horizon-ish hemisphere) + one-bounce screen-space GI, half resolution
+// ---------------------------------------------------------------------------------------------------------------
+fn bayer4(p: vec2<i32>) -> f32 {
+    let x = p.x & 3;
+    let y = p.y & 3;
+    let m = array<f32, 16>(0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+    return (m[y * 4 + x] + 0.5) / 16.0;
 }
 
 @fragment
-fn fs_bloom_blur_h(in: PostOut) -> @location(0) vec4<f32> {
-    return gaussian_blur(in.uv, vec2<f32>(1.0, 0.0));
+fn fs_ssao(in: PostOut) -> @location(0) vec4<f32> {
+    let p = vec2<i32>(in.clip_pos.xy);
+    let uv = in.uv;
+    let zc = dl_uv(uv);
+    if is_sky_z(zc) || zc < 0.3 {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
+    let pc = world_from(uv, zc);
+    let n = normal_at(uv, zc, 2.0);
+    let aspect = pp.sun.w;
+    let rot = bayer4(p) * TAU;
+    let hdr_dims = vec2<f32>(textureDimensions(t0));
+
+    // ---- ambient occlusion (R = 1.6 m) ----
+    let ao_r = 1.6;
+    let ruv_y = clamp(ao_r * pp.cam_fwd.w / zc * 0.5, 3.0 * pp.screen.w, 110.0 * pp.screen.w);
+    var occ = 0.0;
+    let n_ao = 12;
+    for (var i = 0; i < n_ao; i = i + 1) {
+        let t = (f32(i) + 0.5) / f32(n_ao);
+        let a = rot + f32(i) * 2.399963;
+        let r = ruv_y * (0.08 + 0.92 * t);
+        let suv = uv + vec2<f32>(cos(a) / aspect, sin(a)) * r;
+        if suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0 { continue; }
+        let zq = dl_uv(suv);
+        if is_sky_z(zq) { continue; }
+        let q = world_from(suv, zq);
+        let v = q - pc;
+        let len = max(length(v), 1e-3);
+        let fall = 1.0 - clamp(len / ao_r, 0.0, 1.0);
+        occ += max(dot(n, v) / len - 0.2, 0.0) * fall * fall * 2.0;
+    }
+    let ao = clamp(1.0 - occ * 1.5 / f32(n_ao), 0.0, 1.0);
+
+    // ---- one-bounce diffuse GI (R = 5 m): gather lit radiance from nearby screen surfaces ----
+    var gi = vec3<f32>(0.0);
+    if pp.sun_dir.w > 0.75 {
+        let gi_r = 5.0;
+        let guv_y = clamp(gi_r * pp.cam_fwd.w / zc * 0.5, 6.0 * pp.screen.w, 180.0 * pp.screen.w);
+        let n_gi = 8;
+        for (var i = 0; i < n_gi; i = i + 1) {
+            let t = (f32(i) + 0.5) / f32(n_gi);
+            let a = rot * 1.7 + f32(i) * 2.399963;
+            let r = guv_y * (0.15 + 0.85 * t);
+            let suv = uv + vec2<f32>(cos(a) / aspect, sin(a)) * r;
+            if suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0 { continue; }
+            let zq = dl_uv(suv);
+            if is_sky_z(zq) { continue; }
+            let q = world_from(suv, zq);
+            let v = q - pc;
+            let len = max(length(v), 1e-3);
+            let cosr = max(dot(n, v) / len, 0.0);
+            var c = textureSampleLevel(t0, s_linear, suv, 0.0).rgb;
+            let l = dot(c, LUMA);
+            c = c * min(1.0, 6.0 / max(l, 1e-3));
+            let w = cosr / (1.0 + (len * len) / 6.0);
+            gi += c * w;
+        }
+        gi = gi / f32(n_gi);
+    }
+    return vec4<f32>(gi, ao);
+}
+
+// 4x4 depth-aware blur (matches the 4x4 Bayer rotation pattern so noise cancels exactly)
+@fragment
+fn fs_ssao_blur(in: PostOut) -> @location(0) vec4<f32> {
+    let p = vec2<i32>(in.clip_pos.xy);
+    let dims = vec2<i32>(textureDimensions(t0));
+    let zc = dl_uv(in.uv);
+    var acc = vec4<f32>(0.0);
+    var wsum = 0.0;
+    for (var y = -2; y < 2; y = y + 1) {
+        for (var x = -2; x < 2; x = x + 1) {
+            let q = clamp(p + vec2<i32>(x, y), vec2<i32>(0), dims - vec2<i32>(1));
+            let zq = dl_uv((vec2<f32>(q) + 0.5) / vec2<f32>(dims));
+            let w = exp(-abs(zq - zc) / max(zc, 0.5) * 60.0);
+            acc += textureLoad(t0, q, 0) * w;
+            wsum += w;
+        }
+    }
+    return acc / max(wsum, 1e-4);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// passes: bloom (CoD-style 13 tap downsample chain with Karis-weighted first level, 9 tap tent upsample)
+// ---------------------------------------------------------------------------------------------------------------
+fn down13(uv: vec2<f32>, px: vec2<f32>, karis: bool, scale: f32) -> vec3<f32> {
+    let a = textureSampleLevel(t0, s_linear, uv + px * vec2<f32>(-2.0, -2.0), 0.0).rgb * scale;
+    let b = textureSampleLevel(t0, s_linear, uv + px * vec2<f32>( 0.0, -2.0), 0.0).rgb * scale;
+    let c = textureSampleLevel(t0, s_linear, uv + px * vec2<f32>( 2.0, -2.0), 0.0).rgb * scale;
+    let d = textureSampleLevel(t0, s_linear, uv + px * vec2<f32>(-1.0, -1.0), 0.0).rgb * scale;
+    let e = textureSampleLevel(t0, s_linear, uv + px * vec2<f32>( 1.0, -1.0), 0.0).rgb * scale;
+    let f = textureSampleLevel(t0, s_linear, uv + px * vec2<f32>(-2.0,  0.0), 0.0).rgb * scale;
+    let g = textureSampleLevel(t0, s_linear, uv, 0.0).rgb * scale;
+    let h = textureSampleLevel(t0, s_linear, uv + px * vec2<f32>( 2.0,  0.0), 0.0).rgb * scale;
+    let i = textureSampleLevel(t0, s_linear, uv + px * vec2<f32>(-1.0,  1.0), 0.0).rgb * scale;
+    let j = textureSampleLevel(t0, s_linear, uv + px * vec2<f32>( 1.0,  1.0), 0.0).rgb * scale;
+    let k = textureSampleLevel(t0, s_linear, uv + px * vec2<f32>(-2.0,  2.0), 0.0).rgb * scale;
+    let l = textureSampleLevel(t0, s_linear, uv + px * vec2<f32>( 0.0,  2.0), 0.0).rgb * scale;
+    let m = textureSampleLevel(t0, s_linear, uv + px * vec2<f32>( 2.0,  2.0), 0.0).rgb * scale;
+    if karis {
+        let g0 = (a + b + f + g) * 0.25;
+        let g1 = (b + c + g + h) * 0.25;
+        let g2 = (f + g + k + l) * 0.25;
+        let g3 = (g + h + l + m) * 0.25;
+        let g4 = (d + e + i + j) * 0.25;
+        let w0 = 0.125 / (1.0 + dot(g0, LUMA));
+        let w1 = 0.125 / (1.0 + dot(g1, LUMA));
+        let w2 = 0.125 / (1.0 + dot(g2, LUMA));
+        let w3 = 0.125 / (1.0 + dot(g3, LUMA));
+        let w4 = 0.5 / (1.0 + dot(g4, LUMA));
+        return (g0 * w0 + g1 * w1 + g2 * w2 + g3 * w3 + g4 * w4) / (w0 + w1 + w2 + w3 + w4);
+    }
+    return (d + e + i + j) * 0.125 + (a + b + f + g) * 0.03125 + (b + c + g + h) * 0.03125
+        + (f + g + k + l) * 0.03125 + (g + h + l + m) * 0.03125;
+}
+
+// first level: exposure applied, soft-knee bright pass (so night lamps, sun glints and specular highlights bloom;
+// ordinary scene content only gets a faint veil) with Karis average against fireflies
+@fragment
+fn fs_bloom_down0(in: PostOut) -> @location(0) vec4<f32> {
+    let px = 1.0 / vec2<f32>(textureDimensions(t0));
+    let ex = textureLoad(t7, vec2<i32>(0, 0), 0).r * exp2(pp.grade.z);
+    var c = down13(in.uv, px, true, ex);
+    let lum = max(c.r, max(c.g, c.b));
+    let knee = 0.55;
+    let thr = 0.85;
+    let rq = clamp(lum - thr + knee, 0.0, 2.0 * knee);
+    let soft = (rq * rq) / (4.0 * knee + 1e-4);
+    let w = max(soft, lum - thr) / max(lum, 1e-4);
+    c = c * w + c * 0.006;
+    return vec4<f32>(min(c, vec3<f32>(9.0)), 1.0);
 }
 
 @fragment
-fn fs_bloom_blur_v(in: PostOut) -> @location(0) vec4<f32> {
-    return gaussian_blur(in.uv, vec2<f32>(0.0, 1.0));
+fn fs_bloom_down(in: PostOut) -> @location(0) vec4<f32> {
+    let px = 1.0 / vec2<f32>(textureDimensions(t0));
+    return vec4<f32>(down13(in.uv, px, false, 1.0), 1.0);
 }
 
-// AgX-inspired Filmic Tone Curve (preserves rich sunset highlights & deep shadow fidelity without chalky clipping)
+// additive (blend constant = level weight) 9-tap tent upsample
+@fragment
+fn fs_bloom_up(in: PostOut) -> @location(0) vec4<f32> {
+    let px = 1.0 / vec2<f32>(textureDimensions(t0));
+    let uv = in.uv;
+    var c = textureSampleLevel(t0, s_linear, uv, 0.0).rgb * 4.0;
+    c += textureSampleLevel(t0, s_linear, uv + px * vec2<f32>(-1.0, 0.0), 0.0).rgb * 2.0;
+    c += textureSampleLevel(t0, s_linear, uv + px * vec2<f32>( 1.0, 0.0), 0.0).rgb * 2.0;
+    c += textureSampleLevel(t0, s_linear, uv + px * vec2<f32>(0.0, -1.0), 0.0).rgb * 2.0;
+    c += textureSampleLevel(t0, s_linear, uv + px * vec2<f32>(0.0,  1.0), 0.0).rgb * 2.0;
+    c += textureSampleLevel(t0, s_linear, uv + px * vec2<f32>(-1.0, -1.0), 0.0).rgb;
+    c += textureSampleLevel(t0, s_linear, uv + px * vec2<f32>( 1.0, -1.0), 0.0).rgb;
+    c += textureSampleLevel(t0, s_linear, uv + px * vec2<f32>(-1.0,  1.0), 0.0).rgb;
+    c += textureSampleLevel(t0, s_linear, uv + px * vec2<f32>( 1.0,  1.0), 0.0).rgb;
+    return vec4<f32>(c * (1.0 / 16.0), 1.0);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// passes: auto exposure. Log-average luminance (centre weighted) -> 64x64 -> 8x8 -> 1x1 with smooth adaptation.
+// State texel: r = exposure, g = focus distance, b = sun visibility (sky fraction around sun), a = avg luminance
+// ---------------------------------------------------------------------------------------------------------------
+@fragment
+fn fs_lum0(in: PostOut) -> @location(0) vec4<f32> {
+    let cell = floor(in.clip_pos.xy);
+    var s = 0.0;
+    for (var j = 0; j < 4; j = j + 1) {
+        for (var i = 0; i < 4; i = i + 1) {
+            let uv = (cell + (vec2<f32>(f32(i), f32(j)) + 0.5) * 0.25) / 64.0;
+            let c = textureSampleLevel(t0, s_linear, uv, 0.0).rgb;
+            let l = clamp(dot(c, LUMA), 1e-3, 48.0);
+            s += log2(l);
+        }
+    }
+    let uvc = (cell + 0.5) / 64.0 - vec2<f32>(0.5, 0.5);
+    let r2 = dot(uvc, uvc);
+    // centre-weighted metering, with the lower (ground) half slightly favoured over the pure sky
+    let w = (0.45 + 1.6 * exp(-r2 * 7.0)) * (0.8 + 0.4 * smoothstep(0.3, 0.8, (cell.y + 0.5) / 64.0));
+    return vec4<f32>(s * (1.0 / 16.0) * w, w, 0.0, 1.0);
+}
+
+@fragment
+fn fs_lum1(in: PostOut) -> @location(0) vec4<f32> {
+    let base = vec2<i32>(floor(in.clip_pos.xy)) * 8;
+    var s = vec2<f32>(0.0);
+    for (var y = 0; y < 8; y = y + 1) {
+        for (var x = 0; x < 8; x = x + 1) {
+            s += textureLoad(t0, base + vec2<i32>(x, y), 0).rg;
+        }
+    }
+    return vec4<f32>(s, 0.0, 1.0);
+}
+
+@fragment
+fn fs_adapt(in: PostOut) -> @location(0) vec4<f32> {
+    var s = vec2<f32>(0.0);
+    for (var y = 0; y < 8; y = y + 1) {
+        for (var x = 0; x < 8; x = x + 1) {
+            s += textureLoad(t0, vec2<i32>(x, y), 0).rg;
+        }
+    }
+    let avg_log = s.x / max(s.y, 1e-4);
+    let avg = exp2(avg_log);
+    // damped metering: pulls toward the scene-lit target without flattening the look the lighting was tuned for
+    let raw_t = pp.misc2.y / max(avg, 1e-4);
+    var target_e = clamp(pp.misc.z * pow(raw_t / pp.misc.z, 0.65), pp.misc2.z, pp.misc2.w);
+
+    // focus distance: centre of the frame
+    let dims = vec2<f32>(textureDimensions(t_dlin));
+    var fsum = 0.0;
+    for (var j = -1; j <= 1; j = j + 1) {
+        for (var i = -1; i <= 1; i = i + 1) {
+            let z = dl_uv(vec2<f32>(0.5, 0.5) + vec2<f32>(f32(i), f32(j)) * 0.012);
+            fsum += 1.0 / min(z, 400.0);
+        }
+    }
+    let focus_t = 9.0 / max(fsum, 1e-4);
+
+    // sun visibility: fraction of sky samples in a small disc around the sun
+    var vis = 0.0;
+    var cnt = 0.0;
+    let sun_uv = pp.sun.xy;
+    for (var j = 0; j < 8; j = j + 1) {
+        for (var i = 0; i < 8; i = i + 1) {
+            let o = (vec2<f32>(f32(i), f32(j)) - 3.5) * vec2<f32>(0.0045 / pp.sun.w, 0.0045);
+            let suv = sun_uv + o;
+            cnt += 1.0;
+            if suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0 {
+                vis += 1.0;
+            } else if is_sky_z(dl_uv(suv)) {
+                vis += 1.0;
+            }
+        }
+    }
+    let vis_t = vis / cnt;
+
+    let prev = textureLoad(t1, vec2<i32>(0, 0), 0);
+    let dt = clamp(pp.misc2.x, 0.0, 0.25);
+    var e = target_e;
+    var f = focus_t;
+    var v = vis_t;
+    if prev.r > 0.0 {
+        // adapting to a darker scene (exposure rising) is slower than to a brighter one
+        let rate = select(2.4, 0.9, target_e > prev.r);
+        e = exp2(mix(log2(prev.r), log2(target_e), 1.0 - exp(-dt * rate)));
+        f = exp2(mix(log2(max(prev.g, 0.3)), log2(max(focus_t, 0.3)), 1.0 - exp(-dt * 3.0)));
+        v = mix(prev.b, vis_t, 1.0 - exp(-dt * 9.0));
+    }
+    return vec4<f32>(e, f, v, avg);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// composite: gather (DoF / motion blur / micro CA) -> AO, bounce GI, contact shadows -> SSR -> exposure -> bloom,
+// light shafts, glare -> vignette -> white balance -> AgX -> grade
+// ---------------------------------------------------------------------------------------------------------------
 fn agx_filmic(x: vec3<f32>) -> vec3<f32> {
     let inset = mat3x3<f32>(
         vec3<f32>(0.842479, 0.042328, 0.042375),
@@ -95,90 +440,343 @@ fn agx_filmic(x: vec3<f32>) -> vec3<f32> {
     return clamp(outset * mapped, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
-fn interleaved_gradient_noise(frag_xy: vec2<f32>) -> f32 {
-    let magic = vec3<f32>(0.06711056, 0.00583715, 52.9829189);
-    return fract(magic.z * fract(dot(frag_xy, magic.xy)));
+fn tex_hdr(uv: vec2<f32>) -> vec3<f32> {
+    return textureSampleLevel(t0, s_linear, uv, 0.0).rgb;
 }
 
-fn hash12(p: vec2<f32>) -> f32 {
-    return fract(sin(dot(p, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+// bilateral upsample of the half-res AO/GI buffer
+fn ao_gi_at(uv: vec2<f32>, zc: f32) -> vec4<f32> {
+    let hd = vec2<f32>(textureDimensions(t6));
+    let f = uv * hd - 0.5;
+    let base = floor(f);
+    let fr = f - base;
+    var acc = vec4<f32>(0.0);
+    var wsum = 0.0;
+    for (var j = 0; j < 2; j = j + 1) {
+        for (var i = 0; i < 2; i = i + 1) {
+            let q = vec2<i32>(base) + vec2<i32>(i, j);
+            let qc = clamp(q, vec2<i32>(0), vec2<i32>(hd) - vec2<i32>(1));
+            let zq = dl_uv((vec2<f32>(qc) + 0.5) / hd);
+            let bw = select(1.0 - fr.x, fr.x, i == 1) * select(1.0 - fr.y, fr.y, j == 1);
+            let w = bw * exp(-abs(zq - zc) / max(zc, 0.5) * 50.0) + 1e-5;
+            acc += textureLoad(t6, qc, 0) * w;
+            wsum += w;
+        }
+    }
+    return acc / wsum;
 }
 
 @fragment
 fn fs_composite(in: PostOut) -> @location(0) vec4<f32> {
-    let dims = vec2<f32>(textureDimensions(t_hdr));
-    let px = 1.0 / max(dims, vec2<f32>(1.0));
-    let centered = in.uv - vec2<f32>(0.5);
-    let r2 = dot(centered * vec2<f32>(pp.sun.w, 1.0), centered * vec2<f32>(pp.sun.w, 1.0));
+    let uv = in.uv;
+    let pix = vec2<i32>(in.clip_pos.xy);
+    let dims = pp.screen.xy;
+    let aspect = pp.sun.w;
+    let hscale = dims.y / 1080.0;
+    let centered = uv - vec2<f32>(0.5);
+    let r2 = dot(centered * vec2<f32>(aspect, 1.0), centered * vec2<f32>(aspect, 1.0));
+    let far = cam_far();
+    let zc = dl(pix);
+    let sky = is_sky_z(zc);
+    let ex = textureLoad(t7, vec2<i32>(0, 0), 0);
+    let exposure = ex.r * exp2(pp.grade.z);
+    let noise = ign(in.clip_pos.xy);
+    let vdir = view_dir_at(uv);
 
-    // Lens: radial chromatic aberration (sub-pixel at centre, ~1.5px at corners)
-    let ca = centered * (r2 * 2.2 + 0.0) * px * 0.35;
-    let c_center = vec3<f32>(
-        textureSampleLevel(t_hdr, s_linear, in.uv + ca, 0.0).r,
-        textureSampleLevel(t_hdr, s_linear, in.uv, 0.0).g,
-        textureSampleLevel(t_hdr, s_linear, in.uv - ca, 0.0).b
-    );
-    let c_n = textureSampleLevel(t_hdr, s_linear, in.uv + vec2<f32>(0.0, -px.y), 0.0).rgb;
-    let c_s = textureSampleLevel(t_hdr, s_linear, in.uv + vec2<f32>(0.0,  px.y), 0.0).rgb;
-    let c_w = textureSampleLevel(t_hdr, s_linear, in.uv + vec2<f32>(-px.x, 0.0), 0.0).rgb;
-    let c_e = textureSampleLevel(t_hdr, s_linear, in.uv + vec2<f32>( px.x, 0.0), 0.0).rgb;
-    // 5-tap Contrast Adaptive Sharpening (CAS-lite) before tone mapping, luminance-limited to avoid HDR halos
-    let avg_nbr = (c_n + c_s + c_w + c_e) * 0.25;
-    let sharp = clamp(c_center + (c_center - avg_nbr) * 0.5, c_center * 0.6, c_center * 1.6 + vec3<f32>(0.02));
+    // ---------------- scene gather ----------------
+    var col: vec3<f32>;
+    var done = false;
+    col = vec3<f32>(0.0);
 
-    // Wide physically-motivated glare: 3-radius bloom pyramid (tight core + mid + broad veil)
-    let b0 = textureSampleLevel(t_bloom, s_linear, in.uv, 0.0).rgb;
-    var b1 = vec3<f32>(0.0);
-    var b2 = vec3<f32>(0.0);
-    let taps = array<vec2<f32>, 8>(
-        vec2<f32>( 1.0,  0.0), vec2<f32>(-1.0,  0.0), vec2<f32>( 0.0,  1.0), vec2<f32>( 0.0, -1.0),
-        vec2<f32>( 0.7,  0.7), vec2<f32>(-0.7,  0.7), vec2<f32>( 0.7, -0.7), vec2<f32>(-0.7, -0.7),
-    );
-    for (var i = 0; i < 8; i = i + 1) {
-        b1 += textureSampleLevel(t_bloom, s_linear, in.uv + taps[i] * px * 14.0, 0.0).rgb;
-        b2 += textureSampleLevel(t_bloom, s_linear, in.uv + taps[i] * px * 42.0, 0.0).rgb;
+    // depth of field (focus follows the centre of the frame)
+    let focus = ex.g;
+    let k_dof = 15.0 * pp.misc3.z * hscale;
+    let coc_c = min(k_dof * abs(1.0 / focus - 1.0 / min(zc, 4000.0)), 3.2 * hscale);
+    if coc_c > 0.45 && !done && !off(8u) {
+        var acc = tex_hdr(uv);
+        var wsum = 1.0;
+        for (var i = 0; i < 12; i = i + 1) {
+            let a = f32(i) * 2.399963 + noise * TAU;
+            let rr = sqrt((f32(i) + 0.5) / 12.0);
+            let off = vec2<f32>(cos(a), sin(a)) * rr * coc_c * pp.screen.zw;
+            let suv = uv + off;
+            let zt = dl_uv(suv);
+            let coc_t = min(k_dof * abs(1.0 / focus - 1.0 / min(zt, 4000.0)), 3.2 * hscale);
+            let w = clamp(coc_t - rr * coc_c + 1.0, 0.0, 1.0);
+            acc += tex_hdr(suv) * w;
+            wsum += w;
+        }
+        col = acc / wsum;
+        done = true;
     }
-    let bloom = b0 * 0.30 + b1 * 0.045 + b2 * 0.02;
 
-    var col = sharp + bloom * 0.34;
+    // camera motion blur (reprojection of this pixel's world position through last frame's matrices)
+    if !done && pp.misc3.w > 0.001 && !off(8u) {
+        let pw = world_from(uv, zc);
+        let pc = pp.prev_vp * vec4<f32>(pw, 1.0);
+        if pc.w > 0.01 {
+            let puv = vec2<f32>(pc.x / pc.w * 0.5 + 0.5, 0.5 - pc.y / pc.w * 0.5);
+            var vel = (puv - uv) * pp.misc3.w;
+            let vpx = length(vel * dims);
+            let vmax = 16.0 * hscale;
+            if vpx > 1.0 && vpx < 900.0 {
+                vel = vel * min(1.0, vmax / vpx);
+                var acc = vec3<f32>(0.0);
+                for (var i = 0; i < 10; i = i + 1) {
+                    let t = (f32(i) + noise) / 10.0 - 0.5;
+                    acc += tex_hdr(uv + vel * t);
+                }
+                col = acc * 0.1;
+                done = true;
+            }
+        }
+    }
 
-    // Sun glare + crepuscular rays marched through the (already blurred) bright-pass: occluders cast shafts
-    if pp.sun.z > 0.01 {
-        let to_sun = pp.sun.xy - in.uv;
-        var ray = vec3<f32>(0.0);
+    if !done {
+        // tiny lateral CA, only towards the corners (max ~0.8 px)
+        let ca = normalize(centered + vec2<f32>(1e-5)) * pp.screen.zw * (r2 * 0.75);
+        col = vec3<f32>(tex_hdr(uv + ca).r, tex_hdr(uv).g, tex_hdr(uv - ca).b);
+        if sky {
+            // the ray-marched sky/clouds carry per-pixel jitter: resolve it over sky-only neighbours (never across the
+            // horizon, so terrain edges stay crisp). Stars at night are left alone.
+            var acc = col;
+            var ws = 1.0;
+            for (var j = -1; j <= 1; j = j + 1) {
+                for (var i = -1; i <= 1; i = i + 1) {
+                    if i == 0 && j == 0 { continue; }
+                    let q = pix + vec2<i32>(i, j);
+                    if is_sky_z(dl(q)) {
+                        let wq = select(1.0, 0.7, i != 0 && j != 0);
+                        acc += tex_hdr((vec2<f32>(q) + 0.5) * pp.screen.zw) * wq;
+                        ws += wq;
+                    }
+                }
+            }
+            col = mix(acc / ws, col, pp.misc.y * 0.85);
+        }
+    }
+
+    // ---------------- screen-space lighting integration ----------------
+    let quality = pp.sun_dir.w;
+    if !sky {
+        let fog_fade = exp(-zc * pp.misc3.y * 1.6);
+        let near_fade = 1.0 - smoothstep(180.0, 900.0, zc);
+        let strength = pp.grade.w * near_fade * fog_fade;
+        let pc = world_from(uv, zc);
+
+        if strength > 0.002 && !off(2u) {
+            let agi = ao_gi_at(uv, zc);
+            let ao = mix(1.0, agi.a, strength);
+            // AO bites ambient-lit areas harder than sun-lit areas; luminance-aware so highlights survive
+            let l_here = dot(col, LUMA);
+            col = col * mix(ao * ao, ao, 0.5 + 0.4 * smoothstep(0.1, 1.2, l_here));
+            // bounce: tinted by the receiver's own chroma (albedo estimate)
+            let alb = clamp(col / (dot(col, LUMA) + 0.04), vec3<f32>(0.0), vec3<f32>(2.0)) * 0.30;
+            col += agi.rgb * alb * 0.75 * strength;
+        }
+
+        // contact shadows toward the sun (fine detail the shadow map cannot resolve)
+        if pp.sun_dir.y > 0.07 && zc < 260.0 && pp.sun.z > 0.02 && !off(4u) {
+            let n = normal_at(uv, zc, 1.0);
+            let L = pp.sun_dir.xyz;
+            var hit = 0.0;
+            let steps = 12;
+            let len = 1.1;
+            for (var i = 0; i < steps; i = i + 1) {
+                let t = (f32(i) + 0.25 + noise * 0.75) / f32(steps);
+                let s = pc + n * (0.03 + zc * 0.0006) + L * (t * t * len + 0.02);
+                let sp = project(s);
+                if sp.x < 0.0 || sp.x > 1.0 || sp.y < 0.0 || sp.y > 1.0 { break; }
+                let zs = dl_uv(sp.xy);
+                let dz = sp.z - zs;
+                if dz > 0.04 + sp.z * 0.002 && dz < 0.55 {
+                    hit = max(hit, 1.0 - t * 0.55);
+                }
+            }
+            let facing = smoothstep(0.0, 0.3, dot(n, L));
+            col *= 1.0 - hit * 0.62 * facing * pp.sun.z * (1.0 - pp.misc.w);
+        }
+
+        // screen-space reflections on wet, flat surfaces (rain-slick tarmac, puddles, wet roofs)
+        let wet = pp.misc3.x;
+        if wet > 0.04 && !off(1u) {
+            var flat_m = 1.0 - smoothstep(0.35, 1.0, abs(pc.y) / (1.0 + zc * 0.0012));
+            if zc < 250.0 {
+                let n = normal_at(uv, zc, 1.0);
+                flat_m = max(flat_m, smoothstep(0.93, 0.99, n.y));
+            }
+            // not on vegetation: saturated green/brown ground stays matte
+            let chroma = (max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b))) / (max(col.r, max(col.g, col.b)) + 0.05);
+            let matte = 1.0 - smoothstep(0.22, 0.5, chroma);
+            let cosv = clamp(-vdir.y, 0.0, 1.0);
+            let fres = 0.03 + 0.97 * pow(1.0 - cosv, 5.0);
+            // interior surfaces (the cab desk, a few metres away) stay dry; outdoor ground gets the wet mirror
+            let rw = flat_m * matte * smoothstep(0.04, 0.55, wet) * fres * smoothstep(8.0, 40.0, zc);
+            if rw > 0.01 && vdir.y < -0.002 {
+                let rdir = vec3<f32>(vdir.x, -vdir.y, vdir.z);
+                var steps = 28;
+                if quality < 0.75 { steps = 14; }
+                var t = 0.35 + zc * 0.002 + noise * 0.08;
+                var prev_t = 0.0;
+                var found = false;
+                var huv = vec2<f32>(0.0);
+                for (var i = 0; i < steps; i = i + 1) {
+                    let s = pc + vec3<f32>(0.0, 0.04, 0.0) + rdir * t;
+                    let sp = project(s);
+                    if sp.x < 0.0 || sp.x > 1.0 || sp.y < 0.0 || sp.y > 1.0 { break; }
+                    let zs = dl_uv(sp.xy);
+                    let dz = sp.z - zs;
+                    let hy = (pc + vec3<f32>(0.0, 0.04, 0.0) + rdir * t).y;
+                    if dz > 0.02 + zs * 0.002 && dz < max(0.7, t * 0.2) && !is_sky_z(zs) && hy > 0.4 + zc * 0.003 {
+                        // refine between prev_t and t
+                        var lo = prev_t;
+                        var hi = t;
+                        for (var k = 0; k < 4; k = k + 1) {
+                            let mid = 0.5 * (lo + hi);
+                            let sm = project(pc + vec3<f32>(0.0, 0.04, 0.0) + rdir * mid);
+                            if sm.z - dl_uv(sm.xy) > 0.0 { hi = mid; } else { lo = mid; }
+                        }
+                        let sf = project(pc + vec3<f32>(0.0, 0.04, 0.0) + rdir * hi);
+                        huv = sf.xy;
+                        found = true;
+                        break;
+                    }
+                    prev_t = t;
+                    t = t * 1.17 + 0.25;
+                }
+                if found {
+                    let edge = smoothstep(0.0, 0.08, min(min(huv.x, 1.0 - huv.x), min(huv.y, 1.0 - huv.y)));
+                    // slightly cone-blurred lookup: wet asphalt is not a perfect mirror
+                    let bl = 1.5 * pp.screen.zw * (1.0 + t * 0.04);
+                    var rc = tex_hdr(huv) * 0.4
+                        + tex_hdr(huv + bl * vec2<f32>(1.0, 0.0)) * 0.15 + tex_hdr(huv - bl * vec2<f32>(1.0, 0.0)) * 0.15
+                        + tex_hdr(huv + bl * vec2<f32>(0.0, 1.0)) * 0.15 + tex_hdr(huv - bl * vec2<f32>(0.0, 1.0)) * 0.15;
+                    rc = min(rc, vec3<f32>(30.0));
+                    col = mix(col, rc, clamp(rw * edge * 0.85, 0.0, 0.8));
+                }
+            }
+        }
+    }
+
+    // ---------------- exposure ----------------
+    col *= exposure;
+
+    // ---------------- bloom ----------------
+    let bloom = textureSampleLevel(t1, s_linear, uv, 0.0).rgb;
+    col += bloom * 0.42;
+
+    // ---------------- sun: volumetric light shafts + glare + lens flare ----------------
+    let sun_vis = pp.sun.z * ex.b;
+    let sun_uv = pp.sun.xy;
+    if sun_vis > 0.01 && !off(16u) {
+        let to_sun = sun_uv - uv;
+        let cosang = max(dot(vdir, pp.sun_dir.xyz), 0.0);
+        let phase = pow(cosang, 5.0) * 0.85 + 0.12 * pow(cosang, 1.5);
+        // shafts: march toward the sun through the sky mask; occluders (towers, aircraft, buildings, tree lines) cut it
+        var shaft = 0.0;
+        var wn = 0.0;
         var wgt = 1.0;
-        var p = in.uv;
-        let step_v = to_sun / 28.0;
-        for (var i = 0; i < 28; i = i + 1) {
-            p += step_v;
-            ray += textureSampleLevel(t_bloom, s_linear, clamp(p, vec2<f32>(0.001), vec2<f32>(0.999)), 0.0).rgb * wgt;
+        let nst = 24;
+        let span = to_sun * 0.9;
+        for (var i = 0; i < nst; i = i + 1) {
+            let t = (f32(i) + noise) / f32(nst);
+            let suv = uv + span * t;
+            var m = 1.0;
+            if suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 && suv.y <= 1.0 {
+                m = select(0.0, 1.0, is_sky_z(dl_uv(suv)));
+            }
+            shaft += m * wgt;
+            wn += wgt;
             wgt *= 0.955;
         }
-        let sd = length(to_sun * vec2<f32>(pp.sun.w, 1.0));
-        let falloff = exp(-sd * 1.7);
-        col += ray * (1.0 / 28.0) * 0.55 * falloff * pp.sun.z;
-        // soft veiling glare around the sun and faint anamorphic streak
-        let streak = exp(-abs(to_sun.y) * 38.0) * exp(-abs(to_sun.x) * 2.4) * 0.012;
-        col += vec3<f32>(1.0, 0.82, 0.62) * (exp(-sd * 5.5) * 0.10 + streak) * pp.sun.z;
+        shaft = shaft / wn;
+        let hazefac = 1.0 - exp(-min(zc, 6000.0) * (0.00045 + pp.misc3.y * 3.0));
+        let own = select(1.0, hazefac, !sky);
+        let sd = length(to_sun * vec2<f32>(aspect, 1.0));
+        let radial = exp(-sd * 1.35);
+        let shaft_rad = pp.sun_color.rgb * (0.034 + pp.misc3.y * 40.0) * shaft * phase * radial * own;
+        col += shaft_rad * sun_vis * exposure * 0.9;
+
+        // soft glare veil around the disc and a faint anamorphic horizontal streak
+        let sd2 = length((uv - sun_uv) * vec2<f32>(aspect, 1.0));
+        let edge_fade = 1.0 - smoothstep(0.55, 0.9, max(abs(sun_uv.x - 0.5) * 2.0, abs(sun_uv.y - 0.5) * 2.0));
+        let veil = exp(-sd2 * 11.0) * 0.50 + exp(-sd2 * 3.4) * 0.11;
+        let streak = exp(-abs(uv.y - sun_uv.y) * 90.0) * exp(-abs(uv.x - sun_uv.x) * 3.2) * 0.020;
+        let sun_tint = normalize(pp.sun_color.rgb + vec3<f32>(0.05)) * 1.6;
+        col += sun_tint * (veil + streak) * sun_vis * exposure * 0.5 * mix(0.5, 1.0, edge_fade);
+
+        // ghosts: mirrored through the lens centre
+        var ghost = vec3<f32>(0.0);
+        let gpos = array<f32, 4>(-0.55, 0.38, 0.85, 1.55);
+        let gsz = array<f32, 4>(0.050, 0.085, 0.034, 0.12);
+        let gcol = array<vec3<f32>, 4>(
+            vec3<f32>(0.55, 0.85, 1.0), vec3<f32>(1.0, 0.72, 0.45), vec3<f32>(0.7, 1.0, 0.75), vec3<f32>(0.85, 0.6, 1.0)
+        );
+        for (var g = 0; g < 4; g = g + 1) {
+            let gp = vec2<f32>(0.5) + (vec2<f32>(0.5) - sun_uv) * gpos[g];
+            let gd = length((uv - gp) * vec2<f32>(aspect, 1.0));
+            let rr = (gd - gsz[g]) / (gsz[g] * 0.28);
+            let ring = exp(-rr * rr) * 0.8 + (1.0 - smoothstep(0.0, gsz[g], gd)) * 0.12;
+            ghost += gcol[g] * ring * (0.5 + 0.5 * f32(g % 2));
+        }
+        let cfade = smoothstep(0.0, 0.5, 1.0 - length(sun_uv - vec2<f32>(0.5)) * 1.6);
+        col += ghost * 0.0085 * sun_vis * edge_fade * cfade * exposure * (pp.sun_color.r + 0.5);
     }
 
-    col *= pp.misc.z;
+    // ---------------- vignette (cos^4-ish) ----------------
+    col *= 1.0 - smoothstep(0.12, 1.0, r2) * pp.wb.w;
 
-    // Cinematic peripheral lens vignette (natural cos^4 style)
-    let vig = 1.0 - smoothstep(0.10, 0.95, r2) * 0.30;
-    col *= vig;
-
+    // ---------------- grade + tonemap ----------------
+    col *= pp.wb.rgb;
     var ldr = agx_filmic(col);
-    // Filmic grade: gentle S-curve contrast, colour-rich mids, warm highlights / cool shadows
-    let luma = dot(ldr, vec3<f32>(0.2126, 0.7152, 0.0722));
-    ldr = clamp(mix(vec3<f32>(luma), ldr, 1.10), vec3<f32>(0.0), vec3<f32>(1.0));
-    ldr = mix(ldr, ldr * mix(vec3<f32>(0.95, 0.99, 1.06), vec3<f32>(1.05, 1.01, 0.95), smoothstep(0.14, 0.86, luma)), 0.34);
-    ldr = clamp(mix(ldr, ldr * ldr * (3.0 - 2.0 * ldr), 0.30), vec3<f32>(0.0), vec3<f32>(1.0));
+    let luma = dot(ldr, LUMA);
+    ldr = clamp(mix(vec3<f32>(luma), ldr, pp.grade.x), vec3<f32>(0.0), vec3<f32>(1.0));
+    let tintw = smoothstep(0.10, 0.85, luma);
+    let tint = mix(pp.shadow_tint.rgb, pp.high_tint.rgb, tintw);
+    ldr = mix(ldr, ldr * tint, mix(pp.shadow_tint.w, pp.high_tint.w, tintw));
+    ldr = clamp(mix(ldr, ldr * ldr * (3.0 - 2.0 * ldr), pp.grade.y), vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(ldr, 1.0);
+}
 
-    // Fine film grain (luma-weighted, strongest in shadows / night) + 8-bit dither
-    let grain = (hash12(in.clip_pos.xy + vec2<f32>(fract(pp.misc.x * 7.31) * 311.0, fract(pp.misc.x * 3.17) * 173.0)) - 0.5);
-    ldr += vec3<f32>(grain) * (0.022 + 0.018 * pp.misc.y) * (1.0 - luma * 0.7);
-    let dither = (interleaved_gradient_noise(in.clip_pos.xy) - 0.5) / 255.0;
+// ---------------------------------------------------------------------------------------------------------------
+// final: contrast adaptive sharpening (counters MSAA / resolve softness), film grain, dither
+// ---------------------------------------------------------------------------------------------------------------
+fn ldr_at(p: vec2<i32>, o: vec2<i32>, dims: vec2<i32>) -> vec3<f32> {
+    return textureLoad(t0, clamp(p + o, vec2<i32>(0), dims - vec2<i32>(1)), 0).rgb;
+}
+
+@fragment
+fn fs_final(in: PostOut) -> @location(0) vec4<f32> {
+    let p = vec2<i32>(in.clip_pos.xy);
+    let dims = vec2<i32>(textureDimensions(t0));
+    let e = ldr_at(p, vec2<i32>(0, 0), dims);
+    let b = ldr_at(p, vec2<i32>(0, -1), dims);
+    let d = ldr_at(p, vec2<i32>(-1, 0), dims);
+    let f = ldr_at(p, vec2<i32>(1, 0), dims);
+    let h = ldr_at(p, vec2<i32>(0, 1), dims);
+    let a = ldr_at(p, vec2<i32>(-1, -1), dims);
+    let c = ldr_at(p, vec2<i32>(1, -1), dims);
+    let g = ldr_at(p, vec2<i32>(-1, 1), dims);
+    let i = ldr_at(p, vec2<i32>(1, 1), dims);
+    let mn1 = min(min(min(d, e), min(f, b)), h);
+    let mn2 = min(min(min(mn1, a), min(c, g)), i);
+    let mx1 = max(max(max(d, e), max(f, b)), h);
+    let mx2 = max(max(max(mx1, a), max(c, g)), i);
+    let mn = mn1 + mn2;
+    let mx = mx1 + mx2;
+    let amp = sqrt(clamp(min(mn, vec3<f32>(2.0) - mx) / max(mx, vec3<f32>(1e-4)), vec3<f32>(0.0), vec3<f32>(1.0)));
+    let zsky = dl(p);
+    let wgt = amp * (-1.0 / 5.9) * select(1.0, 0.3, is_sky_z(zsky));
+    var ldr = clamp((wgt * (b + d + f + h) + e) / (1.0 + 4.0 * wgt), vec3<f32>(0.0), vec3<f32>(1.0));
+
+    // film grain (luma weighted: strongest in shadows / at night) + 8-bit dither
+    let luma = dot(ldr, LUMA);
+    let tt = fract(pp.misc.x * 0.37) * 97.0;
+    let g1 = hash12(in.clip_pos.xy + vec2<f32>(tt * 3.1, tt * 1.7));
+    let g2 = hash12(in.clip_pos.xy * 0.5 + vec2<f32>(tt * 5.3, tt * 2.9));
+    let grain = (g1 + g2 - 1.0);
+    ldr += vec3<f32>(grain) * (0.016 + 0.014 * pp.misc.y) * (1.0 - luma * 0.75);
+    let dither = (ign(in.clip_pos.xy) - 0.5) / 255.0;
     ldr = clamp(ldr + vec3<f32>(dither), vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(ldr, 1.0);
 }

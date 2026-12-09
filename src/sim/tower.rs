@@ -434,9 +434,8 @@ impl TowerSim {
             let dx = cx - tw.pos[0];
             let dz = cz - tw.pos[2];
             if dx * dx + dz * dz > 1.0 {
-                let b = dx.atan2(-dz).to_degrees().rem_euclid(360.0);
-                let signed = if b > 180.0 { b - 360.0 } else { b };
-                signed.clamp(-55.0, 55.0).rem_euclid(360.0)
+                // face the airfield exactly (previously clamped to +/-55 deg, which left some towers looking away)
+                dx.atan2(-dz).to_degrees().rem_euclid(360.0)
             } else {
                 0.0
             }
@@ -1053,8 +1052,8 @@ fn apply_handheld(pose: &mut CamPose, tt: f32, amp: f32) {
         return;
     }
     let n = |f: f32, ph: f32| (tt * f + ph).sin();
-    let sx = n(1.7, 0.0) + 0.55 * n(4.3, 1.3) + 0.25 * n(9.7, 0.4);
-    let sy = n(1.3, 2.1) + 0.50 * n(5.1, 0.7) + 0.25 * n(11.3, 1.9);
+    let sx = n(1.7, 0.0) + 0.45 * n(3.1, 1.3);
+    let sy = n(1.3, 2.1) + 0.40 * n(3.7, 0.7);
     let sr = n(0.9, 0.5) + 0.40 * n(3.7, 2.4);
     let fwd = v_sub(pose.look, pose.pos);
     let dist = v_len(fwd).max(1.0);

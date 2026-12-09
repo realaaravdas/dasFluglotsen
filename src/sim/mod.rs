@@ -304,10 +304,30 @@ impl Simulation {
         let ch = self.state.profile.story_chapter.max(1);
         self.state.start_story_chapter(ch);
         self.rebuild_for_current_airport();
+        self.brief_player();
         if !self.state.first_tower_entry_seen {
             self.state.first_tower_entry_seen = true;
             self.tower.start_tower_entry_cutscene();
         }
+    }
+
+    /// Reset the shift log and tell the player what the job actually is.
+    fn brief_player(&mut self) {
+        self.state.log.clear();
+        self.state.stats = Default::default();
+        let ap = self.current_airport();
+        self.state.log_event(LogKind::Info, "", format!("Shift started at {} — you are the tower.", ap.icao));
+        self.state.log_event(LogKind::Info, "", "Nothing moves without you: clear arrivals to land, approve taxi & pushback, line up and clear departures.");
+        self.state.log_event(LogKind::Info, "", "Open the ATC computer [Tab] → STARS Radar / Flight Strips to answer pilots. Ignored aircraft cost reputation.");
+        self.state.push_paced_caption(
+            "Watch Supervisor",
+            "BRIEFING",
+            CaptionCategory::System,
+            "Your shift: answer every pilot call. Press [Tab] for the ATC computer — clear landings, taxi, pushback and takeoffs. Aircraft will not move on their own.".to_string(),
+            9.0,
+            false,
+            false,
+        );
     }
 
     pub fn toggle_swearing(&mut self) -> bool {
@@ -331,6 +351,7 @@ impl Simulation {
     pub fn start_freeform(&mut self, icao: &str, hour: Option<f32>, weather: Option<WeatherType>) {
         self.state.start_freeform(icao, hour, weather);
         self.rebuild_for_current_airport();
+        self.brief_player();
         if !self.state.first_tower_entry_seen {
             self.state.first_tower_entry_seen = true;
             self.tower.start_tower_entry_cutscene();
@@ -361,6 +382,14 @@ impl Simulation {
             InteractableId::OfficeChair => {
                 self.tower.seated_in_chair = !self.tower.seated_in_chair;
                 self.tower.chair_spin_deg = 0.0;
+                {
+                    // sit exactly where the chair model is (not 1.2 m behind it); stand back up at the usual spot
+                    let ap = self.current_airport();
+                    let tw = &ap.towers[self.state.current_tower_idx % ap.towers.len()];
+                    let edge_r = (tw.cab_radius_m * 0.84).max(4.4);
+                    self.tower.player_local_pos[2] = if self.tower.seated_in_chair { -(edge_r - 1.15) + 0.1 } else { -(edge_r - 2.35) };
+                    self.tower.player_local_pos[0] = 0.0;
+                }
                 self.state.push_caption(
                     "Tower Cab",
                     "CHAIR",
@@ -1281,9 +1310,12 @@ impl Simulation {
                     ac.pos[2] -= rad.cos() * speed_mps * dt;
 
                     let glide_rad = rw.steep_approach_deg.to_radians();
-                    let target_y = (dist_to_thresh * glide_rad.tan()).max(0.0);
+                    // glide to a point just short of the threshold, then flare gently onto the runway (no snap at touchdown)
+                    let target_y = ((dist_to_thresh - 110.0).max(0.0) * glide_rad.tan()).max(0.0);
                     ac.pos[1] += (target_y - ac.pos[1]) * (dt * 2.0).min(1.0);
-                    ac.pitch_deg = -rw.steep_approach_deg + 1.5;
+                    let flare = (1.0 - (dist_to_thresh / 420.0).clamp(0.0, 1.0)).powi(2);
+                    let target_pitch = (-rw.steep_approach_deg + 1.5) * (1.0 - flare) + 4.0 * flare;
+                    ac.pitch_deg += (target_pitch - ac.pitch_deg) * (dt * 2.5).min(1.0);
 
                     if dist_to_thresh < 2400.0 {
                         ac.phase = FlightPhase::FinalApproach;
@@ -1301,7 +1333,6 @@ impl Simulation {
                         if (ac.cleared_to_land || auto_mode) && fog_ok && !rwy_blocked {
                             ac.phase = FlightPhase::LandingRollout;
                             ac.pos[1] = 0.0;
-                            ac.pitch_deg = 0.0;
                             ac.bank_deg = 0.0;
                             ac.smoke_timer = 1.2;
                         } else {
@@ -1331,6 +1362,7 @@ impl Simulation {
                     ac.pos[0] += rad.sin() * speed_mps * dt;
                     ac.pos[2] -= rad.cos() * speed_mps * dt;
                     ac.pos[1] = 0.0;
+                    ac.pitch_deg += (0.0 - ac.pitch_deg) * (dt * 2.2).min(1.0); // nose settles onto the nosewheel
 
                     if ac.speed_kts <= 28.0 || dist2d([ac.pos[0], ac.pos[2]], rw_b) < 280.0 {
                         let start_node = nearest_node_id(ap, [ac.pos[0], ac.pos[2]], None);

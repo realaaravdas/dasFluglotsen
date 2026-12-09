@@ -150,6 +150,11 @@ fn load() -> ModelLib {
                 let reader = prim.reader(|b| if b.index() == 0 { blob.as_deref() } else { None });
                 let (Some(pos), Some(idx)) = (reader.read_positions(), reader.read_indices()) else { continue };
                 let pos: Vec<[f32; 3]> = pos.collect();
+                if pos.len() > u16::MAX as usize {
+                    // indices are u16: a bigger primitive would wrap and tear holes in the model, so refuse it loudly
+                    eprintln!("model {name}: primitive with {} vertices exceeds the u16 index range, skipped", pos.len());
+                    continue;
+                }
                 let nor: Vec<[f32; 3]> = reader.read_normals().map(|n| n.collect()).unwrap_or_else(|| vec![[0.0, 1.0, 0.0]; pos.len()]);
                 let uv: Vec<[f32; 2]> = reader.read_tex_coords(0).map(|t| t.into_f32().collect()).unwrap_or_else(|| vec![[0.0, 0.0]; pos.len()]);
                 let verts: Vec<Vertex> = (0..pos.len()).map(|i| Vertex { pos: pos[i], normal: nor[i], uv: uv[i] }).collect();
@@ -213,6 +218,20 @@ mod tests {
         for n in ["A320", "B737", "B777", "B787", "A350", "A380", "B747F", "MD11F", "E190", "C172", "tug", "stair_truck", "pax_bus", "bag_tractor", "bag_cart", "fuel_truck", "cargo_loader", "loader_belt", "toilet_truck", "deice_truck", "fire_truck", "ambulance", "shuttle_van", "crew_buggy", "worker", "worker_wand", "civ", "cab_rig", "hose_end", "catering_truck", "catering_box"] {
             let m = lib.models.get(n).unwrap_or_else(|| panic!("missing model {n}"));
             assert!(m.parts.iter().map(|p| p.mesh.indices.len()).sum::<usize>() > 300, "{n} too small");
+        }
+        // every authored mesh must keep its triangle indices inside the vertex array (no wrapped u16 indices, no degenerate normals)
+        for (n, m) in &lib.models {
+            for p in &m.parts {
+                let nv = p.mesh.vertices.len();
+                assert!(nv <= u16::MAX as usize, "{n}: part with {nv} vertices");
+                assert!(p.mesh.indices.iter().all(|&i| (i as usize) < nv), "{n}: index out of range");
+                assert!(p.mesh.indices.len() % 3 == 0, "{n}: index count not a multiple of 3");
+                let is_aircraft = ["A320", "B737", "B777", "B787", "A350", "A380", "B747F", "MD11F", "E190", "C172"].contains(&n.as_str());
+                assert!(!is_aircraft || p.mesh.vertices.iter().all(|v| {
+                    let l = v.normal[0] * v.normal[0] + v.normal[1] * v.normal[1] + v.normal[2] * v.normal[2];
+                    l > 0.5 && l < 1.5
+                }), "{n}: non-unit normal");
+            }
         }
     }
 }

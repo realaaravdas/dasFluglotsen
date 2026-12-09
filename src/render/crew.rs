@@ -868,22 +868,22 @@ fn cab_spec(model: &str) -> Option<(f32, f32, f32, f32)> {
         "car_suv" => (0.38, 0.62, 0.22, 0.9),
         "car_hatch" => (0.37, 0.46, 0.10, 0.9),
         "van_delivery" => (0.45, 0.98, -1.20, 1.0),
-        "truck_box" => (0.5, 1.12, -2.75, 1.0),
+        "truck_box" => (0.5, 1.41, -2.6, 1.0),
         "bus_city" => (0.8, 1.05, -5.0, 1.0),
         "airport_shuttle_coach" => (0.8, 1.55, -5.1, 1.0),
-        "tug" => (0.45, 0.98, -1.45, 1.0),
-        "stair_truck" => (0.5, 1.25, -2.3, 1.0),
+        "tug" => (0.45, 1.08, -1.25, 1.0),
+        "stair_truck" => (0.5, 1.41, -2.09, 1.0),
         "pax_bus" => (0.8, 1.1, -4.9, 1.0),
         "bag_tractor" => (0.3, 0.98, 0.3, 1.0),
-        "fuel_truck" => (0.5, 1.3, -3.45, 1.0),
-        "cargo_loader" => (0.45, 1.15, 0.65, 1.0),
-        "toilet_truck" => (0.5, 1.25, -2.1, 1.0),
-        "deice_truck" => (0.5, 1.4, -4.2, 1.0),
-        "fire_truck" => (0.55, 1.55, -3.5, 1.0),
-        "ambulance" => (0.45, 1.0, -1.7, 1.0),
+        "fuel_truck" => (0.5, 1.61, -3.18, 1.0),
+        "cargo_loader" => (0.45, 1.31, 1.85, 1.0),
+        "toilet_truck" => (0.5, 1.51, -1.9, 1.0),
+        "deice_truck" => (0.5, 1.71, -3.05, 1.0),
+        "fire_truck" => (0.55, 1.86, -3.25, 1.0),
+        "ambulance" => (0.45, 1.01, -1.25, 1.0),
         "shuttle_van" => (0.45, 0.98, -1.6, 1.0),
         "crew_buggy" => (0.3, 0.62, -0.1, 1.0),
-        "catering_truck" => (0.5, 1.3, -2.9, 1.0),
+        "catering_truck" => (0.5, 1.46, -2.9, 1.0),
         _ => return None,
     })
 }
@@ -909,8 +909,11 @@ pub fn driver(b: &mut SceneBatches, model: &str, pos: Vec3, hdg: f32, bob: f32, 
         return;
     }
     let vx = make_transform(pos + Vec3::new(0.0, bob, 0.0), hdg, 0.0, 0.0, Vec3::ONE);
-    let sx = if rhd { x } else { -x };
+    // the loader's cab faces the rear (+Z): its driver looks backwards
+    let rev = model == "cargo_loader";
+    let sx = if rhd != rev { x } else { -x };
     let hip = Vec3::new(sx, y, z);
+    let vx = if rev { vx * Mat4::from_translation(hip) * Mat4::from_rotation_y(std::f32::consts::PI) * Mat4::from_translation(-hip) } else { vx };
     // seat + wheel
     let mut jw = [0.0; N_JOINTS];
     jw[J_STEER] = steer * 1.2;

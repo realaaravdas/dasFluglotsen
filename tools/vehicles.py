@@ -387,7 +387,15 @@ def cab(m, paint, d, x, zf, depth, y0, y1, gy0, gy1, steps=True, mirrors=True, s
     gy0..gy1 = glazing band. Adds windscreen, side windows, doors seams + handles, mirrors, wipers, steps, lamps, grille."""
     z0, z1 = (zf, zf - d * depth) if d < 0 else (zf, zf + depth)
     lo, hi = (min(z0, z1), max(z0, z1))
-    rbody(m, paint, -x, x, y0, y1, lo, hi, e=e, ch=0.07)
+    # hollow cab: solid lower body (door panels / dash), roof slab and corner pillars leave the glazing band open so
+    # the seated driver (placed by the engine) is visible through the clear glass
+    rbody(m, paint, -x, x, y0, gy0, lo, hi, e=e, ch=0.07)
+    rbody(m, paint, -x, x, gy1, y1, lo, hi, e=e, ch=0.05)
+    for sx in (-1, 1):
+        for zz in (lo + 0.06, hi - 0.06):
+            m.box(paint, (sx * (x - 0.06), (gy0 + gy1) / 2, zz), (0.12, gy1 - gy0 + 0.02, 0.12))
+    m.box(paint, (0, (gy0 + gy1) / 2, hi - 0.03), (2 * x - 0.1, gy1 - gy0 + 0.02, 0.06))      # rear cab wall
+    m.box("dark_plastic", (0, gy0 + 0.02, (lo + hi) / 2), (2 * x - 0.2, 0.02, hi - lo - 0.2))   # dash / floor trim
     zfront = zf
     sgn = -d  # outward normal direction of the front face is  d  (d=-1 -> -z)
     zc = (lo + hi) / 2

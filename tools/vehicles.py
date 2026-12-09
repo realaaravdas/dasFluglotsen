@@ -1021,9 +1021,14 @@ def v_buggy():
     return m
 
 
+_CATERING_BOX = None
+
+
 def v_catering():
     """Catering hi-lift truck (stowed): box on scissor, rear bridge, ~8.0 x 2.5 x 3.4."""
     m = Model("catering_truck")
+    global _CATERING_BOX
+    bx = _CATERING_BOX = Model("catering_box")
     W, Y = "paint_white", "paint_yellow"
     chassis_rails(m, -3.3, 4.0, 0.9, 0.55)
     rbody(m, "paint_grey", -1.2, 1.2, 0.75, 1.1, -3.3, 4.0, e=5, ch=0.05)
@@ -1035,26 +1040,26 @@ def v_catering():
         for (a, b) in (((-1.2, 1.1), (1.8, 1.9)), ((1.8, 1.1), (-1.2, 1.9))):
             m.cyl("steel", (sx * 0.95, a[1], a[0]), (sx * 0.95, b[1], b[0]), 0.06, seg=6)
     # the box (insulated, white with ribs) and its roof
-    rbody(m, W, -1.25, 1.25, 1.95, 3.5, -1.6, 3.9, e=9, ch=0.08)
-    m.box("paint_grey", (0, 3.52, 1.15), (2.2, 0.03, 5.3))
+    rbody(bx, W, -1.25, 1.25, 1.95, 3.5, -1.6, 3.9, e=9, ch=0.08)
+    bx.box("paint_grey", (0, 3.52, 1.15), (2.2, 0.03, 5.3))
     for sx in (-1, 1):
-        m.box(Y, (sx * 1.255, 2.35, 1.15), (0.005, 0.22, 5.4))
-        m.box("dark_plastic", (sx * 1.255, 2.9, 1.15), (0.01, 0.02, 5.4))
+        bx.box(Y, (sx * 1.255, 2.35, 1.15), (0.005, 0.22, 5.4))
+        bx.box("dark_plastic", (sx * 1.255, 2.9, 1.15), (0.01, 0.02, 5.4))
         for z in np.linspace(-1.0, 3.3, 6):
-            m.box("alu", (sx * 1.26, 2.7, z), (0.01, 1.1, 0.025))
-        m.box("steel", (sx * 1.27, 2.55, 3.0), (0.02, 0.9, 0.04))
+            bx.box("alu", (sx * 1.26, 2.7, z), (0.01, 1.1, 0.025))
+        bx.box("steel", (sx * 1.27, 2.55, 3.0), (0.02, 0.9, 0.04))
     # front-end (cab-facing) side of the box: sloped fairing + service door with window
-    m.box("alu", (0, 2.65, 4.0), (2.2, 1.45, 0.06))
-    m.box("glass", (0, 3.0, 4.035), (0.7, 0.55, 0.01))
-    m.box("dark_plastic", (0, 2.65, 4.035), (1.6, 1.25, 0.01)) if False else None
+    bx.box("alu", (0, 2.65, 4.0), (2.2, 1.45, 0.06))
+    bx.box("glass", (0, 3.0, 4.035), (0.7, 0.55, 0.01))
+    bx.box("dark_plastic", (0, 2.65, 4.035), (1.6, 1.25, 0.01)) if False else None
     for sx in (-1, 1):
-        m.cyl("steel", (sx * 1.15, 1.25, 4.0), (sx * 1.15, 1.9, 4.5), 0.04, seg=6)
+        bx.cyl("steel", (sx * 1.15, 1.25, 4.0), (sx * 1.15, 1.9, 4.5), 0.04, seg=6)
     # rear bridge + hand rails
-    m.box("alu", (0, 2.2, 4.4), (2.0, 0.05, 0.9))
-    m.box("rubber_seal", (0, 2.35, 4.88), (2.0, 0.24, 0.1))
-    hrail(m, (-1.0, 2.2, 3.95), (-1.0, 2.2, 4.85), 0.9, 3, "paint_yellow") if False else None
+    bx.box("alu", (0, 2.2, 4.4), (2.0, 0.05, 0.9))
+    bx.box("rubber_seal", (0, 2.35, 4.88), (2.0, 0.24, 0.1))
+    hrail(bx, (-1.0, 2.2, 3.95), (-1.0, 2.2, 4.85), 0.9, 3, "paint_yellow") if False else None
     for sx in (-1, 1):
-        hrail(m, (sx * 1.0, 2.2, 3.95), (sx * 1.0, 2.2, 4.85), 0.9, 3, "paint_yellow", 0.022)
+        hrail(bx, (sx * 1.0, 2.2, 3.95), (sx * 1.0, 2.2, 4.85), 0.9, 3, "paint_yellow", 0.022)
     zs = (-2.7, 1.8, 3.2)
     wheels(m, (-1.1, 1.1), zs, 0.5, 0.42)
     for sx in (-1, 1):
@@ -1488,5 +1493,5 @@ def build_all():
     out.append(build_car("car_taxi", "sedan", "car_paint", taxi=True))
     out += [v_van(), v_box_truck(), v_bus_city(), v_coach()]
     out += [v_tug(), v_stair(), v_pax_bus(), v_bag_tractor(), v_bag_cart(), v_fuel(), v_loader(), v_loader_belt(), v_toilet(), v_deice(),
-            v_fire(), v_ambulance(), v_shuttle(), v_buggy(), v_person(), v_suitcase(), v_catering(), v_gpu(), v_water()]
+            v_fire(), v_ambulance(), v_shuttle(), v_buggy(), v_person(), v_suitcase(), v_catering(), _CATERING_BOX, v_gpu(), v_water()]
     return out

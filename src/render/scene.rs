@@ -3950,7 +3950,7 @@ fn push_ground_vehicle(batches: &mut SceneBatches, v: &crate::sim::ground::Groun
         // inclined conveyor belt reaching the cargo door, with bags riding up it
         let r = v.heading_deg.to_radians();
         let (fx, fz) = (r.sin(), -r.cos());
-        let tilt = -(v.lift_height_m / 2.9) * 17.0;
+        let tilt = (v.lift_height_m / 2.9) * 17.0;
         let belt_c = Vec3::new(pos.x + fx * 4.1, 1.5 + v.lift_height_m * 0.62, pos.z + fz * 4.1);
         push_model(batches, "loader_belt", make_transform(Vec3::new(pos.x + fx * 1.6, 1.45, pos.z + fz * 1.6), v.heading_deg, tilt, 0.0, Vec3::ONE), None, &Pose::STATIC, 0.0);
         let _ = (belt_c, time_s);

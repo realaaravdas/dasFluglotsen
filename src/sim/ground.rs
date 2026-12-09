@@ -798,10 +798,15 @@ pub fn bag_carrying(u: f32) -> bool {
     (0.12..0.58).contains(&u)
 }
 
-/// Where handlers meet the loader belt (world x/z), behind the loader's low end.
+/// Where handlers hand bags to / take bags from the belt's low end (world x/z): beside the loader, level with the belt hinge.
 pub fn bag_foot(loader: &GroundVehicle) -> [f32; 2] {
-    let lr = loader.heading_deg.to_radians();
-    [loader.pos[0] - lr.sin() * 2.6, loader.pos[2] + lr.cos() * 2.6]
+    bag_foot_at([loader.pos[0], loader.pos[2]], loader.heading_deg)
+}
+
+pub fn bag_foot_at(pos: [f32; 2], heading_deg: f32) -> [f32; 2] {
+    let f = unit_fwd(heading_deg);
+    let r = unit_rgt(heading_deg);
+    [pos[0] + f[0] * 2.0 + r[0] * 1.9, pos[1] + f[1] * 2.0 + r[1] * 1.9]
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -962,6 +967,11 @@ pub fn unit_rgt(h: f32) -> [f32; 2] {
     [r.cos(), r.sin()]
 }
 
+/// Distance of the fuel truck's centre line from the aircraft axis.
+pub fn fuel_truck_side(span: f32) -> f32 {
+    (span * 0.27 + 4.2).max(13.5)
+}
+
 /// Where a service vehicle parks relative to a stationary aircraft (world x/z + heading).
 fn work_spot(ac: &Aircraft, kind: GroundVehicleKind) -> ([f32; 2], f32) {
     let f = unit_fwd(ac.heading_deg);
@@ -972,8 +982,8 @@ fn work_spot(ac: &Aircraft, kind: GroundVehicleKind) -> ([f32; 2], f32) {
     let at = |along: f32, side: f32| [ac.pos[0] + f[0] * along + r[0] * side, ac.pos[2] + f[1] * along + r[1] * side];
     match kind {
         GroundVehicleKind::CargoLoader => (at(-l * 0.16, l * 0.048 + 5.4), (h + 270.0) % 360.0),
-        GroundVehicleKind::BaggageTractor => (at(-l * 0.16 + 9.5, l * 0.048 + 12.5), h),
-        GroundVehicleKind::FuelTruck => (at(-l * 0.02, (span * 0.21).max(9.0) + 4.0), (h + 180.0) % 360.0),
+        GroundVehicleKind::BaggageTractor => (at(-l * 0.16 + 9.5, l * 0.048 + 16.5), h),
+        GroundVehicleKind::FuelTruck => (at(-l * 0.02, fuel_truck_side(span)), (h + 180.0) % 360.0),
         GroundVehicleKind::ToiletTruck => (at(-l * 0.36, -(l * 0.05 + 4.8)), (h + 90.0) % 360.0),
         GroundVehicleKind::StairTruck => (at(l * 0.2, -(l * 0.048 + 3.6)), (h + 90.0) % 360.0),
         GroundVehicleKind::PaxBus => (at(l * 0.04, -(l * 0.05 + 12.0)), h),

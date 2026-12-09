@@ -171,8 +171,24 @@ def build_hose_end():
     return m
 
 
+def build_trolley():
+    """Galley trolley (catering): 0.4 x 1.0 x 0.3 cart, long axis along Z, origin on the floor."""
+    m = Model("trolley")
+    m.rbox("alu", (0, 0.55, 0), (0.42, 0.95, 0.30), 0.02)
+    for k in range(4):
+        m.box("paint_white", (0, 0.2 + k * 0.22, 0.0), (0.44, 0.16, 0.32))
+    m.box("paint_blue", (0, 1.0, 0.0), (0.44, 0.03, 0.32))
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            m.box("dark_plastic", (sx * 0.17, 0.04, sz * 0.4), (0.04, 0.08, 0.08)) if False else None
+    return m
+
+
 def build_all():
+    import vehicles
+    cat = vehicles.v_catering()
     return [
+        cat, vehicles._CATERING_BOX, build_trolley(),
         build_worker("worker"),
         build_worker("worker_wand", wands=True),
         build_worker("civ", helmet=False),

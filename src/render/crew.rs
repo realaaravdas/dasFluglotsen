@@ -370,15 +370,23 @@ impl Stand {
     pub fn fuse_r(&self) -> f32 {
         self.l * 0.048
     }
+    /// Fuel port under the starboard wing, outboard of the engine.
     pub fn port(&self) -> Vec3 {
-        let mut p = self.at(-self.l * 0.02, self.span * 0.19);
-        p.y = 1.95;
+        let mut p = self.at(-self.l * 0.02, self.span * 0.27);
+        p.y = 2.0;
         p
     }
+    /// Bonding point on the starboard main-gear leg.
     pub fn bond_pt(&self) -> Vec3 {
-        let mut p = self.at(-self.l * 0.02 - 1.6, self.span * 0.12);
-        p.y = 1.5;
+        let mut p = self.at(self.l * 0.045 + 0.3, self.track() - 0.35);
+        p.y = 0.95;
         p
+    }
+    pub fn bond_stand(&self) -> Vec3 {
+        self.at(self.l * 0.045 + 1.6, self.track() + 1.1)
+    }
+    pub fn truck_side(&self) -> f32 {
+        ground::fuel_truck_side(self.span)
     }
     pub fn track(&self) -> f32 {
         (self.l * 0.092).clamp(2.0, 6.2)
@@ -387,7 +395,7 @@ impl Stand {
         self.at(self.l * 0.045, s * self.track())
     }
     pub fn truck_spot(&self) -> Vec3 {
-        self.at(-self.l * 0.02, (self.span * 0.21).max(9.0) + 4.0)
+        self.at(-self.l * 0.02, self.truck_side())
     }
 }
 
@@ -447,19 +455,36 @@ pub fn fuel_ops(b: &mut SceneBatches, st: &Stand, truck_pos: Vec3, truck_hdg: f3
     let rear = w(-0.5, 5.7);
     let corner_l = w(-2.2, 5.3);
     let mid_l = w(-2.2, 0.0);
-    let reel = tx.transform_point3(Vec3::new(-0.5, 1.45, 4.75));
+    let reel = tx.transform_point3(Vec3::new(-0.5, 1.4, 4.9));
     let breel = tx.transform_point3(Vec3::new(0.95, 1.2, 4.6));
     let port = st.port();
     let bond = st.bond_pt();
-    let gap_side = (st.span * 0.21).max(9.0) + 4.0 - 3.3; // clear of the truck body on the aircraft side
+    let gap_side = st.truck_side() - 3.3; // clear of the truck body on the aircraft side
     let wp = st.at(-st.l * 0.02 + 6.0, gap_side);
-    let bstand = st.at(-st.l * 0.02 - 1.6, st.span * 0.12 + 1.0);
-    let pstand = st.at(-st.l * 0.02 + 0.2, st.span * 0.19 + 0.9);
+    let bstand = st.bond_stand();
+    let pstand = st.at(-st.l * 0.02 + 0.2, st.span * 0.27 + 0.9);
     let hose_col = [0.035, 0.035, 0.04];
     let cable_col = [0.85, 0.72, 0.1];
     let to_aircraft = |p: Vec3, q: Vec3| face(p, q);
 
     let stage = ph.stage;
+    // hose reel drum: hose wrap shrinks as hose is paid out, a bright marker bar shows it spinning
+    let reel_c = tx.transform_point3(Vec3::new(-0.5, 1.7, 4.46));
+    let zdir = tx.transform_vector3(Vec3::Z).normalize();
+    let hose_len_out = match stage {
+        FuelStage::HoseWalk => 2.0 + ph.u * 12.0,
+        FuelStage::Connect | FuelStage::Monitor | FuelStage::DisWalk | FuelStage::Disconnect => 14.0,
+        FuelStage::HoseBack => 14.0 * (1.0 - ph.u),
+        _ => 0.0,
+    };
+    {
+        let wrap = 0.40 - 0.17 * (hose_len_out / 14.0).clamp(0.0, 1.0);
+        tube(b, reel_c - zdir * 0.14, reel_c + zdir * 0.14, wrap, hose_col, 0.8);
+        let a = hose_len_out * 2.4;
+        let (ux, uy) = (a.cos(), a.sin());
+        let dirw = tx.transform_vector3(Vec3::new(ux, uy, 0.0));
+        tube(b, reel_c + zdir * 0.17 + dirw * 0.08, reel_c + zdir * 0.17 + dirw * 0.40, 0.025, [0.95, 0.85, 0.1], 0.5);
+    }
     if matches!(stage, FuelStage::Waiting | FuelStage::Done) {
         return false;
     }
@@ -772,7 +797,7 @@ fn to_gear_dir(st: &Stand, s: f32) -> f32 {
 }
 
 /// Marshaller guiding an aircraft `dist` metres from its stop point; `spot` is where the marshaller stands (facing the aircraft).
-pub fn marshaller(b: &mut SceneBatches, spot: Vec3, face_hdg: f32, dist: f32, t: f32, night: f32) {
+pub fn marshaller(b: &mut SceneBatches, look: &Look, spot: Vec3, face_hdg: f32, dist: f32, t: f32, night: f32) {
     let mut r = Rig::stand(t, 0.3);
     let osc = (t * 5.5).sin();
     if dist > 14.0 {
@@ -799,7 +824,7 @@ pub fn marshaller(b: &mut SceneBatches, spot: Vec3, face_hdg: f32, dist: f32, t:
         r.j[J_ELBL] = 0.1;
         r.j[J_ELBR] = 0.1;
     }
-    figure(b, &MARSHAL, spot, face_hdg, &r, night);
+    figure(b, look, spot, face_hdg, &r, night);
 }
 
 /// Tow bar work. `coupling` goes 0 (bar lying off to the side) to 1 (pinned to the nose gear and tug).
@@ -820,6 +845,24 @@ pub fn towbar(b: &mut SceneBatches, tug_pos: Vec3, tug_hdg: f32, coupling: f32, 
 // ---------------------------------------------------------------------------------------------------------------
 /// (|x|, hip y, hip z, scale) of the driver's seat in each vehicle model.
 fn cab_spec(model: &str) -> Option<(f32, f32, f32, f32)> {
+    // dev: DFL_SEATS=<file> with lines `model x y z scale` overrides the table below without a rebuild
+    static OV: OnceLock<std::collections::HashMap<String, (f32, f32, f32, f32)>> = OnceLock::new();
+    let ov = OV.get_or_init(|| {
+        let mut m = std::collections::HashMap::new();
+        if let Some(txt) = std::env::var("DFL_SEATS").ok().and_then(|p| std::fs::read_to_string(p).ok()) {
+            for l in txt.lines() {
+                let f: Vec<&str> = l.split_whitespace().collect();
+                if f.len() == 5 {
+                    let n = |i: usize| f[i].parse::<f32>().unwrap_or(0.0);
+                    m.insert(f[0].to_string(), (n(1), n(2), n(3), n(4)));
+                }
+            }
+        }
+        m
+    });
+    if let Some(v) = ov.get(model) {
+        return Some(*v);
+    }
     Some(match model {
         "car_sedan" | "car_taxi" => (0.37, 0.50, 0.12, 0.9),
         "car_suv" => (0.38, 0.62, 0.22, 0.9),
@@ -851,6 +894,10 @@ fn cab_spec(model: &str) -> Option<(f32, f32, f32, f32)> {
 pub fn driver(b: &mut SceneBatches, model: &str, pos: Vec3, hdg: f32, bob: f32, look: &Look, steer: f32, rhd: bool, t: f32, seed: f32, night: f32) {
     let Some((x, y, z, s)) = cab_spec(model) else { return };
     if cam_dist(pos) > R_GLASS * 1.3 {
+        return;
+    }
+    if matches!(model, "pax_bus" | "bus_city") {
+        bus_interior(b, model, pos, hdg, bob, look, rhd, t, seed, night);
         return;
     }
     let ok = BUDGET.with(|bb| {
@@ -929,6 +976,22 @@ pub fn sim_crew(b: &mut SceneBatches, sim: &Simulation, t: f32, night: f32) {
     let ac_of = |id: u32| sim.aircraft.iter().find(|a| a.id == id);
     let stand_of = |a: &Aircraft| Stand::new(Vec3::new(a.pos[0], 0.0, a.pos[2]), a.heading_deg, a.aircraft_type.length_m(), a.aircraft_type.wingspan_m());
 
+    showcase(b, t, night);
+    // --- jetbridge operators
+    for jb in &gr.jetbridges {
+        let moving = (jb.extension - jb.target_extension).abs() > 0.001;
+        if !moving && jb.extension < 0.99 {
+            continue;
+        }
+        let f = ground::unit_fwd(jb.heading_deg);
+        let r = ground::unit_rgt(jb.heading_deg);
+        let ext_len = 8.0 + jb.extension * 15.0;
+        let spot = Vec3::new(jb.base_pos[0] + f[0] * (ext_len + 1.0) + r[0] * 3.2, 0.0, jb.base_pos[1] + f[1] * (ext_len + 1.0) + r[1] * 3.2);
+        if cam_dist(spot) < R_DRAW {
+            let hd = face(spot, Vec3::new(jb.base_pos[0] + f[0] * ext_len, 0.0, jb.base_pos[1] + f[1] * ext_len));
+            bridge_operator(b, spot, hd, moving, t, night);
+        }
+    }
     // --- vehicles: drivers, fuelling
     for v in &gr.vehicles {
         let pos = Vec3::new(v.pos[0], 0.0, v.pos[2]);
@@ -983,7 +1046,7 @@ pub fn sim_crew(b: &mut SceneBatches, sim: &Simulation, t: f32, night: f32) {
                         let fw = ground::unit_fwd(g.heading_deg);
                         let l = a.aircraft_type.length_m();
                         let spot = gp + Vec3::new(fw[0], 0.0, fw[1]) * (l * 0.5 + 4.0);
-                        marshaller(b, spot, (g.heading_deg + 180.0) % 360.0, d, t, night);
+                        marshaller(b, &MARSHAL, spot, (g.heading_deg + 180.0) % 360.0, d, t, night);
                     }
                 }
             }
@@ -1006,7 +1069,7 @@ pub fn sim_crew(b: &mut SceneBatches, sim: &Simulation, t: f32, night: f32) {
                 let Some(l) = tr.assigned_aircraft_id.and_then(|id| gr.vehicles.iter().find(|v| v.kind == GroundVehicleKind::CargoLoader && v.assigned_aircraft_id == Some(id))) else { continue };
                 let a = tr.assigned_aircraft_id.and_then(ac_of);
                 let st = a.map(stand_of);
-                let tilt = -(l.lift_height_m / 2.9) * 17.0;
+                let tilt = (l.lift_height_m / 2.9) * 17.0;
                 let (belt, _) = belt_line(Vec3::new(l.pos[0], 0.0, l.pos[2]), l.heading_deg, tilt, st.as_ref());
                 let u = ground::bag_u(p.walk_phase, p.slot);
                 let cart = tr.carts[0];
@@ -1077,7 +1140,7 @@ pub fn gate_stand_ops(b: &mut SceneBatches, st: &Stand, h: u32, t: f32, night: f
     // marshaller guides the aircraft in at the start of the loop, then waits at the nose with the headset on
     if near && t_left > 4.0 {
         if tau < 5.0 {
-            marshaller(b, st.at(l * 0.5 + 6.0, 0.0), (hdg + 180.0) % 360.0, (5.0 - tau) * 3.0, t, night);
+            marshaller(b, &MARSHAL, st.at(l * 0.5 + 6.0, 0.0), (hdg + 180.0) % 360.0, (5.0 - tau) * 3.0, t, night);
         } else {
             let rig = Rig::stand(t, h as f32);
             figure(b, &RAMP, st.at(l * 0.5 + 5.0, 3.5), (hdg + 200.0) % 360.0, &rig, night);
@@ -1097,10 +1160,10 @@ pub fn gate_stand_ops(b: &mut SceneBatches, st: &Stand, h: u32, t: f32, night: f
         let loader_pos = st.at(-l * 0.16, l * 0.048 + 5.4);
         let lh = (hdg + 270.0) % 360.0;
         push_veh_model(b, "cargo_loader", loader_pos, lh);
-        let tilt = -15.0;
+        let tilt = 15.0;
         let (belt, belt_xf) = belt_line(loader_pos, lh, tilt, Some(st));
         crate::render::scene::push_model(b, "loader_belt", belt_xf, None, &crate::render::scene::Pose::STATIC, 0.0);
-        let tractor = st.at(-l * 0.16 + 9.5, l * 0.048 + 12.5);
+        let tractor = st.at(-l * 0.16 + 9.5, l * 0.048 + 16.5);
         push_veh_model(b, "bag_tractor", tractor, hdg);
         let cap = if l > 55.0 { 36 } else { 22 };
         let unl = ground::unloading(t_left);
@@ -1134,7 +1197,8 @@ pub fn gate_stand_ops(b: &mut SceneBatches, st: &Stand, h: u32, t: f32, night: f
             driver(b, "cargo_loader", loader_pos, lh, 0.0, &LOADER, 0.0, rhd, t, h as f32 + 4.0, night);
             if t_left > 8.0 && t_left < 67.0 {
                 let cart_pt = tractor - f * 3.9 - st.r * 1.6;
-                let foot = loader_pos - Vec3::new(lh.to_radians().sin(), 0.0, -lh.to_radians().cos()) * 2.6;
+                let fp = ground::bag_foot_at([loader_pos.x, loader_pos.z], lh);
+                let foot = Vec3::new(fp[0], 0.0, fp[1]);
                 let cart_top = cart_pt + st.r * 1.0 + Vec3::new(0.0, 1.1, 0.0);
                 for k in 0..2u8 {
                     let u = ground::bag_u(tau, k);
@@ -1169,14 +1233,23 @@ pub fn gate_stand_ops(b: &mut SceneBatches, st: &Stand, h: u32, t: f32, night: f
             }
         }
     }
-    // catering truck at the forward left door, caterer carrying a trolley load across
+    // catering truck at the forward left door: box lifts to the sill, trolleys go across the bridge
     if h % 4 == 2 {
-        let cp = st.at(l * 0.2, -(l * 0.048 + 4.6));
-        let ch = (hdg + 90.0) % 360.0;
-        push_veh_model(b, "catering_truck", cp, ch);
-        if near {
-            driver(b, "catering_truck", cp, ch, 0.0, &CATERING, 0.0, rhd, t, h as f32 + 8.0, night);
-        }
+        let lift = sm((tau - 8.0) / 4.0) * (1.0 - sm((tau - 40.0) / 4.0));
+        let u = ((tau * 0.14) % 1.0).clamp(0.0, 1.0);
+        catering(b, st, lift, u, t, rhd, night);
+    }
+    // cleaner emptying bags from the aft door after the cabin is cleared
+    if near && (h >> 3) % 2 == 0 && t_left > 8.0 && t_left < 44.0 {
+        cleaner(b, st, (tau * 0.07) % 1.0, t, night);
+    }
+    // bridge operator: guides the bridge in at the start of the turnaround and out again before pushback
+    if near && l > 30.0 {
+        let diam = (l * 0.095).clamp(1.6, 7.2);
+        let door = st.at(l * 0.27, -(diam * 0.5 + 0.35));
+        let spot = door - st.r * 4.2 + st.f * 1.5;
+        let moving = tau < 6.0 || (t_left < 10.0 && t_left > 1.0);
+        bridge_operator(b, spot, face(spot, door), moving, t, night);
     }
 }
 
@@ -1187,4 +1260,187 @@ pub fn near_cam(p: Vec3, r: f32) -> bool {
 
 pub fn road_driver(b: &mut SceneBatches, model: &str, pos: Vec3, hdg: f32, bob: f32, t: f32, seed: u32, rhd: bool, night: f32) {
     driver(b, model, pos, hdg, bob, &civ_look(seed), 0.0, rhd, t, seed as f32 * 0.37, night);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+//  bus interiors: the bus bodies are solid, so the windows get painted-on seats, passengers and a driver that sit
+//  just outside the (clear) glass; seen through the windows they read as a lit interior.
+// ---------------------------------------------------------------------------------------------------------------
+fn decal(b: &mut SceneBatches, vx: &Mat4, local: Vec3, size: Vec3, col: [f32; 3], emissive: f32) {
+    let m = *vx * Mat4::from_translation(local) * Mat4::from_scale(size);
+    b.push(MeshKind::Box, inst(m, col, 1.0, [col[0], col[1], col[2]], emissive, 0.8, 0.0, 0.0, false), false);
+}
+
+fn person_decal(b: &mut SceneBatches, vx: &Mat4, x: f32, y: f32, z: f32, sx: f32, seed: u32, standing: bool) {
+    let shirt = civ_look(seed).vest;
+    let skin = [0.80, 0.62, 0.50];
+    let hair = [0.12, 0.09, 0.07];
+    let o = sx * 0.004;
+    let tall = if standing { 0.95 } else { 0.55 };
+    decal(b, vx, Vec3::new(x + o, y, z), Vec3::new(0.012, tall, 0.42), shirt, 0.0);
+    decal(b, vx, Vec3::new(x + o * 2.0, y + tall * 0.5 + 0.16, z), Vec3::new(0.012, 0.26, 0.2), skin, 0.0);
+    decal(b, vx, Vec3::new(x + o * 3.0, y + tall * 0.5 + 0.27, z), Vec3::new(0.012, 0.09, 0.21), hair, 0.0);
+}
+
+pub fn bus_interior(b: &mut SceneBatches, model: &str, pos: Vec3, hdg: f32, bob: f32, look: &Look, rhd: bool, t: f32, seed: f32, night: f32) {
+    let vx = make_transform(pos + Vec3::new(0.0, bob, 0.0), hdg, 0.0, 0.0, Vec3::ONE);
+    let _ = (t, night);
+    let seed_u = seed.to_bits() ^ 0x9e37;
+    // (side x, z positions, y centre, height, width) of window bays
+    let (xw, y0, y1, wz, left, right): (f32, f32, f32, f32, Vec<f32>, Vec<f32>) = if model == "pax_bus" {
+        (1.426, 1.62, 2.68, 1.3, vec![-4.4, -3.0, -1.6, 3.6, 5.0], vec![-4.4, -3.0, -1.6, 3.6, 5.0])
+    } else {
+        (1.296, 1.45, 2.85, 1.05, vec![-4.6, -3.45, -2.3, -1.15, 0.0, 1.15, 2.4, 3.55, 4.7], vec![-2.5, -1.35, 2.4, 3.55, 4.7])
+    };
+    let yc = (y0 + y1) * 0.5;
+    let h = y1 - y0;
+    for (sx, zs) in [(-1.0f32, &left), (1.0, &right)] {
+        for (k, &z) in zs.iter().enumerate() {
+            let x = sx * xw;
+            // lit back wall + ceiling strip + seat back
+            decal(b, &vx, Vec3::new(x, yc, z), Vec3::new(0.01, h * 0.96, wz * 0.96), [0.16, 0.17, 0.20], 0.0);
+            decal(b, &vx, Vec3::new(x + sx * 0.003, y1 - 0.07, z), Vec3::new(0.01, 0.1, wz * 0.96), [0.85, 0.88, 0.95], 0.6);
+            decal(b, &vx, Vec3::new(x + sx * 0.004, y0 + 0.2, z), Vec3::new(0.01, 0.34, wz * 0.9), [0.14, 0.2, 0.36], 0.0);
+            let hsh = hash_u(seed_u.wrapping_add(k as u32 * 31 + if sx > 0.0 { 7 } else { 0 }));
+            if hsh % 5 != 0 {
+                person_decal(b, &vx, x, y0 + 0.5, z + ((hsh >> 4) % 5) as f32 * 0.07 - 0.14, sx, hsh >> 8, false);
+            }
+            if hsh % 7 == 1 && wz > 1.2 {
+                person_decal(b, &vx, x, y0 + 0.55, z + 0.5, sx, hsh >> 12, false);
+            }
+        }
+    }
+    // driver at the windscreen, hands on the wheel
+    let (zf, xd, yd) = if model == "pax_bus" { (-5.745, 0.8, 1.95) } else { (-6.02, 0.8, 1.85) };
+    let dx = if rhd { xd } else { -xd };
+    person_decal_front(b, &vx, dx, yd, zf, look.vest);
+}
+
+fn person_decal_front(b: &mut SceneBatches, vx: &Mat4, x: f32, y: f32, z: f32, shirt: [f32; 3]) {
+    decal(b, vx, Vec3::new(x, y, z), Vec3::new(0.52, 0.62, 0.012), shirt, 0.0);
+    decal(b, vx, Vec3::new(x, y + 0.45, z - 0.003), Vec3::new(0.22, 0.27, 0.012), [0.80, 0.62, 0.50], 0.0);
+    decal(b, vx, Vec3::new(x, y + 0.6, z - 0.004), Vec3::new(0.23, 0.1, 0.012), [0.12, 0.09, 0.07], 0.0);
+    decal(b, vx, Vec3::new(x, y - 0.1, z - 0.006), Vec3::new(0.44, 0.05, 0.02), [0.05, 0.05, 0.06], 0.0);
+}
+
+fn hash_u(mut x: u32) -> u32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846ca68b);
+    x ^ (x >> 16)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+//  jetbridge operator, catering, cleaning
+// ---------------------------------------------------------------------------------------------------------------
+/// Bridge operator beside the door: guides the bridge in / out with beckoning arms, otherwise stands by with a radio.
+pub fn bridge_operator(b: &mut SceneBatches, spot: Vec3, face_hdg: f32, moving: bool, t: f32, night: f32) {
+    if moving {
+        marshaller(b, &RAMP, spot, face_hdg, 20.0, t, night);
+    } else {
+        let mut rig = Rig::stand(t, 3.3);
+        rig.reach(1, Vec3::new(0.12, 1.3, -0.2)); // radio at the shoulder
+        figure(b, &RAMP, spot, face_hdg, &rig, night);
+    }
+}
+
+/// Catering truck with raised box at the forward-left door, a caterer guiding galley trolleys across the bridge.
+/// `lift` 0..1 box height, `u` 0..1 trolley cycle.
+pub fn catering(b: &mut SceneBatches, st: &Stand, lift: f32, u: f32, t: f32, rhd: bool, night: f32) {
+    let l = st.l;
+    let cp = st.at(l * 0.2, -(st.fuse_r() + 5.3));
+    let ch = (st.hdg + 270.0) % 360.0; // rear (+z, the bridge end) faces the aircraft
+    push_veh_model(b, "catering_truck", cp, ch);
+    let rise = lift * 1.15;
+    let tx = make_transform(cp, ch, 0.0, 0.0, Vec3::ONE);
+    crate::render::scene::push_model(b, "catering_box", tx * Mat4::from_translation(Vec3::new(0.0, rise, 0.0)), None, &crate::render::scene::Pose::STATIC, night);
+    if rise > 0.05 {
+        for sx in [-0.95f32, 0.95] {
+            tube(b, tx.transform_point3(Vec3::new(sx, 1.1, 1.3)), tx.transform_point3(Vec3::new(sx, 1.95 + rise, 1.3)), 0.06, [0.6, 0.62, 0.66], 0.4);
+        }
+    }
+    if cam_dist(cp) > R_DRAW {
+        return;
+    }
+    driver(b, "catering_truck", cp, ch, 0.0, &CATERING, 0.0, rhd, t, st.l, night);
+    if lift > 0.95 {
+        // trolley rolls from the box over the bridge into the aircraft door; caterer steadies it
+        let z = 4.05 + u * 1.0;
+        let floor = 2.28 + rise;
+        if u < 0.92 {
+            let tw = tx.transform_point3(Vec3::new(0.0, floor, z));
+            push_rigged(b, "trolley", make_transform(tw, ch + 90.0, 0.0, 0.0, Vec3::ONE), &[0.0; N_JOINTS], &CATERING, None, night);
+        }
+        let wpos = tx.transform_point3(Vec3::new(0.75, floor, 4.35));
+        let mut rig = Rig::stand(t, 5.0);
+        let tz = tx.transform_point3(Vec3::new(0.0, floor + 0.95, z));
+        let hdg = face(wpos, tz);
+        let tl = to_local(wpos, hdg, tz);
+        rig.reach(1, tl + Vec3::new(0.1, 0.0, 0.0));
+        rig.reach(-1, tl + Vec3::new(-0.1, 0.0, 0.0));
+        figure(b, &CATERING, wpos, hdg, &rig, night);
+    }
+}
+
+/// Cleaner carrying a rubbish bag from the aft door to a bin cart and back (cycle position `u` 0..1).
+pub fn cleaner(b: &mut SceneBatches, st: &Stand, u: f32, t: f32, night: f32) {
+    let door = st.at(-st.l * 0.33, -(st.fuse_r() + 0.9));
+    let bin = st.at(-st.l * 0.33 - 6.5, -(st.fuse_r() + 3.2));
+    push_veh_model(b, "bag_cart", bin + (door - bin).normalize_or_zero() * 0.0 + Vec3::new(0.0, 0.0, 0.0) * 0.0 + st.f * -2.0, st.hdg + 90.0);
+    let (pos, hdg, rig, carrying): (Vec3, f32, Rig, bool) = if u < 0.5 {
+        let (p, h, d) = Path::new(vec![door, bin]).at(sm(u / 0.5));
+        let mut r = walk_rig(d, 0.9);
+        r.reach(1, Vec3::new(0.18, 0.55, -0.25));
+        (p, h, r, true)
+    } else if u < 0.58 {
+        let mut r = Rig::stand(t, 1.5);
+        r.j[J_TORSO] = 0.3;
+        (bin, face(bin, bin - st.f * 2.0), r, false)
+    } else {
+        let (p, h, d) = Path::new(vec![bin, door]).at(sm((u - 0.58) / 0.42));
+        (p, h, walk_rig(d, 0.9), false)
+    };
+    if let Some(xf) = figure(b, &CLEANER, pos, hdg, &rig, night) {
+        if carrying {
+            let hp = hand_pos(xf, &rig, 1) - Vec3::new(0.0, 0.18, 0.0);
+            b.push(MeshKind::ChamferBox, inst(make_transform(hp, hdg, 0.0, 0.0, Vec3::new(0.34, 0.42, 0.3)), [0.04, 0.04, 0.05], 1.0, [0.0; 3], 0.0, 0.5, 0.0, 0.0, false), false);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+//  dev showcase: DFL_CREW_SHOW=<x>,<z> lines up every vehicle with its driver at that spot (cars in a second row)
+// ---------------------------------------------------------------------------------------------------------------
+pub fn showcase(b: &mut SceneBatches, t: f32, night: f32) {
+    let Some(v) = std::env::var("DFL_CREW_SHOW").ok().map(|s| s.split(',').filter_map(|x| x.trim().parse::<f32>().ok()).collect::<Vec<_>>()) else { return };
+    if v.len() < 2 {
+        return;
+    }
+    let heavy = ["tug", "stair_truck", "pax_bus", "bag_tractor", "fuel_truck", "cargo_loader", "toilet_truck", "deice_truck", "fire_truck", "ambulance", "shuttle_van", "crew_buggy", "catering_truck"];
+    let cars = ["car_sedan", "car_suv", "car_hatch", "car_taxi", "van_delivery", "truck_box", "bus_city"];
+    for (row, list, gap) in [(0.0f32, &heavy[..], 9.0f32), (16.0, &cars[..], 8.0)] {
+        for (i, m) in list.iter().enumerate() {
+            let pos = Vec3::new(v[0] + i as f32 * gap, 0.0, v[1] + row);
+            let car = row > 0.0;
+            if car {
+                let paint = [0.7, 0.1, 0.1];
+                let lv = crate::render::scene::Livery { primary: paint, secondary: paint, tail: paint, pattern: 0 };
+                set_glass_clear(true);
+                crate::render::scene::push_model(b, m, make_transform(pos, 0.0, 0.0, 0.0, Vec3::ONE), Some(&lv), &crate::render::scene::Pose::STATIC, night);
+                set_glass_clear(false);
+                driver(b, m, pos, 0.0, 0.0, &civ_look(i as u32 + 2), 0.0, false, t, i as f32, night);
+            } else {
+                push_veh_model(b, m, pos, 0.0);
+                if *m == "catering_truck" {
+                    crate::render::scene::push_model(b, "catering_box", make_transform(pos, 0.0, 0.0, 0.0, Vec3::ONE), None, &crate::render::scene::Pose::STATIC, night);
+                }
+                let look = match *m {
+                    "pax_bus" | "shuttle_van" => civ_look(3),
+                    _ => RAMP,
+                };
+                driver(b, m, pos, 0.0, 0.0, &look, 0.0, false, t, i as f32, night);
+            }
+        }
+    }
 }

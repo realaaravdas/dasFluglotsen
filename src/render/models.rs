@@ -210,7 +210,7 @@ mod tests {
     #[test]
     fn authored_models_load() {
         let lib = super::lib();
-        for n in ["A320", "B737", "B777", "B787", "A350", "A380", "B747F", "MD11F", "E190", "C172", "tug", "stair_truck", "pax_bus", "bag_tractor", "bag_cart", "fuel_truck", "cargo_loader", "loader_belt", "toilet_truck", "deice_truck", "fire_truck", "ambulance", "shuttle_van", "crew_buggy", "worker", "worker_wand", "civ", "cab_rig", "hose_end"] {
+        for n in ["A320", "B737", "B777", "B787", "A350", "A380", "B747F", "MD11F", "E190", "C172", "tug", "stair_truck", "pax_bus", "bag_tractor", "bag_cart", "fuel_truck", "cargo_loader", "loader_belt", "toilet_truck", "deice_truck", "fire_truck", "ambulance", "shuttle_van", "crew_buggy", "worker", "worker_wand", "civ", "cab_rig", "hose_end", "catering_truck", "catering_box"] {
             let m = lib.models.get(n).unwrap_or_else(|| panic!("missing model {n}"));
             assert!(m.parts.iter().map(|p| p.mesh.indices.len()).sum::<usize>() > 300, "{n} too small");
         }

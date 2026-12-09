@@ -1635,6 +1635,9 @@ fn tracked_text(
     color: Color32,
     max_w: f32,
 ) {
+    // shrink the face if the settled (tight) line would not fit
+    let est = text.chars().count() as f32 * size * 0.62;
+    let size = if est > max_w { size * max_w / est } else { size };
     let font = FontId::proportional(size);
     let galleys: Vec<_> = text
         .chars()

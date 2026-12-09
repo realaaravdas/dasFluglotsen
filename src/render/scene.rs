@@ -74,6 +74,7 @@ impl SceneBatches {
 
 pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
     batches.clear();
+    crate::render::crew::begin_frame(sim);
     let ap = sim.current_airport();
     let night = sim.env.night_factor;
     let snow = sim.state.weather == WeatherType::Snow;
@@ -834,49 +835,12 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
         }
     }
 
-    // 11. People (Passengers, Marshals, Tempelhof Joggers & Kite Flyers)
+    // 11. People (Passengers, Marshals, Tempelhof Joggers & Kite Flyers). Everybody except kite flyers is an articulated
+    // worker drawn by `crew::sim_crew` together with the seated drivers, fuelling and baggage choreography.
+    crate::render::crew::sim_crew(batches, sim, time_s, night);
     for p in &sim.ground.people {
         if !p.active {
             continue;
-        }
-        let bob = (p.walk_phase.sin()).abs() * 0.18;
-        batches.push(
-            MeshKind::Cylinder,
-            inst(
-                make_transform(Vec3::new(p.pos[0], 0.95 + bob, p.pos[2]), p.heading_deg, 0.0, 0.0, Vec3::new(0.55, 1.35, 0.45)),
-                p.shirt_rgb,
-                1.0,
-                [0.0, 0.0, 0.0],
-                0.0,
-                0.8,
-                0.0,
-                0.0,
-                false,
-            ),
-            false,
-        );
-        batches.push(
-            MeshKind::Dome,
-            inst(
-                make_transform(Vec3::new(p.pos[0], 1.78 + bob, p.pos[2]), 0.0, 0.0, 0.0, Vec3::new(0.45, 0.48, 0.45)),
-                [0.88, 0.72, 0.60],
-                1.0,
-                [0.0, 0.0, 0.0],
-                0.0,
-                0.7,
-                0.0,
-                0.0,
-                false,
-            ),
-            false,
-        );
-        if p.carrying {
-            let r = p.heading_deg.to_radians();
-            batches.push(
-                MeshKind::ChamferBox,
-                inst(make_transform(Vec3::new(p.pos[0] + r.sin() * 0.45, 0.95 + bob, p.pos[2] - r.cos() * 0.45), p.heading_deg, 0.0, 0.0, Vec3::new(0.62, 0.42, 0.34)), [0.12, 0.13, 0.16], 1.0, [0.0, 0.0, 0.0], 0.0, 0.55, 0.05, 0.0, false),
-                false,
-            );
         }
         if p.role == PersonRole::KiteFlyer {
             let kx = p.pos[0] + (time_s * 1.4 + p.id as f32).sin() * 6.0;
@@ -3989,43 +3953,12 @@ fn push_ground_vehicle(batches: &mut SceneBatches, v: &crate::sim::ground::Groun
         let tilt = -(v.lift_height_m / 2.9) * 17.0;
         let belt_c = Vec3::new(pos.x + fx * 4.1, 1.5 + v.lift_height_m * 0.62, pos.z + fz * 4.1);
         push_model(batches, "loader_belt", make_transform(Vec3::new(pos.x + fx * 1.6, 1.45, pos.z + fz * 1.6), v.heading_deg, tilt, 0.0, Vec3::ONE), None, &Pose::STATIC, 0.0);
-        if v.job == VehJob::Working {
-            for k in 0..3 {
-                let t = ((time_s * 0.28 + k as f32 / 3.0 + v.id as f32 * 0.13).fract()) * 2.0 - 1.0;
-                let bp = belt_c + Vec3::new(fx * t * 2.6, t * 2.6 * (tilt.abs().to_radians().tan()) + 0.3, fz * t * 2.6);
-                batches.push(
-                    MeshKind::ChamferBox,
-                    inst(make_transform(bp, v.heading_deg + k as f32 * 20.0, 0.0, 0.0, Vec3::new(0.7, 0.42, 0.5)), [[0.1, 0.1, 0.12], [0.6, 0.12, 0.1], [0.18, 0.28, 0.5]][k % 3], 1.0, [0.0, 0.0, 0.0], 0.0, 0.55, 0.05, 0.0, false),
-                    false,
-                );
-            }
-        }
-    }
-    if v.kind == GroundVehicleKind::PushbackTug && matches!(v.job, VehJob::Coupling | VehJob::Pushing | VehJob::Releasing) {
-        let r = (v.heading_deg + 180.0).to_radians();
-        let (fx, fz) = (r.sin(), -r.cos());
-        batches.push(
-            MeshKind::Box,
-            inst(make_transform(pos + Vec3::new(fx * 3.4, 0.55, fz * 3.4), v.heading_deg + 180.0, 0.0, 0.0, Vec3::new(0.16, 0.14, 4.4)), [0.82, 0.12, 0.10], 1.0, [0.0, 0.0, 0.0], 0.0, 0.4, 0.5, 0.0, false),
-            false,
-        );
+        let _ = (belt_c, time_s);
     }
     if v.kind == GroundVehicleKind::CrewBuggy {
         // seated driver + passenger and a little roof canopy
         let r = v.heading_deg.to_radians();
-        for (i, sx) in [-0.38_f32, 0.38].iter().enumerate() {
-            let p = pos + Vec3::new(r.cos() * sx + r.sin() * 0.1, 1.15, r.sin() * sx - r.cos() * 0.1);
-            batches.push(
-                MeshKind::Cylinder,
-                inst(make_transform(p, v.heading_deg, 0.0, 0.0, Vec3::new(0.46, 0.7, 0.36)), if i == 0 { [0.96, 0.82, 0.12] } else { [0.18, 0.34, 0.62] }, 1.0, [0.0, 0.0, 0.0], 0.0, 0.8, 0.0, 0.0, false),
-                false,
-            );
-            batches.push(
-                MeshKind::Dome,
-                inst(make_transform(p + Vec3::new(0.0, 0.55, 0.0), 0.0, 0.0, 0.0, Vec3::new(0.32, 0.34, 0.32)), [0.86, 0.68, 0.56], 1.0, [0.0, 0.0, 0.0], 0.0, 0.7, 0.0, 0.0, false),
-                false,
-            );
-        }
+        let _ = r;
         batches.push(
             MeshKind::Box,
             inst(make_transform(pos + Vec3::new(0.0, 2.05, 0.0), v.heading_deg, 0.0, 0.0, Vec3::new(1.5, 0.07, 2.2)), [0.92, 0.93, 0.95], 1.0, [0.0, 0.0, 0.0], 0.0, 0.4, 0.2, 0.0, false),
@@ -4955,77 +4888,10 @@ fn push_gate_fleet(batches: &mut SceneBatches, ap: &AirportDef, sim: &Simulation
         push_dock_bridge(batches, ap, ac.pos, g.heading_deg, l, night);
         count += 1;
 
-        // --- ground crew around the parked aircraft ---
-        let r = crate::sim::ground::unit_rgt(g.heading_deg);
-        let at = |along: f32, side: f32| Vec3::new(ac.pos[0] + f[0] * along + r[0] * side, 0.0, ac.pos[2] + f[1] * along + r[1] * side);
-        let diam = (l * 0.095).clamp(1.6, 7.2);
-        // wheel chocks and cones
-        for &sx in &[-1.0_f32, 1.0] {
-            let c = at(l * 0.0, sx * 2.6);
-            batches.push(MeshKind::Box, inst(make_transform(c + Vec3::new(0.0, 0.12, 0.0), g.heading_deg, 0.0, 0.0, Vec3::new(0.25, 0.24, 0.7)), [0.95, 0.75, 0.1], 1.0, [0.0, 0.0, 0.0], 0.0, 0.7, 0.0, 0.0, false), false);
-        }
-        for (a, sd) in [(l * 0.5 + 2.5, 3.0), (-l * 0.5 - 2.0, 0.0), (-l * 0.03, ac.aircraft_type.wingspan_m() * 0.5 + 1.5), (-l * 0.03, -ac.aircraft_type.wingspan_m() * 0.5 - 1.5)] {
-            let c = at(a, sd);
-            batches.push(MeshKind::Cone, inst(make_transform(c + Vec3::new(0.0, 0.35, 0.0), 0.0, 0.0, 0.0, Vec3::new(0.32, 0.7, 0.32)), [1.0, 0.38, 0.06], 1.0, [0.0, 0.0, 0.0], 0.0, 0.6, 0.0, 0.0, false), false);
-        }
-        // pushback tug waiting, wing-walker headset man beside it
-        if h % 5 == 0 {
-            let t = at(l * 0.5 + 4.2, 0.0);
-            push_veh_model(batches, "tug", t, g.heading_deg + 180.0);
-            let tb = at(l * 0.5 + 0.6, 0.0);
-            batches.push(MeshKind::Box, inst(make_transform(tb + Vec3::new(0.0, 0.55, 0.0), g.heading_deg + 180.0, 0.0, 0.0, Vec3::new(0.16, 0.14, 3.6)), [0.82, 0.12, 0.10], 1.0, [0.0, 0.0, 0.0], 0.0, 0.4, 0.5, 0.0, false), false);
-            push_person(batches, at(l * 0.5 + 1.0, 3.2), g.heading_deg, [0.95, 0.45, 0.08], 0.0, false);
-        }
-        // starboard hold: belt loader + bag cart train + two loaders shuttling suitcases
-        if h % 3 != 0 {
-            let loader_pos = at(-l * 0.16, l * 0.048 + 5.4);
-            let lh = (g.heading_deg + 270.0) % 360.0;
-            push_veh_model(batches, "cargo_loader", loader_pos, lh);
-            let lr = lh.to_radians();
-            let (lfx, lfz) = (lr.sin(), -lr.cos());
-            let belt_c = loader_pos + Vec3::new(lfx * 4.0, 2.2, lfz * 4.0);
-            push_model(batches, "loader_belt", make_transform(loader_pos + Vec3::new(lfx * 1.6, 1.45, lfz * 1.6), lh, -15.0, 0.0, Vec3::ONE), None, &Pose::STATIC, 0.0);
-            let _ = belt_c;
-            let cart_dir_h = g.heading_deg;
-            let tractor = at(-l * 0.16 + 9.5, l * 0.048 + 12.5);
-            push_veh_model(batches, "bag_tractor", tractor, cart_dir_h);
-            for c in 1..=3 {
-                let cp = tractor - Vec3::new(f[0], 0.0, f[1]) * (c as f32 * 3.9);
-                push_veh_model(batches, "bag_cart", cp, cart_dir_h);
-                for k in 0..(8 - c as i32 * 2).max(2) {
-                    let lx = ((k % 2) as f32 - 0.5) * 0.85;
-                    let lz = (((k / 2) % 2) as f32 - 0.5) * 1.1;
-                    let pal = [[0.1, 0.11, 0.13], [0.62, 0.12, 0.1], [0.16, 0.26, 0.48], [0.3, 0.3, 0.33]];
-                    batches.push(MeshKind::ChamferBox, inst(make_transform(cp + Vec3::new(r[0] * lx + f[0] * lz, 1.2 + (k / 4) as f32 * 0.46, r[1] * lx + f[1] * lz), (k * 37) as f32 % 20.0, 0.0, 0.0, Vec3::new(0.72, 0.44, 0.52)), pal[(k as usize + c as usize + h as usize) % 4], 1.0, [0.0, 0.0, 0.0], 0.0, 0.55, 0.05, 0.0, false), false);
-                }
-            }
-            // two handlers: cart -> belt cycle, phase-shifted
-            let cart_pt = tractor - Vec3::new(f[0], 0.0, f[1]) * 3.9 - Vec3::new(r[0], 0.0, r[1]) * 1.6;
-            let foot = loader_pos + Vec3::new(lfx * -2.8, 0.0, lfz * -2.8);
-            for k in 0..2 {
-                let u = ((time_s / 8.0) + k as f32 * 0.5 + (h % 97) as f32 * 0.01).fract();
-                let (from, to, sf) = if u < 0.12 {
-                    (cart_pt, cart_pt, 0.0)
-                } else if u < 0.52 {
-                    (cart_pt, foot, (u - 0.12) / 0.40)
-                } else if u < 0.62 {
-                    (foot, foot, 1.0)
-                } else {
-                    (foot, cart_pt, (u - 0.62) / 0.38)
-                };
-                let e = sf * sf * (3.0 - 2.0 * sf);
-                let pp = from + (to - from) * e;
-                let hd = (to.x - from.x).atan2(-(to.z - from.z)).to_degrees();
-                let moving = (u >= 0.12 && u < 0.52) || u >= 0.62;
-                push_person(batches, pp, hd, [0.96, 0.82, 0.12], if moving { (time_s * 7.0).sin().abs() * 0.12 } else { 0.0 }, u >= 0.12 && u < 0.58);
-            }
-        }
-        // fuel truck under the starboard wing
-        if h % 4 == 1 {
-            let ft = at(-l * 0.02, (ac.aircraft_type.wingspan_m() * 0.2).max(9.0) + 4.0);
-            push_veh_model(batches, "fuel_truck", ft, (g.heading_deg + 180.0) % 360.0);
-        }
-        let _ = diam;
+        // --- ground crew around the parked aircraft: chocks, marshaller, loader belt + handlers, fuelling, drivers ---
+        let rhd = ap.icao.starts_with("EG") || ap.icao.starts_with("VI") || ap.icao.starts_with("VA") || ap.icao.starts_with("VH");
+        let stand = crate::render::crew::Stand::new(Vec3::new(ac.pos[0], 0.0, ac.pos[2]), g.heading_deg, l, ac.aircraft_type.wingspan_m());
+        crate::render::crew::gate_stand_ops(batches, &stand, h, time_s, night, rhd);
     }
 }
 
@@ -5160,7 +5026,7 @@ impl Pose {
     }
 }
 
-fn push_model(batches: &mut SceneBatches, name: &str, xf: Mat4, livery: Option<&Livery>, pose: &Pose, night: f32) -> bool {
+pub(crate) fn push_model(batches: &mut SceneBatches, name: &str, xf: Mat4, livery: Option<&Livery>, pose: &Pose, night: f32) -> bool {
     use crate::render::models::Ch;
     let Some(md) = crate::render::models::get(name) else { return false };
     for part in &md.parts {
@@ -5176,6 +5042,7 @@ fn push_model(batches: &mut SceneBatches, name: &str, xf: Mat4, livery: Option<&
                 Ch::Yaw => pose.yaw,
                 Ch::Spoiler => pose.spoiler,
                 Ch::Spin => pose.spin,
+                Ch::Joint(_) => 0.0,
             };
             let angle = match a.ch {
                 Ch::Gear => a.k * (1.0 - pose.gear),
@@ -5229,20 +5096,24 @@ fn push_model(batches: &mut SceneBatches, name: &str, xf: Mat4, livery: Option<&
             rough = 0.03;
             metal = 0.9;
         }
+        let clear = part.slot == "glass" && crate::render::crew::glass_clear_at(&xf);
         let item = InstanceRaw {
             model: xf.to_cols_array_2d(),
-            base_color_alpha: [base[0], base[1], base[2], 1.0],
+            base_color_alpha: [base[0], base[1], base[2], if clear { 0.22 } else { 1.0 }],
             emissive_rgb_str: [emissive[0], emissive[1], emissive[2], estr],
             material_params: [rough, metal, 0.0, 0.0],
             tex_params: [layer as f32, 1.0, 1.0, blend],
         };
-        batches.push_idx(part.kind, item, false);
+        batches.push_idx(part.kind, item, clear);
     }
     true
 }
 
-fn push_veh_model(batches: &mut SceneBatches, name: &str, pos: Vec3, heading_deg: f32) -> bool {
-    push_model(batches, name, make_transform(pos, heading_deg, 0.0, 0.0, Vec3::ONE), None, &Pose::STATIC, 0.0)
+pub(crate) fn push_veh_model(batches: &mut SceneBatches, name: &str, pos: Vec3, heading_deg: f32) -> bool {
+    crate::render::crew::set_glass_clear(true);
+    let r = push_model(batches, name, make_transform(pos, heading_deg, 0.0, 0.0, Vec3::ONE), None, &Pose::STATIC, 0.0);
+    crate::render::crew::set_glass_clear(false);
+    r
 }
 
 fn livery_for(ac: &Aircraft) -> Livery {
@@ -5303,7 +5174,13 @@ fn push_road_traffic(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, n
             let paint = if kind == "car_taxi" { [0.95, 0.74, 0.08] } else if kind == "bus_city" { [0.12, 0.38, 0.74] } else { PAINT[(h as usize >> 12) % PAINT.len()] };
             let lv = Livery { primary: paint, secondary: paint, tail: paint, pattern: 0 };
             let xf = make_transform(pos + Vec3::new(0.0, bob, 0.0), heading, 0.0, 0.0, Vec3::ONE);
+            let near_cam = crate::render::crew::near_cam(pos, 95.0);
+            crate::render::crew::set_glass_clear(near_cam);
             push_model(batches, kind, xf, Some(&lv), &Pose::STATIC, night);
+            crate::render::crew::set_glass_clear(false);
+            if near_cam {
+                crate::render::crew::road_driver(batches, kind, pos, heading, bob, time_s, h >> 5, left_hand, night);
+            }
             budget -= 1;
             if budget == 0 {
                 break;

@@ -111,6 +111,22 @@ class Model:
         finally:
             self.prims = saved
 
+    @contextlib.contextmanager
+    def chain(self, name, links):
+        """Articulated part: `links` = [(channel, k, pivot, axis), ...] outermost first. The node name carries all of them
+        joined by '+' and the engine composes the rotations parent->child (torso -> shoulder -> elbow ...)."""
+        infos = [dict(ch=c, k=float(k), pivot=[float(x) for x in p], axis=[float(x) for x in norm(a)]) for (c, k, p, a) in links]
+        g = self.groups.get(name)
+        if g is None:
+            g = (infos, {})
+            self.groups[name] = g
+        saved = self.prims
+        self.prims = g[1]
+        try:
+            yield
+        finally:
+            self.prims = saved
+
     def _p(self, mat):
         base = mat.split("|")[0]
         assert base in MATS, mat
@@ -367,7 +383,7 @@ class Model:
             if info is None:
                 nodes.append({"mesh": len(meshes) - 1, "name": gname})
             else:  # animated part: the node name carries the animation tag
-                tag = "g:%s,%g,%s,%s" % (info["ch"], info["k"], ",".join("%.4f" % x for x in info["pivot"]), ",".join("%.5f" % x for x in info["axis"]))
+                tag = "+".join("g:%s,%g,%s,%s" % (i["ch"], i["k"], ",".join("%.4f" % x for x in i["pivot"]), ",".join("%.5f" % x for x in i["axis"])) for i in (info if isinstance(info, list) else [info]))
                 nodes.append({"mesh": len(meshes) - 1, "name": tag})
         gltf = {
             "asset": {"version": "2.0", "generator": "dasFluglotsen tools/make_models.py"},

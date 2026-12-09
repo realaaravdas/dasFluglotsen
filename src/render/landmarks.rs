@@ -188,6 +188,17 @@ fn sweep_roof(out: &mut Vec<Placed>, poly: &[Vec2], top: f32, centre: Vec2, roof
     if st.len() < 2 {
         return;
     }
+    // drop ragged end stations (junctions with arms, notches) and clamp widths so the roof reads as one continuous vault
+    let mut ws: Vec<f32> = st.iter().map(|s| s.2).collect();
+    ws.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let med = ws[ws.len() / 2];
+    st.retain(|s| s.2 >= med * 0.78 && s.2 <= med * 1.3);
+    if st.len() < 2 {
+        return;
+    }
+    for s in st.iter_mut() {
+        s.2 = s.2.clamp(med * 0.85, med * 1.15);
+    }
     for _ in 0..3 {
         let prev = st.clone();
         for i in 1..st.len() - 1 {
@@ -478,7 +489,7 @@ fn emit(batches: &mut SceneBatches, def: &ModelDef, xf: Mat4, night: f32) {
         let (mut estr, mut rough, mut metal) = (0.0f32, part.rough, part.metal);
         match part.slot.as_str() {
             "sfo_glass" => {
-                estr = 0.05 + night * 0.7;
+                estr = 0.05 + night * 0.45;
                 rough = 0.04;
                 metal = 0.5;
             }

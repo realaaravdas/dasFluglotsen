@@ -62,6 +62,12 @@ pub struct GroundVehicle {
     pub bags: u32,
     /// Trailing baggage carts: [x, z, heading]
     pub carts: [[f32; 3]; 3],
+    /// Seconds spent docked at the work spot (drives the fuelling / connect choreography).
+    #[serde(default)]
+    pub dwell_s: f32,
+    /// Baggage tractor: carts are being unloaded (arrival bags) rather than loaded (departure bags).
+    #[serde(default)]
+    pub unloading: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -180,6 +186,8 @@ impl GroundOps {
                 work_hdg: 0.0,
                 bags: 0,
                 carts: [[hp[0], hp[1], 0.0]; 3],
+                dwell_s: 0.0,
+                unloading: false,
             });
             if *kind == GroundVehicleKind::BaggageTractor {
                 hand_slots.push((vid, 2));
@@ -325,6 +333,7 @@ impl GroundOps {
                     (GroundVehicleKind::PushbackTug, Some(a)) => {
                         matches!(a.phase, FlightPhase::Pushback) || (matches!(a.phase, FlightPhase::AtGateTurnaround) && a.turnaround_timer_s < 34.0)
                     }
+                    (GroundVehicleKind::FuelTruck, Some(a)) => matches!(a.phase, FlightPhase::AtGateTurnaround) && a.turnaround_timer_s > FUEL_RELEASE_T,
                     (_, Some(a)) => matches!(a.phase, FlightPhase::AtGateTurnaround),
                 };
                 let tug_busy = matches!(v.job, VehJob::Coupling | VehJob::Pushing | VehJob::Releasing);
@@ -345,7 +354,10 @@ impl GroundOps {
             let remote = ap.taxi_nodes.iter().any(|n| n.id == ac.assigned_gate_id && n.kind == TaxiNodeKind::RemoteStand);
             let mut needs: Vec<GroundVehicleKind> = Vec::new();
             if at_gate {
-                needs.extend([GroundVehicleKind::BaggageTractor, GroundVehicleKind::CargoLoader, GroundVehicleKind::FuelTruck]);
+                needs.extend([GroundVehicleKind::BaggageTractor, GroundVehicleKind::CargoLoader]);
+                if ac.turnaround_timer_s > FUEL_RELEASE_T + 6.0 {
+                    needs.push(GroundVehicleKind::FuelTruck);
+                }
                 if ac.turnaround_timer_s > 14.0 {
                     needs.push(GroundVehicleKind::ToiletTruck);
                 }
@@ -374,8 +386,10 @@ impl GroundOps {
                     v.job = VehJob::Going;
                     v.beacon_on = true;
                     v.state_timer_s = 0.0;
+                    v.dwell_s = 0.0;
                     if kind == GroundVehicleKind::BaggageTractor {
-                        v.bags = if ac.aircraft_type.length_m() > 55.0 { 36 } else { 22 };
+                        v.unloading = unloading(ac.turnaround_timer_s);
+                        v.bags = if v.unloading { 0 } else { bag_cap(ac) };
                     }
                 }
             }
@@ -529,16 +543,27 @@ impl GroundOps {
                         VehJob::Going => {
                             if follow_route(v, crew_v, dt) {
                                 v.job = VehJob::Working;
+                                v.dwell_s = 0.0;
                             }
                         }
                         VehJob::Working => {
                             v.speed_mps = 0.0;
+                            v.dwell_s += dt * crew_speed_mult;
+                            if v.kind == GroundVehicleKind::BaggageTractor {
+                                if let Some(a) = asg {
+                                    if v.unloading && !unloading(a.turnaround_timer_s) {
+                                        // arrival bags are gone: the outbound bags have been brought out
+                                        v.unloading = false;
+                                        v.bags = bag_cap(a);
+                                    }
+                                }
+                            }
                             v.heading_deg = lerp_angle_deg(v.heading_deg, v.work_hdg, dt * 2.5);
                             if matches!(v.kind, GroundVehicleKind::CargoLoader | GroundVehicleKind::StairTruck) {
                                 let max = if v.kind == GroundVehicleKind::CargoLoader { 2.9 } else { 3.2 };
                                 v.lift_height_m = (v.lift_height_m + 1.4 * dt).min(max);
                             }
-                            if v.kind == GroundVehicleKind::BaggageTractor && v.bags == 0 {
+                            if v.kind == GroundVehicleKind::BaggageTractor && v.bags == 0 && !v.unloading {
                                 v.state_timer_s += dt;
                             }
                         }
@@ -581,46 +606,48 @@ impl GroundOps {
                     let loader = tr
                         .assigned_aircraft_id
                         .and_then(|id| snapshot.iter().find(|v| v.kind == GroundVehicleKind::CargoLoader && v.assigned_aircraft_id == Some(id) && v.job == VehJob::Working));
-                    let working = tr.job == VehJob::Working && tr.bags > 0 && loader.is_some();
+                    let ac = tr.assigned_aircraft_id.and_then(|id| aircraft.iter().find(|a| a.id == id));
+                    let unl = tr.unloading;
+                    let cap = ac.map(bag_cap).unwrap_or(22);
+                    let working = tr.job == VehJob::Working && loader.is_some() && if unl { tr.bags < cap } else { tr.bags > 0 };
                     p.active = working;
                     if !working {
                         p.carrying = false;
                         continue;
                     }
                     let l = loader.unwrap();
-                    let cyc = 8.0;
                     p.walk_phase += dt * crew_speed_mult;
-                    let u = ((p.walk_phase / cyc) + p.slot as f32 * 0.5).fract();
-                    let lr = l.heading_deg.to_radians();
-                    let foot = [l.pos[0] - lr.sin() * 2.6 + lr.cos() * 0.0, l.pos[2] + lr.cos() * 2.6];
+                    let u = bag_u(p.walk_phase, p.slot);
+                    let foot = bag_foot(l);
                     let cart = &tr.carts[0];
                     let cart_pt = [cart[0] + (unit_rgt(tr.heading_deg)[0]) * -1.6, cart[1] + unit_rgt(tr.heading_deg)[1] * -1.6];
-                    let (from, to, s) = if u < 0.12 {
-                        (cart_pt, cart_pt, 0.0)
-                    } else if u < 0.52 {
-                        (cart_pt, foot, (u - 0.12) / 0.40)
-                    } else if u < 0.62 {
-                        (foot, foot, 1.0)
-                    } else {
-                        (foot, cart_pt, (u - 0.62) / 0.38)
+                    // loading: cart -> belt foot; unloading: belt foot -> cart
+                    let (a, b) = if unl { (foot, cart_pt) } else { (cart_pt, foot) };
+                    let (stage, sub) = bag_stage(u);
+                    let (from, to, s) = match stage {
+                        BagStage::Pick => (a, a, 0.0),
+                        BagStage::Carry => (a, b, sub),
+                        BagStage::Place => (b, b, 1.0),
+                        BagStage::Return => (b, a, sub),
                     };
                     let se = s * s * (3.0 - 2.0 * s);
                     p.pos[0] = from[0] + (to[0] - from[0]) * se;
                     p.pos[2] = from[1] + (to[1] - from[1]) * se;
-                    p.carrying = u >= 0.12 && u < 0.58;
-                    let moving = (u >= 0.12 && u < 0.52) || u >= 0.62;
+                    p.carrying = bag_carrying(u);
+                    let moving = matches!(stage, BagStage::Carry | BagStage::Return);
                     if moving {
                         p.heading_deg = heading_to([from[0], from[1]], [to[0], to[1]]);
                     } else {
-                        p.heading_deg = heading_to([p.pos[0], p.pos[2]], [l.pos[0], l.pos[2]]);
-                    }
-                    if !moving {
-                        // keep the walk cycle still
+                        // face the thing being handled: the belt while placing, the pick-up spot otherwise
+                        let face = if matches!(stage, BagStage::Place) { b } else { a };
+                        let tgt = if (face[0] - foot[0]).abs() < 0.01 && (face[1] - foot[1]).abs() < 0.01 { [l.pos[0], l.pos[2]] } else { [tr.carts[0][0], tr.carts[0][1]] };
+                        p.heading_deg = heading_to([p.pos[0], p.pos[2]], tgt);
                     }
                     p.target = to;
-                    if u > 0.58 && u < 0.58 + dt / cyc * 1.5 + 0.0001 {
+                    // the bag changes hands exactly once per cycle, right after the Place stage starts
+                    if u > 0.58 && u < 0.58 + dt * crew_speed_mult / BAG_CYCLE_S * 1.5 + 0.0001 {
                         if let Some(tv) = self.vehicles.iter_mut().find(|v| v.id == p.owner) {
-                            tv.bags = tv.bags.saturating_sub(1);
+                            tv.bags = if unl { (tv.bags + 1).min(cap) } else { tv.bags.saturating_sub(1) };
                         }
                     }
                 }
@@ -718,6 +745,207 @@ fn step_person<R: Rng>(p: &mut GroundPerson, speed: f32, dt: f32, rng: &mut R) {
     p.walk_phase += dt * speed * 2.8;
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+//  Turnaround choreography (pure functions of sim clocks; the renderer animates workers from these)
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Seconds of turnaround left at which the fuel truck is released.
+pub const FUEL_RELEASE_T: f32 = 9.0;
+/// Handler cycle length (seconds) and the turnaround time left at which arrival bags are out and loading begins.
+pub const BAG_CYCLE_S: f32 = 8.0;
+pub const BAG_SWITCH_T: f32 = 40.0;
+
+/// Arrival bags come off the aircraft while more than `BAG_SWITCH_T` seconds of turnaround remain.
+pub fn unloading(t_left: f32) -> bool {
+    t_left > BAG_SWITCH_T
+}
+
+pub fn bag_cap(ac: &Aircraft) -> u32 {
+    if ac.aircraft_type.length_m() > 55.0 {
+        36
+    } else {
+        22
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BagStage {
+    Pick,
+    Carry,
+    Place,
+    Return,
+}
+
+/// Position in the handler cycle (0..1) from the person's accumulated phase and slot.
+pub fn bag_u(walk_phase: f32, slot: u8) -> f32 {
+    ((walk_phase / BAG_CYCLE_S) + slot as f32 * 0.5).fract()
+}
+
+/// Stage of the handler cycle and progress (0..1) within it.
+pub fn bag_stage(u: f32) -> (BagStage, f32) {
+    if u < 0.12 {
+        (BagStage::Pick, u / 0.12)
+    } else if u < 0.52 {
+        (BagStage::Carry, (u - 0.12) / 0.40)
+    } else if u < 0.62 {
+        (BagStage::Place, (u - 0.52) / 0.10)
+    } else {
+        (BagStage::Return, (u - 0.62) / 0.38)
+    }
+}
+
+pub fn bag_carrying(u: f32) -> bool {
+    (0.12..0.58).contains(&u)
+}
+
+/// Where handlers meet the loader belt (world x/z), behind the loader's low end.
+pub fn bag_foot(loader: &GroundVehicle) -> [f32; 2] {
+    let lr = loader.heading_deg.to_radians();
+    [loader.pos[0] - lr.sin() * 2.6, loader.pos[2] + lr.cos() * 2.6]
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FuelStage {
+    /// truck parked, driver still in the cab
+    Waiting,
+    Dismount,
+    BondWalk,
+    BondClip,
+    BondBack,
+    HoseWalk,
+    Connect,
+    /// hose attached, fuel flowing, fueler watching the gauge
+    Monitor,
+    DisWalk,
+    Disconnect,
+    HoseBack,
+    BondOff,
+    Remount,
+    /// all stowed, driver back in the cab
+    Done,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct FuelPhase {
+    pub stage: FuelStage,
+    /// progress inside the stage, 0..1
+    pub u: f32,
+    /// 0 = bonding cable stowed, 1 = clipped to the aircraft
+    pub bond: f32,
+    /// 0 = hose coupling off the wing, 1 = locked into the fuel port
+    pub link: f32,
+}
+
+const FUEL_SEQ: [(FuelStage, f32); 7] = [
+    (FuelStage::Dismount, 1.5),
+    (FuelStage::BondWalk, 2.5),
+    (FuelStage::BondClip, 1.2),
+    (FuelStage::BondBack, 2.5),
+    (FuelStage::HoseWalk, 4.5),
+    (FuelStage::Connect, 2.0),
+    (FuelStage::Monitor, 0.0),
+];
+const FUEL_END_SEQ: [(FuelStage, f32); 6] = [
+    (FuelStage::DisWalk, 3.0),
+    (FuelStage::Disconnect, 2.0),
+    (FuelStage::HoseBack, 4.5),
+    (FuelStage::BondOff, 6.0),
+    (FuelStage::Remount, 1.5),
+    (FuelStage::Done, 0.0),
+];
+/// Turnaround time left at which the fueler starts to disconnect (sequence lasts 17.5 s, truck leaves at `FUEL_RELEASE_T`).
+pub const FUEL_DISCONNECT_T: f32 = FUEL_RELEASE_T + 17.5 + 1.0;
+
+/// Fuelling choreography. `dwell_s` = seconds the truck has been docked, `t_left` = turnaround seconds remaining.
+pub fn fuel_phase(dwell_s: f32, t_left: f32) -> FuelPhase {
+    let waiting = FuelPhase { stage: FuelStage::Waiting, u: 0.0, bond: 0.0, link: 0.0 };
+    let done = FuelPhase { stage: FuelStage::Done, u: 0.0, bond: 0.0, link: 0.0 };
+    let ease = |x: f32| {
+        let x = x.clamp(0.0, 1.0);
+        x * x * (3.0 - 2.0 * x)
+    };
+    let dwell = dwell_s - 1.0; // a moment of settling after the brake is set
+    let connect_total: f32 = FUEL_SEQ.iter().map(|s| s.1).sum();
+    if t_left <= FUEL_DISCONNECT_T {
+        // disconnect side (only if the connect sequence actually completed)
+        if dwell < connect_total {
+            return if t_left <= FUEL_RELEASE_T { done } else { waiting };
+        }
+        let mut t = FUEL_DISCONNECT_T - t_left;
+        for (st, d) in FUEL_END_SEQ {
+            if t < d || d == 0.0 {
+                let u = if d > 0.0 { t / d } else { 0.0 };
+                let (link, bond) = match st {
+                    FuelStage::DisWalk => (1.0, 1.0),
+                    FuelStage::Disconnect => (1.0 - ease(u * 1.6 - 0.3), 1.0),
+                    FuelStage::HoseBack => (0.0, 1.0),
+                    FuelStage::BondOff => (0.0, 1.0 - ease(u * 2.0 - 0.8)),
+                    _ => (0.0, 0.0),
+                };
+                return FuelPhase { stage: st, u, bond, link };
+            }
+            t -= d;
+        }
+        return done;
+    }
+    if dwell < 0.0 {
+        return waiting;
+    }
+    let mut t = dwell;
+    for (st, d) in FUEL_SEQ {
+        if t < d || d == 0.0 {
+            let u = if d > 0.0 { t / d } else { 0.0 };
+            let (link, bond) = match st {
+                FuelStage::BondClip => (0.0, ease(u * 2.0 - 0.6)),
+                FuelStage::BondBack | FuelStage::HoseWalk => (0.0, 1.0),
+                FuelStage::Connect => (ease(u * 1.6 - 0.5), 1.0),
+                FuelStage::Monitor => (1.0, 1.0),
+                _ => (0.0, 0.0),
+            };
+            return FuelPhase { stage: st, u, bond, link };
+        }
+        t -= d;
+    }
+    FuelPhase { stage: FuelStage::Monitor, u: 0.0, bond: 1.0, link: 1.0 }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChockStage {
+    Idle,
+    /// walking out to the main gear
+    Walk,
+    /// kneeling, placing / removing the chock
+    Work,
+    /// walking back to the stand-by spot
+    Away,
+}
+
+/// Chock crew timeline for a parked aircraft. Returns (stage, progress, chocks_on_wheels, placing?).
+/// `placing` = false means the crew is taking the chocks off again.
+pub fn chock_phase(t_left: f32) -> (ChockStage, f32, bool, bool) {
+    // placing: 69..61 walk, 61..58 work, 58..54 away; removal: 22..14 walk, 14..11 work, 11..7 away
+    let seg = |a: f32, b: f32| ((a - t_left) / (a - b)).clamp(0.0, 1.0);
+    if t_left > 69.0 {
+        (ChockStage::Idle, 0.0, false, true)
+    } else if t_left > 61.0 {
+        (ChockStage::Walk, seg(69.0, 61.0), false, true)
+    } else if t_left > 58.0 {
+        (ChockStage::Work, seg(61.0, 58.0), seg(61.0, 58.0) > 0.5, true)
+    } else if t_left > 54.0 {
+        (ChockStage::Away, seg(58.0, 54.0), true, true)
+    } else if t_left > 22.0 {
+        (ChockStage::Idle, 0.0, true, false)
+    } else if t_left > 14.0 {
+        (ChockStage::Walk, seg(22.0, 14.0), true, false)
+    } else if t_left > 11.0 {
+        (ChockStage::Work, seg(14.0, 11.0), seg(14.0, 11.0) < 0.5, false)
+    } else if t_left > 7.0 {
+        (ChockStage::Away, seg(11.0, 7.0), false, false)
+    } else {
+        (ChockStage::Idle, 0.0, false, false)
+    }
+}
+
 pub const PUSH_DISTANCE_M: f32 = 30.0;
 
 pub fn push_speed(d: f32) -> f32 {
@@ -813,4 +1041,58 @@ fn follow_route(v: &mut GroundVehicle, max_speed: f32, dt: f32) -> bool {
     v.pos[0] += r.sin() * spd * dt;
     v.pos[2] -= r.cos() * spd * dt;
     false
+}
+
+#[cfg(test)]
+mod crew_tests {
+    use super::*;
+
+    #[test]
+    fn fuel_sequence_connects_monitors_and_stows() {
+        // arrives with plenty of turnaround left: runs the whole connect sequence in order
+        let mut seen = Vec::new();
+        let mut t = 0.0;
+        while t < 56.0 {
+            let ph = fuel_phase(t, 62.0 - t);
+            if seen.last() != Some(&ph.stage) {
+                seen.push(ph.stage);
+            }
+            assert!((0.0..=1.0).contains(&ph.link) && (0.0..=1.0).contains(&ph.bond));
+            t += 0.1;
+        }
+        use FuelStage::*;
+        assert_eq!(seen, vec![Waiting, Dismount, BondWalk, BondClip, BondBack, HoseWalk, Connect, Monitor, DisWalk, Disconnect, HoseBack, BondOff, Remount, Done]);
+        // while monitoring the hose is locked in and bonded
+        let m = fuel_phase(25.0, 50.0);
+        assert_eq!((m.stage, m.link, m.bond), (Monitor, 1.0, 1.0));
+        // nothing left connected when the truck is released
+        let d = fuel_phase(60.0, FUEL_RELEASE_T);
+        assert_eq!((d.stage, d.link, d.bond), (Done, 0.0, 0.0));
+        // a truck that arrives too late never connects
+        let late = fuel_phase(3.0, 20.0);
+        assert_eq!((late.stage, late.link), (Waiting, 0.0));
+    }
+
+    #[test]
+    fn chocks_go_on_then_off() {
+        assert!(!chock_phase(70.0).2);
+        assert!(chock_phase(57.0).2, "chocks should be on after placement");
+        assert!(chock_phase(40.0).2 && chock_phase(25.0).2);
+        assert!(!chock_phase(12.0).2, "chocks removed before the tug pushes");
+        assert!(!chock_phase(2.0).2);
+        assert_eq!(chock_phase(65.0).0, ChockStage::Walk);
+        assert_eq!(chock_phase(18.0).0, ChockStage::Walk);
+    }
+
+    #[test]
+    fn baggage_cycle_covers_all_stages_and_unload_flips() {
+        let mut seen = std::collections::HashSet::new();
+        for i in 0..100 {
+            seen.insert(bag_stage(i as f32 / 100.0).0 as u8);
+        }
+        assert_eq!(seen.len(), 4);
+        assert!(unloading(60.0) && !unloading(30.0));
+        assert!(bag_carrying(0.3) && !bag_carrying(0.05) && !bag_carrying(0.8));
+        assert!((bag_u(BAG_CYCLE_S * 1.25, 0) - 0.25).abs() < 1e-4);
+    }
 }

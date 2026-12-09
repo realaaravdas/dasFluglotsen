@@ -20,7 +20,26 @@ pub enum Ch {
     Yaw,
     Spoiler,
     Spin,
+    /// Articulated-figure joint (see `JOINT_NAMES`); angle in radians comes from the crew rig, `k` scales it.
+    Joint(u8),
 }
+
+/// Joint channel names used in glTF node tags of the crew figures (`tools/workers.py`), index = `Ch::Joint(i)`.
+pub const JOINT_NAMES: [&str; 13] = ["legl", "legr", "kneel", "kneer", "arml", "armr", "elbl", "elbr", "abdl", "abdr", "head", "torso", "steer"];
+pub const N_JOINTS: usize = JOINT_NAMES.len();
+pub const J_LEGL: usize = 0;
+pub const J_LEGR: usize = 1;
+pub const J_KNEEL: usize = 2;
+pub const J_KNEER: usize = 3;
+pub const J_ARML: usize = 4;
+pub const J_ARMR: usize = 5;
+pub const J_ELBL: usize = 6;
+pub const J_ELBR: usize = 7;
+pub const J_ABDL: usize = 8;
+pub const J_ABDR: usize = 9;
+pub const J_HEAD: usize = 10;
+pub const J_TORSO: usize = 11;
+pub const J_STEER: usize = 12;
 
 /// Rotation of a part about `pivot`/`axis` (model space) by `k * channel value`.
 #[derive(Clone, Copy)]
@@ -29,6 +48,11 @@ pub struct Anim {
     pub pivot: [f32; 3],
     pub axis: [f32; 3],
     pub k: f32,
+}
+
+/// A node name may chain several tags with '+' (parent joint first): `g:torso,..+g:armr,..+g:elbr,..`.
+fn parse_chain(name: &str) -> Vec<Anim> {
+    name.split('+').filter_map(parse_anim).collect()
 }
 
 fn parse_anim(name: &str) -> Option<Anim> {
@@ -47,7 +71,7 @@ fn parse_anim(name: &str) -> Option<Anim> {
         "yaw" => Ch::Yaw,
         "spoiler" => Ch::Spoiler,
         "spin" => Ch::Spin,
-        _ => return None,
+        j => Ch::Joint(JOINT_NAMES.iter().position(|n| *n == j)? as u8),
     };
     let n = |i: usize| f[i].parse::<f32>().unwrap_or(0.0);
     Some(Anim { ch, k: n(1), pivot: [n(2), n(3), n(4)], axis: [n(5), n(6), n(7)] })
@@ -55,6 +79,8 @@ fn parse_anim(name: &str) -> Option<Anim> {
 
 pub struct Part {
     pub anim: Option<Anim>,
+    /// Full joint chain (outermost first); `anim` is its first link (kept for the aircraft path).
+    pub chain: Vec<Anim>,
     pub mesh: MeshData,
     pub slot: String,
     pub gear: bool,
@@ -118,7 +144,8 @@ fn load() -> ModelLib {
         let mut parts = Vec::new();
         for node in g.document.nodes() {
             let Some(mesh) = node.mesh() else { continue };
-            let anim = node.name().and_then(parse_anim);
+            let chain = node.name().map(parse_chain).unwrap_or_default();
+            let anim = chain.first().copied();
             for prim in mesh.primitives() {
                 let reader = prim.reader(|b| if b.index() == 0 { blob.as_deref() } else { None });
                 let (Some(pos), Some(idx)) = (reader.read_positions(), reader.read_indices()) else { continue };
@@ -137,6 +164,7 @@ fn load() -> ModelLib {
                 let bc = pbr.base_color_factor();
                 parts.push(Part {
                     anim,
+                    chain: chain.clone(),
                     mesh: MeshData { vertices: verts, indices },
                     slot,
                     gear,
@@ -182,7 +210,7 @@ mod tests {
     #[test]
     fn authored_models_load() {
         let lib = super::lib();
-        for n in ["A320", "B737", "B777", "B787", "A350", "A380", "B747F", "MD11F", "E190", "C172", "tug", "stair_truck", "pax_bus", "bag_tractor", "bag_cart", "fuel_truck", "cargo_loader", "loader_belt", "toilet_truck", "deice_truck", "fire_truck", "ambulance", "shuttle_van", "crew_buggy"] {
+        for n in ["A320", "B737", "B777", "B787", "A350", "A380", "B747F", "MD11F", "E190", "C172", "tug", "stair_truck", "pax_bus", "bag_tractor", "bag_cart", "fuel_truck", "cargo_loader", "loader_belt", "toilet_truck", "deice_truck", "fire_truck", "ambulance", "shuttle_van", "crew_buggy", "worker", "worker_wand", "civ", "cab_rig", "hose_end"] {
             let m = lib.models.get(n).unwrap_or_else(|| panic!("missing model {n}"));
             assert!(m.parts.iter().map(|p| p.mesh.indices.len()).sum::<usize>() > 300, "{n} too small");
         }

@@ -629,6 +629,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
     crate::render::iconic::push_airport_iconic_landmarks(batches, ap, night, snow, time_s);
     push_pine_forests(batches, ap, snow);
     batches.suppress = false;
+    crate::render::landmarks::push_ksfo_landmarks(batches, ap, night); // KSFO-only authored terminal architecture
 
     // 6. Ambient Surrounding Traffic (Highway cars, Harbor ships, Maglev train)
     for ent in &sim.env.ambient_entities {
@@ -3175,6 +3176,8 @@ fn push_tower_structure(batches: &mut SceneBatches, tw: &crate::data::airports::
     );
 
     // 2. Central Reinforced Concrete Core Shaft
+    let ksfo_shaft = tw.id.starts_with("KSFO") && crate::render::landmarks::push_ksfo_tower_shaft(batches, tw.pos, night);
+    if !ksfo_shaft {
     batches.push(
         MeshKind::Cylinder,
         inst_tex(
@@ -3226,6 +3229,7 @@ fn push_tower_structure(batches: &mut SceneBatches, tw: &crate::data::airports::
         }
     }
 
+    }
     // 4. Sub-Cab Mechanical Equipment Deck & Louvered Equipment Collar
     batches.push(
         MeshKind::Cylinder,

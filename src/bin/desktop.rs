@@ -328,7 +328,7 @@ impl ApplicationHandler for DesktopApp {
             return;
         }
         let attrs = WindowAttributes::default()
-            .with_title("dasFluglotsen — Native Desktop Ultra GPU Edition")
+            .with_title("dasFluglotsen — Alpha 0.1.0")
             .with_inner_size(if self.smoke_test || self.shoot_frames.is_some() {
                 LogicalSize::new(1280.0, 720.0)
             } else {

@@ -4,6 +4,7 @@ pub mod desktop_ui;
 pub mod render;
 pub mod sim;
 pub mod state;
+pub mod tutorial;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm_api {

@@ -27,26 +27,6 @@ fn quad_bezier3(p0: [f32; 3], p1: [f32; 3], p2: [f32; 3], t: f32) -> [f32; 3] {
     ]
 }
 
-fn cutscene_fade_envelope(p: f32, cuts: &[f32], fade_out: bool) -> f32 {
-    let p = p.clamp(0.0, 1.0);
-    let mut fade = if p < 0.045 {
-        smootherstep(1.0 - p / 0.045)
-    } else {
-        0.0
-    };
-    for &c in cuts {
-        let d = (p - c).abs();
-        if d < 0.024 {
-            let k = 1.0 - d / 0.024;
-            fade = fade.max(k * k * 0.88);
-        }
-    }
-    if fade_out && p > 0.94 {
-        fade = fade.max(smootherstep((p - 0.94) / 0.06) * 0.72);
-    }
-    fade.clamp(0.0, 1.0)
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InteractableId {
     Elevator,
@@ -166,6 +146,34 @@ pub struct CutsceneMeta {
     pub shot_tag: &'static str,
     pub title: String,
     pub subtitle: String,
+    /// Total number of shots in the active cutscene (0 when none).
+    pub shot_count: u8,
+    /// Linear 0..1 progress inside the current shot.
+    pub shot_k: f32,
+    /// Seconds (nominal) since the current shot began, and its nominal length.
+    pub shot_time_s: f32,
+    pub shot_dur_s: f32,
+    /// Normalised (0..1) timeline positions of every cut, for the progress ticks.
+    pub cuts: Vec<f32>,
+    /// Airport-specific lower-third lines for the current shot.
+    pub lower_third: Vec<String>,
+    /// Show the big animated title card for this shot.
+    pub title_card: bool,
+    /// Show the closing stats end card for this shot.
+    pub end_card: bool,
+    /// 0..1 strength of the heat-haze overlay.
+    pub shimmer: f32,
+}
+
+/// Live sim conditions captured each tick so lower-thirds can quote real local time / weather.
+#[derive(Debug, Clone, Default)]
+pub struct CutsceneEnv {
+    pub local_time: String,
+    pub weather: String,
+    pub wind_dir: i32,
+    pub wind_kts: i32,
+    pub vis_m: i32,
+    pub atis: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -212,6 +220,7 @@ pub struct TowerSim {
     pub shuttle_cam_look: [f32; 3],
     pub shuttle_cam_fov: f32,
     pub shuttle_cam_roll: f32,
+    pub cutscene_env: CutsceneEnv,
 }
 
 impl Default for TowerSim {
@@ -304,6 +313,7 @@ impl Default for TowerSim {
             shuttle_cam_look: [0.0, 0.0, 0.0],
             shuttle_cam_fov: 56.0,
             shuttle_cam_roll: 0.0,
+            cutscene_env: CutsceneEnv::default(),
         }
     }
 }
@@ -388,7 +398,7 @@ impl TowerSim {
     pub fn start_tower_entry_cutscene(&mut self) {
         self.cutscene = CutsceneKind::TowerEntry;
         self.cutscene_t = 0.0;
-        self.cutscene_duration = 9.2;
+        self.cutscene_duration = shot_total(ENTRY_SHOTS);
         self.cutscene_last_shot = 0;
         self.elevator_door_open = 0.0;
         self.yaw_deg = self.default_yaw_deg;
@@ -399,7 +409,7 @@ impl TowerSim {
     pub fn start_shuttle_cutscene(&mut self, ap: &AirportDef, from_idx: usize, to_idx: usize) {
         self.cutscene = CutsceneKind::TowerShuttle;
         self.cutscene_t = 0.0;
-        self.cutscene_duration = 8.4;
+        self.cutscene_duration = shot_total(SHUTTLE_SHOTS);
         self.cutscene_last_shot = 0;
         self.shuttle_from_tower = from_idx;
         self.shuttle_target_tower = to_idx;
@@ -415,7 +425,7 @@ impl TowerSim {
     pub fn start_story_ending_cutscene(&mut self) {
         self.cutscene = CutsceneKind::StoryEnding;
         self.cutscene_t = 0.0;
-        self.cutscene_duration = 12.0;
+        self.cutscene_duration = shot_total(ENDING_SHOTS);
         self.cutscene_last_shot = 0;
         self.computer_open = false;
     }
@@ -427,38 +437,8 @@ impl TowerSim {
         let n = ap.towers.len();
         let from_t = &ap.towers[self.shuttle_from_tower % n];
         let to_t = &ap.towers[self.shuttle_target_tower % n];
-        let p = (self.cutscene_t / self.cutscene_duration.max(0.1)).clamp(0.0, 1.0);
-        let p0 = [from_t.pos[0], 0.0, from_t.pos[2] + from_t.cab_radius_m + 5.5];
-        let p2 = [to_t.pos[0], 0.0, to_t.pos[2] + to_t.cab_radius_m + 5.5];
-        let dx = p2[0] - p0[0];
-        let dz = p2[2] - p0[2];
-        let len = (dx * dx + dz * dz).sqrt().max(1.0);
-        let nx = -dz / len;
-        let nz = dx / len;
-        let arc_offset = 48.0_f32.min(len * 0.25);
-        let p1 = [
-            0.5 * (p0[0] + p2[0]) + nx * arc_offset,
-            0.0,
-            0.5 * (p0[2] + p2[2]) + nz * arc_offset,
-        ];
-        let k = if p < 0.18 {
-            0.0
-        } else if p > 0.80 {
-            1.0
-        } else {
-            smootherstep((p - 0.18) / 0.62)
-        };
-        let pos = quad_bezier3(p0, p1, p2, k);
-        let next = quad_bezier3(p0, p1, p2, (k + 0.015).min(1.0));
-        let prev = quad_bezier3(p0, p1, p2, (k - 0.015).max(0.0));
-        let tx = next[0] - prev[0];
-        let tz = next[2] - prev[2];
-        let hdg = if tx * tx + tz * tz > 0.0001 {
-            tx.atan2(-tz).to_degrees()
-        } else {
-            dx.atan2(-dz).to_degrees()
-        };
-        Some((pos, hdg))
+        let tt = self.nominal_time(SHUTTLE_SHOTS);
+        Some(van_pose_at(from_t, to_t, tt))
     }
 
     pub fn ending_formation_poses(&self, ap: &AirportDef, tower_idx: usize) -> Vec<([f32; 3], f32, f32)> {
@@ -466,174 +446,191 @@ impl TowerSim {
             return Vec::new();
         }
         let t = &ap.towers[tower_idx % ap.towers.len()];
+        formation_at(t, self.nominal_time(ENDING_SHOTS))
+    }
+
+    /// Ambient 3D props (aircraft on approach, kerbside traffic, ramp crews) for the active cutscene.
+    pub fn cutscene_props(&self, ap: &AirportDef, tower_idx: usize) -> CutsceneProps {
+        let mut props = CutsceneProps::default();
+        if self.cutscene == CutsceneKind::None || ap.towers.is_empty() {
+            return props;
+        }
+        let t = &ap.towers[tower_idx % ap.towers.len()];
+        let st = Stage::new(ap, t);
+        match self.cutscene {
+            CutsceneKind::TowerEntry => {
+                let tt = self.nominal_time(ENTRY_SHOTS);
+                let (s0, d0) = shot_window(ENTRY_SHOTS, ENTRY_RUNWAY_SHOT);
+                let t_td = s0 + d0 * 0.60;
+                props.aircraft.push(landing_plane(&st, tt, t_td));
+                props.aircraft.push(departing_plane(&st, tt));
+                kerb_traffic(&st, tt, &mut props);
+                apron_crew(&st, tt, false, &mut props);
+            }
+            CutsceneKind::TowerShuttle => {
+                let from_t = &ap.towers[self.shuttle_from_tower % ap.towers.len()];
+                let to_t = &ap.towers[self.shuttle_target_tower % ap.towers.len()];
+                let tt = self.nominal_time(SHUTTLE_SHOTS);
+                let (vp, _) = van_pose_at(from_t, to_t, SHUTTLE_OVERHEAD_T);
+                let hdg = st.rw_hdg;
+                let dir = [hdg.to_radians().sin(), -hdg.to_radians().cos()];
+                let dt = tt - SHUTTLE_OVERHEAD_T;
+                props.aircraft.push(PropAircraft {
+                    pos: [vp[0] + dir[0] * dt * 62.0, 46.0 + (dt * 0.4).max(-2.0), vp[2] + dir[1] * dt * 62.0],
+                    hdg,
+                    pitch: 3.0,
+                    bank: 0.0,
+                    gear_down: true,
+                    heavy: true,
+                    seed: 11,
+                    rollout: false,
+                });
+                apron_crew(&st, tt, false, &mut props);
+            }
+            CutsceneKind::StoryEnding => {
+                let tt = self.nominal_time(ENDING_SHOTS);
+                apron_crew(&st, tt, true, &mut props);
+            }
+            CutsceneKind::None => {}
+        }
+        props
+    }
+
+    /// Nominal (table) seconds elapsed in the active cutscene; independent of speed-ups.
+    fn nominal_time(&self, table: &[ShotDef]) -> f32 {
         let p = (self.cutscene_t / self.cutscene_duration.max(0.1)).clamp(0.0, 1.0);
-        let alt = t.cab_height_m + 28.0 + (1.0 - p) * 14.0;
-        let start = [t.pos[0] + 220.0, alt + 16.0, t.pos[2] + 540.0];
-        let ctrl = [t.pos[0] - 42.0, alt, t.pos[2] + 28.0];
-        let end = [t.pos[0] - 210.0, alt + 32.0, t.pos[2] - 580.0];
-        let lead = quad_bezier3(start, ctrl, end, smootherstep((p * 0.92 + 0.04).clamp(0.0, 1.0)));
-        let ahead = quad_bezier3(start, ctrl, end, (smootherstep((p * 0.92 + 0.055).clamp(0.0, 1.0))).min(1.0));
-        let hdg = (ahead[0] - lead[0]).atan2(-(ahead[2] - lead[2])).to_degrees();
-        let rad = hdg.to_radians();
-        let fx = rad.sin();
-        let fz = -rad.cos();
-        let rx = rad.cos();
-        let rz = rad.sin();
-        let bank_deg = (p * std::f32::consts::TAU * 1.4).sin() * 14.0;
-        vec![
-            (lead, hdg, bank_deg),
-            (
-                [lead[0] - rx * 28.0 - fx * 22.0, lead[1] - 3.2, lead[2] - rz * 28.0 - fz * 22.0],
-                hdg,
-                bank_deg * 0.85,
-            ),
-            (
-                [lead[0] + rx * 28.0 - fx * 22.0, lead[1] - 3.2, lead[2] + rz * 28.0 - fz * 22.0],
-                hdg,
-                bank_deg * 0.85,
-            ),
-        ]
+        p * shot_total(table)
+    }
+
+    fn active_table(&self) -> &'static [ShotDef] {
+        match self.cutscene {
+            CutsceneKind::TowerEntry => ENTRY_SHOTS,
+            CutsceneKind::TowerShuttle => SHUTTLE_SHOTS,
+            CutsceneKind::StoryEnding => ENDING_SHOTS,
+            CutsceneKind::None => &[],
+        }
+    }
+
+    /// Camera pose for the active cutscene, evaluated from the shot table (no shake applied beyond the shot's own).
+    fn director_pose(&self, ap: &AirportDef, tower_idx: usize) -> ([f32; 3], [f32; 3], f32, f32) {
+        let table = self.active_table();
+        let n = ap.towers.len();
+        let t = &ap.towers[tower_idx % n];
+        let tt = self.nominal_time(table);
+        let loc = locate_shot(table, tt);
+        let shot = &table[loc.idx];
+        let st = Stage::new(ap, t);
+        let from_t = &ap.towers[self.shuttle_from_tower % n];
+        let to_t = &ap.towers[self.shuttle_target_tower % n];
+        let ctx = Ctx {
+            ap,
+            t,
+            tw0: from_t,
+            tw1: to_t,
+            tower: self,
+            st: &st,
+            env: &self.cutscene_env,
+            tt,
+            k: loc.k,
+            ks: smootherstep(loc.k),
+            dur: loc.dur,
+            start: loc.start,
+            idx: loc.idx,
+        };
+        let mut pose = (shot.cam)(&ctx);
+        apply_handheld(&mut pose, tt, shot.shake);
+        if pose.pos[1] < 0.35 {
+            pose.pos[1] = 0.35;
+        }
+        (pose.pos, pose.look, pose.fov.clamp(6.0, 85.0), pose.roll)
     }
 
     pub fn cutscene_meta(&self, ap: &AirportDef, tower_idx: usize) -> CutsceneMeta {
-        let p = if self.cutscene == CutsceneKind::None {
-            0.0
-        } else {
-            (self.cutscene_t / self.cutscene_duration.max(0.1)).clamp(0.0, 1.0)
-        };
-        let n = ap.towers.len().max(1);
-        let t = &ap.towers[tower_idx % n];
-        match self.cutscene {
-            CutsceneKind::None => CutsceneMeta {
+        let table = self.active_table();
+        if self.cutscene == CutsceneKind::None || table.is_empty() || ap.towers.is_empty() {
+            return CutsceneMeta {
                 progress: 0.0,
                 fade: 0.0,
                 shot_idx: 0,
                 shot_tag: "",
                 title: String::new(),
                 subtitle: String::new(),
-            },
-            CutsceneKind::TowerEntry => {
-                let fade = cutscene_fade_envelope(p, &[0.30, 0.56, 0.78], false);
-                if p < 0.30 {
-                    CutsceneMeta {
-                        progress: p,
-                        fade,
-                        shot_idx: 1,
-                        shot_tag: "CAM 01 • AERIAL ESTABLISHING • 35MM",
-                        title: format!("{} ({})", ap.name.to_uppercase(), ap.icao),
-                        subtitle: format!("{}, {} — Active airspace live on tower frequency.", ap.city, ap.country),
-                    }
-                } else if p < 0.56 {
-                    CutsceneMeta {
-                        progress: p,
-                        fade,
-                        shot_idx: 2,
-                        shot_tag: "CAM 02 • TOWER HELIX CRANE • 50MM",
-                        title: t.name.to_uppercase(),
-                        subtitle: format!("Ascending {:.0}m past perimeter louvers to the 360° glass cab.", t.cab_height_m),
-                    }
-                } else if p < 0.78 {
-                    CutsceneMeta {
-                        progress: p,
-                        fade,
-                        shot_idx: 3,
-                        shot_tag: "CAM 03 • CAB ELEVATOR ARRIVAL • 42MM",
-                        title: "CONTROL TOWER CAB — SHIFT CHANGE".to_string(),
-                        subtitle: "Elevator doors open. Watch Supervisor & controllers waiting on position.".to_string(),
-                    }
-                } else {
-                    CutsceneMeta {
-                        progress: p,
-                        fade,
-                        shot_idx: 4,
-                        shot_tag: "CAM 04 • CONSOLE HANDOFF • 62MM",
-                        title: format!("{} TOWER — POSITION ACTIVE", ap.icao),
-                        subtitle: "Shift briefed. STARS+ workstation online — you have the tower.".to_string(),
-                    }
-                }
-            }
-            CutsceneKind::TowerShuttle => {
-                let from_t = &ap.towers[self.shuttle_from_tower % n];
-                let to_t = &ap.towers[self.shuttle_target_tower % n];
-                let fade = cutscene_fade_envelope(p, &[0.22, 0.52, 0.78], false);
-                if p < 0.22 {
-                    CutsceneMeta {
-                        progress: p,
-                        fade,
-                        shot_idx: 1,
-                        shot_tag: "CAM 01 • DEPARTURE DESCENT • 48MM",
-                        title: format!("AIRSIDE SHUTTLE DISPATCH — {}", ap.icao),
-                        subtitle: format!("Descending {} to board the waiting airside crew van.", from_t.name),
-                    }
-                } else if p < 0.52 {
-                    CutsceneMeta {
-                        progress: p,
-                        fade,
-                        shot_idx: 2,
-                        shot_tag: "CAM 02 • APRON LOW CHASE • 40MM",
-                        title: format!("APRON TRANSFER → {}", to_t.name.to_uppercase()),
-                        subtitle: format!("Crossing active apron service lanes toward {}.", to_t.name),
-                    }
-                } else if p < 0.78 {
-                    CutsceneMeta {
-                        progress: p,
-                        fade,
-                        shot_idx: 3,
-                        shot_tag: "CAM 03 • SHUTTLE WINDSHIELD POV • 64MM",
-                        title: "CLEAR OF ACTIVE TAXIWAYS".to_string(),
-                        subtitle: "Rolling beneath heavy widebody approaches toward the south tower base.".to_string(),
-                    }
-                } else {
-                    CutsceneMeta {
-                        progress: p,
-                        fade,
-                        shot_idx: 4,
-                        shot_tag: "CAM 04 • DESTINATION ASCENSION • 52MM",
-                        title: format!("ARRIVING — {}", to_t.name.to_uppercase()),
-                        subtitle: format!("Express lift ascending {:.0}m to assume tower control.", to_t.cab_height_m),
+                shot_count: 0,
+                shot_k: 0.0,
+                shot_time_s: 0.0,
+                shot_dur_s: 0.0,
+                cuts: Vec::new(),
+                lower_third: Vec::new(),
+                title_card: false,
+                end_card: false,
+                shimmer: 0.0,
+            };
+        }
+        let n = ap.towers.len();
+        let p = (self.cutscene_t / self.cutscene_duration.max(0.1)).clamp(0.0, 1.0);
+        let total = shot_total(table);
+        let tt = p * total;
+        let loc = locate_shot(table, tt);
+        let shot = &table[loc.idx];
+        let t = &ap.towers[tower_idx % n];
+        let st = Stage::new(ap, t);
+        let ctx = Ctx {
+            ap,
+            t,
+            tw0: &ap.towers[self.shuttle_from_tower % n],
+            tw1: &ap.towers[self.shuttle_target_tower % n],
+            tower: self,
+            st: &st,
+            env: &self.cutscene_env,
+            tt,
+            k: loc.k,
+            ks: smootherstep(loc.k),
+            dur: loc.dur,
+            start: loc.start,
+            idx: loc.idx,
+        };
+        let (title, subtitle) = (shot.text)(&ctx);
+        // dip-to-black envelope: fade up from black, dip at every `Dip` cut, optional fade-out
+        let mut fade = if tt < 1.0 { smootherstep(1.0 - tt / 1.0) } else { 0.0 };
+        let mut acc = 0.0;
+        let mut cuts = Vec::with_capacity(table.len());
+        for (i, sd) in table.iter().enumerate() {
+            if i > 0 {
+                cuts.push(acc / total);
+                if sd.cut == Cut::Dip {
+                    let d = (tt - acc).abs();
+                    if d < 0.30 {
+                        let k = 1.0 - d / 0.30;
+                        fade = fade.max(k * k * 0.9);
                     }
                 }
             }
-            CutsceneKind::StoryEnding => {
-                let fade = cutscene_fade_envelope(p, &[0.25, 0.52, 0.78], true);
-                if p < 0.25 {
-                    CutsceneMeta {
-                        progress: p,
-                        fade,
-                        shot_idx: 1,
-                        shot_tag: "CAM 01 • HERITAGE FORMATION INBOUND • 38MM",
-                        title: "CHIEF AIR TRAFFIC CONTROLLER".to_string(),
-                        subtitle: "Three-ship formation inbound low along the final corridor in your honor.".to_string(),
-                    }
-                } else if p < 0.52 {
-                    CutsceneMeta {
-                        progress: p,
-                        fade,
-                        shot_idx: 2,
-                        shot_tag: "CAM 02 • WINGMAN AIR-TO-AIR • 50MM",
-                        title: "GRAND FINALE FLYOVER".to_string(),
-                        subtitle: "Lead One: 'Tower, thank you for keeping every soul safe. Wings level!'".to_string(),
-                    }
-                } else if p < 0.78 {
-                    CutsceneMeta {
-                        progress: p,
-                        fade,
-                        shot_idx: 3,
-                        shot_tag: "CAM 03 • CONTROL CAB SALUTE • 56MM",
-                        title: format!("{} — MISSION ACCOMPLISHED", ap.icao),
-                        subtitle: "The watch team gathers at the glass as the jets thunder past the cab.".to_string(),
-                    }
-                } else {
-                    CutsceneMeta {
-                        progress: p,
-                        fade,
-                        shot_idx: 4,
-                        shot_tag: "CAM 04 • HORIZON PULLBACK • 46MM",
-                        title: "ALL 28 GLOBAL AIRPORTS UNLOCKED".to_string(),
-                        subtitle: "From Arctic Pajala to Atlanta's five runways — the skies are yours.".to_string(),
-                    }
-                }
-            }
+            acc += sd.dur;
+        }
+        let fade_out_s = match self.cutscene {
+            CutsceneKind::StoryEnding => 1.6,
+            CutsceneKind::TowerShuttle => 0.5,
+            _ => 0.0,
+        };
+        if fade_out_s > 0.0 && tt > total - fade_out_s {
+            fade = fade.max(smootherstep((tt - (total - fade_out_s)) / fade_out_s) * 0.8);
+        }
+        CutsceneMeta {
+            progress: p,
+            fade: fade.clamp(0.0, 1.0),
+            shot_idx: (loc.idx + 1) as u8,
+            shot_tag: shot.tag,
+            title,
+            subtitle,
+            shot_count: table.len() as u8,
+            shot_k: loc.k,
+            shot_time_s: tt - loc.start,
+            shot_dur_s: loc.dur,
+            cuts,
+            lower_third: info_lines(&ctx, shot.info),
+            title_card: shot.title_card,
+            end_card: shot.end_card,
+            shimmer: shot.shimmer,
         }
     }
 
@@ -749,110 +746,31 @@ impl TowerSim {
         if self.cutscene != CutsceneKind::None {
             self.cutscene_t += dt;
             let p = (self.cutscene_t / self.cutscene_duration.max(0.1)).clamp(0.0, 1.0);
-            match self.cutscene {
-                CutsceneKind::TowerEntry => {
-                    self.elevator_door_open = if p < 0.54 {
-                        0.0
-                    } else if p < 0.80 {
-                        smootherstep((p - 0.54) / 0.14)
-                    } else {
-                        1.0 - smootherstep((p - 0.80) / 0.16)
-                    };
-                    if p >= 1.0 {
+            let table = self.active_table();
+            let tt = p * shot_total(table);
+            let loc = locate_shot(table, tt);
+            let [d0, d1, ramp] = table[loc.idx].door;
+            self.elevator_door_open = lerp(d0, d1, smootherstep(loc.k / ramp.max(0.01)));
+            if self.cutscene == CutsceneKind::TowerShuttle {
+                let (pos, look, fov, roll) = self.director_pose(ap, *current_tower_idx);
+                self.shuttle_cam_pos = pos;
+                self.shuttle_cam_look = look;
+                self.shuttle_cam_fov = fov;
+                self.shuttle_cam_roll = roll;
+            }
+            if p >= 1.0 {
+                match self.cutscene {
+                    CutsceneKind::TowerEntry => {
                         self.elevator_door_open = 0.0;
-                        self.cutscene = CutsceneKind::None;
                     }
-                }
-                CutsceneKind::TowerShuttle => {
-                    let from_t = &ap.towers[self.shuttle_from_tower % ap.towers.len()];
-                    let to_t = &ap.towers[self.shuttle_target_tower % ap.towers.len()];
-                    let (van_pos, van_hdg) = self.shuttle_van_pose(ap).unwrap_or(([from_t.pos[0], 0.0, from_t.pos[2]], 0.0));
-                    let vrad = van_hdg.to_radians();
-                    let vfx = vrad.sin();
-                    let vfz = -vrad.cos();
-                    let vrx = vrad.cos();
-                    let vrz = vrad.sin();
-                    if p < 0.22 {
-                        // Shot 1: Exterior crane descending from departing cab toward the waiting shuttle van
-                        let k = smootherstep(p / 0.22);
-                        let start_pos = [
-                            from_t.pos[0] + from_t.cab_radius_m * 1.4,
-                            from_t.cab_height_m + 3.0,
-                            from_t.pos[2] + from_t.cab_radius_m * 1.6,
-                        ];
-                        let end_pos = [van_pos[0] + vrx * 9.5 - vfx * 7.0, 4.6, van_pos[2] + vrz * 9.5 - vfz * 7.0];
-                        self.shuttle_cam_pos = lerp3(start_pos, end_pos, k);
-                        self.shuttle_cam_look = lerp3(
-                            [from_t.pos[0], from_t.cab_height_m * 0.72, from_t.pos[2]],
-                            [van_pos[0] + vfx * 6.0, 1.5, van_pos[2] + vfz * 6.0],
-                            k,
-                        );
-                        self.shuttle_cam_fov = lerp(48.0, 44.0, k);
-                        self.shuttle_cam_roll = lerp(2.2, -1.5, k);
-                    } else if p < 0.52 {
-                        // Shot 2: Low-slung dynamic chase camera behind & right of the moving shuttle van
-                        let k = smootherstep((p - 0.22) / 0.30);
-                        let bounce = (p * 36.0).sin() * 0.05;
-                        let side = lerp(6.8, -5.2, k);
-                        self.shuttle_cam_pos = [
-                            van_pos[0] - vfx * 11.5 + vrx * side,
-                            2.55 + bounce,
-                            van_pos[2] - vfz * 11.5 + vrz * side,
-                        ];
-                        self.shuttle_cam_look = lerp3(
-                            [van_pos[0] + vfx * 14.0, 1.8, van_pos[2] + vfz * 14.0],
-                            [to_t.pos[0], 14.0, to_t.pos[2]],
-                            k * 0.55,
-                        );
-                        self.shuttle_cam_fov = lerp(40.0, 46.0, k);
-                        self.shuttle_cam_roll = -3.8 * (1.0 - k * 0.6);
-                    } else if p < 0.78 {
-                        // Shot 3: Crisp shuttle windshield POV looking toward looming destination tower
-                        let k = smootherstep((p - 0.52) / 0.26);
-                        let micro_bounce = (p * 48.0).sin() * 0.035;
-                        self.shuttle_cam_pos = [
-                            van_pos[0] + vfx * 1.4,
-                            2.15 + micro_bounce,
-                            van_pos[2] + vfz * 1.4,
-                        ];
-                        self.shuttle_cam_look = [
-                            to_t.pos[0],
-                            lerp(10.0, to_t.cab_height_m * 0.85, k),
-                            to_t.pos[2],
-                        ];
-                        self.shuttle_cam_fov = lerp(64.0, 56.0, k);
-                        self.shuttle_cam_roll = (k * std::f32::consts::PI).sin() * 1.8;
-                    } else {
-                        // Shot 4: Rapid exterior ascension crane up destination tower facade
-                        let k = smootherstep((p - 0.78) / 0.22);
-                        let ang = lerp(0.55, -0.35, k);
-                        let cr = to_t.cab_radius_m * 1.65;
-                        let h = lerp(4.2, to_t.cab_height_m + 3.2, k);
-                        self.shuttle_cam_pos = [
-                            to_t.pos[0] + ang.sin() * cr,
-                            h,
-                            to_t.pos[2] + ang.cos() * cr,
-                        ];
-                        self.shuttle_cam_look = [
-                            lerp(to_t.pos[0], 0.0, k * 0.75),
-                            lerp(to_t.cab_height_m + 1.0, to_t.cab_height_m * 0.8, k),
-                            lerp(to_t.pos[2], 0.0, k * 0.75),
-                        ];
-                        self.shuttle_cam_fov = lerp(52.0, 62.0, k);
-                        self.shuttle_cam_roll = lerp(-2.5, 0.0, k);
-                    }
-                    if p >= 1.0 {
+                    CutsceneKind::TowerShuttle => {
+                        let to_t = &ap.towers[self.shuttle_target_tower % ap.towers.len()];
                         *current_tower_idx = self.shuttle_target_tower % ap.towers.len();
                         self.sync_to_cab_radius(to_t.cab_radius_m);
-                        self.cutscene = CutsceneKind::None;
                     }
+                    _ => {}
                 }
-                CutsceneKind::StoryEnding => {
-                    if p >= 1.0 {
-                        self.cutscene = CutsceneKind::None;
-                    }
-                }
-                CutsceneKind::None => {}
+                self.cutscene = CutsceneKind::None;
             }
         }
 
@@ -864,111 +782,8 @@ impl TowerSim {
         let cab_y = t.cab_height_m;
         let cab_r = t.cab_radius_m.max(4.8);
         match self.cutscene {
-            CutsceneKind::TowerEntry => {
-                let p = (self.cutscene_t / self.cutscene_duration.max(0.1)).clamp(0.0, 1.0);
-                if p < 0.30 {
-                    // Shot 1: Sweeping banked aerial establishing arc
-                    let k = smootherstep(p / 0.30);
-                    let ang = lerp(-1.15, -0.32, k);
-                    let rad = lerp(335.0, 148.0, k);
-                    let pos = [
-                        t.pos[0] + ang.sin() * rad,
-                        cab_y + lerp(108.0, 26.0, k),
-                        t.pos[2] - ang.cos() * rad * 0.9 - 35.0,
-                    ];
-                    let look = [t.pos[0], cab_y * lerp(0.55, 0.92, k), t.pos[2]];
-                    (pos, look, lerp(58.0, 48.0, k), lerp(-6.2, -2.0, k))
-                } else if p < 0.56 {
-                    // Shot 2: Low-angle exterior crane spiraling up the tower structural shaft
-                    let k = smootherstep((p - 0.30) / 0.26);
-                    let ang = lerp(2.25, 3.05, k);
-                    let cr = (cab_r * 3.1).max(20.0);
-                    let pos = [
-                        t.pos[0] + ang.sin() * cr,
-                        lerp(cab_y * 0.24, cab_y + 3.8, k),
-                        t.pos[2] - ang.cos() * cr,
-                    ];
-                    let look = [t.pos[0], cab_y + lerp(0.5, 2.2, k), t.pos[2]];
-                    (pos, look, lerp(46.0, 54.0, k), lerp(3.4, 0.0, k))
-                } else if p < 0.78 {
-                    // Shot 3: Interior cab elevator arrival walking toward panoramic center
-                    let k = smootherstep((p - 0.56) / 0.22);
-                    let bob = (k * std::f32::consts::PI * 4.0).sin() * 0.025;
-                    let start_z = t.pos[2] + cab_r * 0.42;
-                    let end_z = t.pos[2] + 0.35;
-                    let pos = [t.pos[0], cab_y + 1.68 + bob, lerp(start_z, end_z, k)];
-                    let look = [
-                        t.pos[0] + (k * std::f32::consts::PI).sin() * 14.0,
-                        cab_y + lerp(1.35, 0.65, k),
-                        t.pos[2] - 85.0,
-                    ];
-                    (pos, look, lerp(44.0, 54.0, k), 0.0)
-                } else {
-                    // Shot 4: Seamless Steadicam glide right into the controller's starting station
-                    let k = smootherstep((p - 0.78) / 0.22);
-                    let from_pos = [t.pos[0], cab_y + 1.68, t.pos[2] + 0.35];
-                    let target_pos = [
-                        t.pos[0] + self.player_local_pos[0],
-                        cab_y + 1.68,
-                        t.pos[2] + self.player_local_pos[2],
-                    ];
-                    let pos = lerp3(from_pos, target_pos, k);
-                    let rad = self.yaw_deg.to_radians();
-                    let prad = self.pitch_deg.to_radians();
-                    let final_look = [
-                        target_pos[0] + rad.sin() * prad.cos() * 100.0,
-                        target_pos[1] + prad.sin() * 100.0,
-                        target_pos[2] - rad.cos() * prad.cos() * 100.0,
-                    ];
-                    let start_look = [t.pos[0], cab_y + 0.5, t.pos[2] - 95.0];
-                    (pos, lerp3(start_look, final_look, k), lerp(54.0, 62.0, k), 0.0)
-                }
-            }
-            CutsceneKind::TowerShuttle => {
-                (self.shuttle_cam_pos, self.shuttle_cam_look, self.shuttle_cam_fov, self.shuttle_cam_roll)
-            }
-            CutsceneKind::StoryEnding => {
-                let p = (self.cutscene_t / self.cutscene_duration.max(0.1)).clamp(0.0, 1.0);
-                let planes = self.ending_formation_poses(ap, tower_idx);
-                let (lead_pos, lead_hdg, _) = planes.first().copied().unwrap_or(([t.pos[0], cab_y + 30.0, t.pos[2]], 0.0, 0.0));
-                if p < 0.25 {
-                    // Shot 1: Low runway-threshold telephoto tracking approaching 3-ship formation
-                    let k = smootherstep(p / 0.25);
-                    let pos = [t.pos[0] - 95.0, lerp(14.0, 26.0, k), t.pos[2] + 185.0];
-                    (pos, lead_pos, lerp(38.0, 44.0, k), -2.2)
-                } else if p < 0.52 {
-                    // Shot 2: Dynamic wingman air-to-air chase beside formation looking across toward tower
-                    let k = smootherstep((p - 0.25) / 0.27);
-                    let hrad = lead_hdg.to_radians();
-                    let fx = hrad.sin();
-                    let fz = -hrad.cos();
-                    let rx = hrad.cos();
-                    let rz = hrad.sin();
-                    let side = lerp(36.0, 44.0, k);
-                    let pos = [
-                        lead_pos[0] + rx * side - fx * 26.0,
-                        lead_pos[1] + lerp(6.0, 10.0, k),
-                        lead_pos[2] + rz * side - fz * 26.0,
-                    ];
-                    let look = lerp3(lead_pos, [t.pos[0], cab_y + 3.0, t.pos[2]], 0.35 + 0.30 * k);
-                    (pos, look, lerp(50.0, 54.0, k), 7.5 * (1.0 - k * 0.4))
-                } else if p < 0.78 {
-                    // Shot 3: Inside tower cab watching formation roar across panoramic glass
-                    let pos = [t.pos[0], cab_y + 1.72, t.pos[2] - 1.2];
-                    (pos, lead_pos, 56.0, 0.0)
-                } else {
-                    // Shot 4: High celebratory pull-back orbit across airport & skyline
-                    let k = smootherstep((p - 0.78) / 0.22);
-                    let ang = lerp(-0.5, 0.85, k);
-                    let rad = lerp(145.0, 345.0, k);
-                    let pos = [
-                        t.pos[0] + ang.cos() * rad,
-                        cab_y + lerp(36.0, 138.0, k),
-                        t.pos[2] + ang.sin() * rad,
-                    ];
-                    let look = [t.pos[0], cab_y * 0.55, t.pos[2]];
-                    (pos, look, lerp(48.0, 58.0, k), lerp(2.0, 0.0, k))
-                }
+            CutsceneKind::TowerEntry | CutsceneKind::TowerShuttle | CutsceneKind::StoryEnding => {
+                self.director_pose(ap, tower_idx)
             }
             CutsceneKind::None => {
                 let elev_y_offset = if self.elevator_riding_s > 0.0 {

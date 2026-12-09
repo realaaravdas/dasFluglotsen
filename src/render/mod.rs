@@ -2,6 +2,7 @@ pub mod geomesh;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod globe;
 pub mod iconic;
+pub mod landmarks;
 pub mod mesh;
 pub mod models;
 pub mod scene;

@@ -41,6 +41,8 @@ pub struct DesktopUiState {
     pub ending_dismissed: bool,
     pub globe: GlobeView,
     pub globe_open: bool,
+    /// current tutorial step (None = tutorial not running)
+    pub tutorial: Option<usize>,
     /// airport the globe is currently flying towards (+ whether it starts a fresh freeform shift)
     pub globe_launch: Option<(String, bool)>,
     pub globe_glide: Option<(f32, f32)>,
@@ -63,6 +65,7 @@ impl Default for DesktopUiState {
             ending_dismissed: false,
             globe: GlobeView::default(),
             globe_open: false,
+            tutorial: None,
             globe_launch: None,
             globe_glide: None,
         }
@@ -347,6 +350,7 @@ pub fn draw_desktop_ui(
     } else if !snap.computer_open {
         // 4. First-Person Tower HUD + 3D World Aircraft Spatial Tags & Direct Clearance Bar
         draw_tower_hud(&ctx, sim, ui_state, &snap);
+        crate::tutorial::draw(&ctx, &mut ui_state.tutorial, sim.tower.computer_open);
     }
 
     // 5. Interactive ATC Computer Window
@@ -521,7 +525,7 @@ fn draw_landing_window(
         painter.text(
             egui::pos2(screen.min.x + 40.0, screen.max.y - 26.0),
             egui::Align2::LEFT_CENTER,
-            "v0.7  \u{2022}  28 REAL AIRPORTS  \u{2022}  MAP DATA \u{00A9} OPENSTREETMAP CONTRIBUTORS",
+            "ALPHA 0.1.0  \u{2022}  28 REAL AIRPORTS  \u{2022}  MAP DATA \u{00A9} OPENSTREETMAP CONTRIBUTORS",
             egui::FontId::proportional(11.0),
             Color32::from_rgb(120, 130, 148),
         );
@@ -546,6 +550,12 @@ fn draw_landing_window(
                 (LandingTab::Freeform, "Free Shift", "Pick any airport on the globe"),
                 (LandingTab::Load, "Load Game", "Resume a save or import a code"),
             ] {
+                if tab == LandingTab::Load {
+                    if menu_item(ui, "Tutorial", "Guided first shift at San Francisco", false).clicked() {
+                        sim.start_freeform("KSFO", Some(14.0), Some(WeatherType::Clear));
+                        ui_state.tutorial = Some(0);
+                    }
+                }
                 if menu_item(ui, title, sub, ui_state.landing_tab == tab).clicked() {
                     ui_state.landing_tab = tab;
                 }

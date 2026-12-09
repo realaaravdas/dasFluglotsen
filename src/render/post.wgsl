@@ -112,7 +112,7 @@ fn fs_composite(in: PostOut) -> @location(0) vec4<f32> {
     let r2 = dot(centered * vec2<f32>(pp.sun.w, 1.0), centered * vec2<f32>(pp.sun.w, 1.0));
 
     // Lens: radial chromatic aberration (sub-pixel at centre, ~1.5px at corners)
-    let ca = centered * (r2 * 2.2 + 0.0) * px * 1.8;
+    let ca = centered * (r2 * 2.2 + 0.0) * px * 0.35;
     let c_center = vec3<f32>(
         textureSampleLevel(t_hdr, s_linear, in.uv + ca, 0.0).r,
         textureSampleLevel(t_hdr, s_linear, in.uv, 0.0).g,
@@ -124,7 +124,7 @@ fn fs_composite(in: PostOut) -> @location(0) vec4<f32> {
     let c_e = textureSampleLevel(t_hdr, s_linear, in.uv + vec2<f32>( px.x, 0.0), 0.0).rgb;
     // 5-tap Contrast Adaptive Sharpening (CAS-lite) before tone mapping, luminance-limited to avoid HDR halos
     let avg_nbr = (c_n + c_s + c_w + c_e) * 0.25;
-    let sharp = clamp(c_center + (c_center - avg_nbr) * 0.35, c_center * 0.6, c_center * 1.6 + vec3<f32>(0.02));
+    let sharp = clamp(c_center + (c_center - avg_nbr) * 0.5, c_center * 0.6, c_center * 1.6 + vec3<f32>(0.02));
 
     // Wide physically-motivated glare: 3-radius bloom pyramid (tight core + mid + broad veil)
     let b0 = textureSampleLevel(t_bloom, s_linear, in.uv, 0.0).rgb;
@@ -138,9 +138,9 @@ fn fs_composite(in: PostOut) -> @location(0) vec4<f32> {
         b1 += textureSampleLevel(t_bloom, s_linear, in.uv + taps[i] * px * 14.0, 0.0).rgb;
         b2 += textureSampleLevel(t_bloom, s_linear, in.uv + taps[i] * px * 42.0, 0.0).rgb;
     }
-    let bloom = b0 * 0.55 + b1 * 0.10 + b2 * 0.05;
+    let bloom = b0 * 0.30 + b1 * 0.045 + b2 * 0.02;
 
-    var col = sharp + bloom * 0.46;
+    var col = sharp + bloom * 0.34;
 
     // Sun glare + crepuscular rays marched through the (already blurred) bright-pass: occluders cast shafts
     if pp.sun.z > 0.01 {
@@ -158,7 +158,7 @@ fn fs_composite(in: PostOut) -> @location(0) vec4<f32> {
         let falloff = exp(-sd * 1.7);
         col += ray * (1.0 / 28.0) * 0.55 * falloff * pp.sun.z;
         // soft veiling glare around the sun and faint anamorphic streak
-        let streak = exp(-abs(to_sun.y) * 38.0) * exp(-abs(to_sun.x) * 2.4) * 0.05;
+        let streak = exp(-abs(to_sun.y) * 38.0) * exp(-abs(to_sun.x) * 2.4) * 0.012;
         col += vec3<f32>(1.0, 0.82, 0.62) * (exp(-sd * 5.5) * 0.10 + streak) * pp.sun.z;
     }
 

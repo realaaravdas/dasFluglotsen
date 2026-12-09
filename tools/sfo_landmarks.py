@@ -129,13 +129,13 @@ def roof_gable(name, W, rise, mullion_step=2.4):
 # --------------------------------------------------------------------------------------------------
 # curtain wall, canopy, fins, columns, letters
 # --------------------------------------------------------------------------------------------------
-def curtain_wall(name, H, L=6.0):
+def curtain_wall(name, H, L=12.0):
     m = Model(name)
     m.box("sfo_concrete", (0, 0.55, 0), (L, 1.1, 0.5))
     gh = H - 1.1 - 0.7
     m.box("sfo_glass", (0, 1.1 + gh / 2, 0.0), (L, gh, 0.1))
     m.box("sfo_white", (0, H - 0.35, 0.05), (L, 1.05, 0.7))  # head beam / parapet
-    for k in range(4):
+    for k in range(int(L / 1.5)):
         x = -L / 2 + k * 1.5
         m.box("sfo_mullion", (x, 1.1 + gh / 2, 0.14), (0.1, gh, 0.30))
     yy = 1.1 + 3.9

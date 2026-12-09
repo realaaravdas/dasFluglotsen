@@ -386,17 +386,27 @@ impl TowerSim {
             };
         }
 
-        if let Some(elena) = self.colleagues.get_mut(0) {
-            elena.base_pos = [-edge_r * 0.50, 0.0, -edge_r * 0.78];
-            elena.local_pos = elena.base_pos;
-        }
-        if let Some(marcus) = self.colleagues.get_mut(1) {
-            marcus.base_pos = [edge_r * 0.50, 0.0, -edge_r * 0.78];
-            marcus.local_pos = marcus.base_pos;
-        }
-        if let Some(supervisor) = self.colleagues.get_mut(2) {
-            supervisor.base_pos = [cab_radius * 0.24, 0.0, cab_radius * 0.16];
-            supervisor.local_pos = supervisor.base_pos;
+        // Stand each colleague just behind their workstation, clear of every obstacle, facing the glass.
+        let stations = [(-0.5_f32, -0.78_f32), (0.5, -0.78), (0.24 * cab_radius / edge_r.max(0.1), 0.16 * cab_radius / edge_r.max(0.1))];
+        for (i, st) in stations.iter().enumerate() {
+            let len = (st.0 * st.0 + st.1 * st.1).sqrt().max(0.01);
+            let (dx, dz) = (st.0 / len, st.1 / len);
+            let mut dist = if i < 2 { edge_r - 1.75 } else { len * edge_r };
+            let mut pos = [dx * dist, dz * dist];
+            let mut guard = 0;
+            while cab_blocked(cab_radius, pos[0], pos[1], &[]) && guard < 40 {
+                dist -= 0.15;
+                pos = [dx * dist, dz * dist];
+                guard += 1;
+            }
+            if let Some(c) = self.colleagues.get_mut(i) {
+                c.base_pos = [pos[0], 0.0, pos[1]];
+                c.local_pos = c.base_pos;
+                if i < 2 {
+                    // face the console / window (outward from centre)
+                    c.yaw_deg = dx.atan2(-dz).to_degrees();
+                }
+            }
         }
         self.paper_plane.local_pos = [1.25, 1.08, -edge_r + 0.15];
     }
@@ -799,8 +809,9 @@ impl TowerSim {
         // Animate colleagues subtly patrolling/gesturing at consoles
         for (i, c) in self.colleagues.iter_mut().enumerate() {
             c.anim_phase += dt * (1.2 + i as f32 * 0.2);
-            c.local_pos[0] = c.base_pos[0] + (c.anim_phase * 0.35).sin() * 0.45;
-            c.local_pos[2] = c.base_pos[2] + (c.anim_phase * 0.28).cos() * 0.25;
+            // stay planted at the workstation: only a faint weight shift, no gliding around the room
+            c.local_pos[0] = c.base_pos[0] + (c.anim_phase * 0.35).sin() * 0.02;
+            c.local_pos[2] = c.base_pos[2] + (c.anim_phase * 0.28).cos() * 0.02;
         }
 
         // Cutscene progression

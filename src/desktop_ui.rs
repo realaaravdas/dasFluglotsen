@@ -920,7 +920,7 @@ fn draw_tower_hud(
             let worst = waiting.iter().map(|w| w.1).fold(0.0_f32, f32::max);
             let col = if worst > 120.0 { Color32::from_rgb(255, 90, 90) } else if worst > 45.0 { Color32::from_rgb(255, 176, 32) } else { Color32::from_rgb(120, 210, 255) };
             egui::Area::new(egui::Id::unique("hud_attention"))
-                .anchor(egui::Align2::RIGHT_TOP, Vec2::new(-14.0, 38.0))
+                .anchor(egui::Align2::LEFT_TOP, Vec2::new(14.0, 200.0))
                 .show(ctx, |ui| {
                     egui::Frame::NONE
                         .fill(Color32::from_rgba_unmultiplied(14, 18, 30, 215))

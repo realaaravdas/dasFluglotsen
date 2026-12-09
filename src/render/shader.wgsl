@@ -724,7 +724,7 @@ fn interior_room(wp: vec3<f32>, uvc: vec2<f32>, V: vec3<f32>, T: vec3<f32>, B: v
         col = tint * 0.50;
     }
     let depthfade = exp(-t * 0.045);
-    let day_gain = 0.10 + 0.07 * (1.0 - night);
+    let day_gain = 0.07 + 0.05 * (1.0 - night);
     let gain = day_gain + night * 1.05 * lit;
     return col * gain * depthfade;
 }
@@ -941,7 +941,7 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         let sun_refl_pow = mix(220.0, 14.0, rough);
         let sun_refl = u.sun_color.rgb * pow(max(dot(refl_dir, l), 0.0), sun_refl_pow) * mix(1.25, 0.05, rough);
         let env_vis = pow(1.0 - rough, 1.75) * mix(0.38, 1.0, shadow * 0.5 + 0.5);
-        let ibl_spec = (env_refl + sun_refl) * fresnel * env_vis * total_ao * (0.64 + metal * 0.78) * (1.0 + glass_amt * 2.2);
+        let ibl_spec = (env_refl + sun_refl) * fresnel * env_vis * total_ao * (0.64 + metal * 0.78) * (1.0 + glass_amt * 3.6);
 
         // 3-Layer Control Tower Cab Architectural Lighting (Warm Ceiling Specular + Cyan Console Bounce + Amber Perimeter Floor Wash)
         var cab_diff = vec3<f32>(0.0);

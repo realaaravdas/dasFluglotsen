@@ -193,3 +193,9 @@ The web/WASM build is no longer a target; work focuses on the native desktop app
 - Airfield detail: taxiway centreline lights, runway centreline lights, hold-short signs, stand lead-in lines, stop bars and stand boards.
 - Engine decision: staying on wgpu (PBR, shadows, instancing already in place).
 - Known gaps: models are procedural, buildings are extruded footprints, vehicle wheels do not rotate, no real logos.
+
+## Update: real glass, bridges, menu
+- Curtain-wall glass (texture layers 3 and 10) now uses shader interior mapping: a ray-marched room (floor, ceiling light panels, back wall, desks) sits behind each pane, lit at night, with strong sky/sun reflection on top. Some wall sections use tinted solar-control glass (bronze/green/blue-grey) with no interior.
+- Roads: round caps/joins at junctions; OSM bridge/layer tags are baked (level in the high nibble of the line kind) and drawn as elevated decks with parapets and piers; ambient traffic follows deck heights. Only KSFO has been re-baked so far.
+- Main menu restyled (dark cinematic layout, amber accent).
+- Not done: per-airport photo-based building recreation for all 28 airports, real terminal interiors beyond the shader room, text rendering could not be verified in the headless renderer.

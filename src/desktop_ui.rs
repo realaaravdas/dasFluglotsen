@@ -893,6 +893,23 @@ fn draw_tower_hud(
             });
     }
 
+    if sim.tower.drone.active {
+        egui::Area::new(egui::Id::unique("drone_hud"))
+            .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -64.0))
+            .show(ctx, |ui| {
+                let d = &sim.tower.drone;
+                egui::Frame::NONE
+                    .fill(Color32::from_rgba_unmultiplied(10, 14, 22, 215))
+                    .stroke(Stroke::new(1.5, Color32::from_rgb(120, 230, 150)))
+                    .corner_radius(CornerRadius::same(6))
+                    .inner_margin(egui::Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(format!("DRONE CAM  ·  ALT {:.0} m  ·  HDG {:03.0}", d.pos[1], d.yaw_deg)).monospace().strong().color(Color32::from_rgb(120, 230, 150)));
+                        ui.label(RichText::new("WASD fly · Space up · Ctrl/C down · Shift boost · B recall").size(11.0).color(Color32::from_gray(190)));
+                    });
+            });
+    }
+
     // "Stop tracking" control while the camera follows an aircraft
     if sim.tower.tracking_ac.is_some() {
         egui::Area::new(egui::Id::unique("stop_tracking"))
@@ -1003,7 +1020,7 @@ fn draw_tower_hud(
         .anchor(egui::Align2::RIGHT_TOP, Vec2::new(-14.0, 38.0))
         .show(ctx, |ui| {
             egui::Frame::window(ui.style()).show(ui, |ui| {
-                ui.label(RichText::new("WASD Move • Drag Look • [E] Interact • [Tab] ATC PC").size(11.0));
+                ui.label(RichText::new("WASD Move • Drag Look • [E] Interact • [Tab] ATC PC • [B] Drone • Balcony door: east side").size(11.0));
                 egui::Grid::new("quick_actions_grid").num_columns(2).spacing([6.0, 5.0]).show(ui, |ui| {
                     if ui.add(aqua_primary_button("ATC Computer")).clicked() {
                         sim.interact_with(InteractableId::AtcComputer);

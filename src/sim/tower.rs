@@ -25,6 +25,40 @@ pub fn cab_obstacles(r: f32) -> Vec<[f32; 4]> {
     v
 }
 
+/// Balcony: door bearing (degrees from north, 90 = east) and how far the catwalk extends beyond the glass line.
+pub const BALCONY_DOOR_DEG: f32 = 90.0;
+pub const BALCONY_OUT_M: f32 = 1.9;
+
+/// Walkable area of the cab: the room, a narrow door corridor through the glass on the east side, and the outer balcony ring.
+pub fn balcony_walkable(cab_radius: f32, x: f32, z: f32) -> bool {
+    let edge_r = (cab_radius * 0.84).max(4.4);
+    let max_r = (cab_radius - 1.4).max(3.5);
+    let r = (x * x + z * z).sqrt();
+    if r <= max_r {
+        return true;
+    }
+    let d = BALCONY_DOOR_DEG.to_radians();
+    let (dx, dz) = (d.sin(), -d.cos());
+    let along = x * dx + z * dz;
+    let across = (x * dz - z * dx).abs();
+    if r <= edge_r + 0.15 {
+        // door corridor
+        return along > 0.0 && across < 0.55;
+    }
+    r <= edge_r + BALCONY_OUT_M - 0.35
+}
+
+/// Free-flying camera drone launched from the tower.
+#[derive(Debug, Clone, Default)]
+pub struct DroneState {
+    pub active: bool,
+    pub pos: [f32; 3],
+    pub yaw_deg: f32,
+    pub pitch_deg: f32,
+    pub boost: bool,
+    pub up: f32,
+}
+
 /// True when the player (radius 0.35 m) at cab-local (x, z) would overlap furniture, a console bay or a colleague.
 pub fn cab_blocked(r: f32, x: f32, z: f32, people: &[[f32; 2]]) -> bool {
     const PR: f32 = 0.35;
@@ -35,7 +69,7 @@ pub fn cab_blocked(r: f32, x: f32, z: f32, people: &[[f32; 2]]) -> bool {
     }
     // controller consoles hug the glass on the front arc
     let edge_r = (r * 0.84).max(4.4);
-    if z < 1.0 && (x * x + z * z).sqrt() > edge_r - 1.25 {
+    if z < 1.0 && (x * x + z * z).sqrt() > edge_r - 1.25 && !(x > 0.0 && z.abs() < 0.62) {
         return true;
     }
     people.iter().any(|p| (x - p[0]).hypot(z - p[1]) < 0.55 + PR)
@@ -235,6 +269,7 @@ pub struct TowerSim {
     pub binoculars_zoom: bool,
     /// aircraft the camera is currently following ("Track in 3D"); None = free look
     pub tracking_ac: Option<u32>,
+    pub drone: DroneState,
     pub computer_open: bool,
     pub computer_zoom: f32, // 0.0 normal cab view .. 1.0 zoomed into center iMac monitor
     pub blinds_tint: f32,   // 0.0 clear .. 0.65 tinted
@@ -326,6 +361,7 @@ impl Default for TowerSim {
             chair_spin_deg: 0.0,
             binoculars_zoom: false,
             tracking_ac: None,
+            drone: DroneState::default(),
             computer_open: false,
             computer_zoom: 0.0,
             blinds_tint: 0.0,
@@ -692,6 +728,20 @@ impl TowerSim {
             self.tracking_ac = None;
             self.binoculars_zoom = false;
         }
+        if self.drone.active {
+            // the drone steals the controls: mouse looks, WASD flies, Space/Ctrl climb and descend
+            self.drone.yaw_deg = (self.drone.yaw_deg + yaw_delta).rem_euclid(360.0);
+            self.drone.pitch_deg = (self.drone.pitch_deg + pitch_delta).clamp(-85.0, 85.0);
+            let sp = if self.drone.boost { 70.0 } else { 22.0 } * dt;
+            let yr = self.drone.yaw_deg.to_radians();
+            let pr = self.drone.pitch_deg.to_radians();
+            let (fx, fz) = (yr.sin(), -yr.cos());
+            self.drone.pos[0] += (fx * pr.cos() * fwd + yr.cos() * right) * sp;
+            self.drone.pos[2] += (fz * pr.cos() * fwd + yr.sin() * right) * sp;
+            self.drone.pos[1] += (pr.sin() * fwd + self.drone.up) * sp;
+            self.drone.pos[1] = self.drone.pos[1].clamp(1.5, 450.0);
+            return;
+        }
         self.yaw_deg = (self.yaw_deg + yaw_delta).rem_euclid(360.0);
         self.pitch_deg = (self.pitch_deg + pitch_delta).clamp(-78.0, 72.0);
 
@@ -717,15 +767,35 @@ impl TowerSim {
         let mut nz = self.player_local_pos[2] + (fz * fwd + rz * right) * speed;
 
         let max_r = (cab_radius - 1.4).max(3.5);
-        let dist = (nx * nx + nz * nz).sqrt();
-        if dist > max_r {
-            nx = nx / dist * max_r;
-            nz = nz / dist * max_r;
+        let edge_r = (cab_radius * 0.84).max(4.4);
+        let (px, pz) = (self.player_local_pos[0], self.player_local_pos[2]);
+        let was_out = (px * px + pz * pz).sqrt() > max_r - 0.001;
+        if !balcony_walkable(cab_radius, nx, nz) {
+            if was_out {
+                // already in the door corridor / on the balcony: slide along the railing instead of snapping back inside
+                if balcony_walkable(cab_radius, nx, pz) {
+                    nz = pz;
+                } else if balcony_walkable(cab_radius, px, nz) {
+                    nx = px;
+                } else {
+                    nx = px;
+                    nz = pz;
+                }
+            } else {
+                let dist = (nx * nx + nz * nz).sqrt();
+                nx = nx / dist * max_r;
+                nz = nz / dist * max_r;
+                if !balcony_walkable(cab_radius, nx, nz) {
+                    nx = px;
+                    nz = pz;
+                }
+            }
         }
+        let outside = (nx * nx + nz * nz).sqrt() > edge_r - 0.3;
         // solid furniture, the elevator core and the watch team: slide along obstacles instead of walking through
         let (ox, oz) = (self.player_local_pos[0], self.player_local_pos[2]);
         let people: Vec<[f32; 2]> = self.colleagues.iter().map(|c| [c.local_pos[0], c.local_pos[2]]).collect();
-        if cab_blocked(cab_radius, nx, nz, &people) {
+        if !outside && cab_blocked(cab_radius, nx, nz, &people) {
             if !cab_blocked(cab_radius, nx, oz, &people) {
                 nz = oz;
             } else if !cab_blocked(cab_radius, ox, nz, &people) {
@@ -852,6 +922,13 @@ impl TowerSim {
         let t = &ap.towers[tower_idx % ap.towers.len()];
         let cab_y = t.cab_height_m;
         let cab_r = t.cab_radius_m.max(4.8);
+        if self.drone.active && self.cutscene == CutsceneKind::None {
+            let yr = self.drone.yaw_deg.to_radians();
+            let pr = self.drone.pitch_deg.to_radians();
+            let p = self.drone.pos;
+            let look = [p[0] + yr.sin() * pr.cos() * 100.0, p[1] + pr.sin() * 100.0, p[2] - yr.cos() * pr.cos() * 100.0];
+            return (p, look, 74.0, 0.0);
+        }
         match self.cutscene {
             CutsceneKind::TowerEntry | CutsceneKind::TowerShuttle | CutsceneKind::StoryEnding => {
                 self.director_pose(ap, tower_idx)

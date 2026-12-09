@@ -148,6 +148,7 @@ pub struct Simulation {
     pub active_disaster: Option<ActiveDisaster>,
     pub next_ac_id: u32,
     pub incursion_cd: f32,
+    pub drone_cd: f32,
     pub spawn_timer_s: f32,
     pub disaster_timer_s: f32,
     pub weather_cycle_s: f32,
@@ -166,6 +167,7 @@ impl Simulation {
             active_disaster: None,
             next_ac_id: 1,
             incursion_cd: 0.0,
+            drone_cd: 0.0,
             spawn_timer_s: 2.0,
             disaster_timer_s: 55.0,
             weather_cycle_s: 95.0,
@@ -1227,6 +1229,9 @@ impl Simulation {
         let mut rep_delta = 0.0_f32;
         let mut delay_acc = 0.0_f32;
         let mut new_go_arounds = 0u32;
+        // a camera drone parked in someone's way: aircraft stop in their tracks (or go around) and the crew lets rip
+        let drone_pos = if self.tower.drone.active && !auto_mode { Some(self.tower.drone.pos) } else { None };
+        let mut drone_hits: Vec<String> = Vec::new();
         // runway occupancy snapshot: (id, runway index, is rolling)
         let occupied: Vec<(u32, usize, [f32; 2])> = self
             .aircraft
@@ -1242,6 +1247,45 @@ impl Simulation {
             ac.beacon_flash = (ac.beacon_flash + dt * 3.0) % 1.0;
             let rw = &ap.runways[ac.assigned_runway % ap.runways.len()];
             let (rw_a, rw_b) = ap.runway_endpoints(rw);
+            if let Some(dp) = drone_pos {
+                let (ddx, ddy, ddz) = (ac.pos[0] - dp[0], ac.pos[1] + 4.0 - dp[1], ac.pos[2] - dp[2]);
+                let near = (ddx * ddx + ddy * ddy + ddz * ddz).sqrt() < ac.aircraft_type.length_m() * 0.5 + 22.0;
+                if near {
+                    let rad = ac.heading_deg.to_radians();
+                    match ac.phase {
+                        FlightPhase::TaxiToGate | FlightPhase::TaxiToRunway | FlightPhase::TaxiToDeIce | FlightPhase::Pushback | FlightPhase::HoldShort | FlightPhase::LineUpAndWait => {
+                            if ac.speed_kts > 0.5 || matches!(ac.phase, FlightPhase::Pushback) {
+                                drone_hits.push(ac.radio_callsign.clone());
+                            }
+                            ac.speed_kts = 0.0;
+                            continue;
+                        }
+                        FlightPhase::TakeoffRoll | FlightPhase::LandingRollout => {
+                            // slam the brakes: hard deceleration, aborted takeoff ends back at the holding point
+                            ac.speed_kts = (ac.speed_kts - 75.0 * dt).max(0.0);
+                            let v = ac.speed_kts * 0.5144;
+                            ac.pos[0] += rad.sin() * v * dt;
+                            ac.pos[2] -= rad.cos() * v * dt;
+                            if ac.phase == FlightPhase::TakeoffRoll && ac.speed_kts < 4.0 {
+                                ac.phase = FlightPhase::HoldShort;
+                                ac.cleared_for_takeoff = false;
+                                ac.cleared_line_up = false;
+                            }
+                            drone_hits.push(ac.radio_callsign.clone());
+                            continue;
+                        }
+                        FlightPhase::InboundApproach | FlightPhase::FinalApproach => {
+                            ac.phase = FlightPhase::GoAround;
+                            ac.cleared_to_land = false;
+                            ac.go_arounds += 1;
+                            new_go_arounds += 1;
+                            drone_hits.push(ac.radio_callsign.clone());
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
+            }
             // a stationary aircraft that is waiting on the tower: escalate while ignored
             let mut waiting_msg: Option<&str> = None;
             match ac.phase {
@@ -1588,6 +1632,28 @@ impl Simulation {
 
         self.aircraft.retain(|a| a.phase != FlightPhase::Departed);
 
+        self.drone_cd = (self.drone_cd - dt).max(0.0);
+        if let Some(cs) = drone_hits.first().cloned() {
+            if self.drone_cd <= 0.0 {
+                self.drone_cd = 4.5;
+                let swear = self.state.chat_engine.swearing_enabled;
+                let pick = self.rng.gen_range(0..3);
+                let text = if swear {
+                    match pick {
+                        0 => format!("{cs}: WHAT THE HELL?! There's a goddamn drone right on our nose — brakes, BRAKES, we're stopping!"),
+                        1 => format!("{cs}: Tower, some idiot's drone is in our face! We've stopped — get that thing the f*** out of the movement area!"),
+                        _ => format!("{cs}: DRONE! DRONE! Slamming the brakes — who the hell is flying that thing?!"),
+                    }
+                } else {
+                    format!("{cs}: Tower, drone directly ahead — we are stopping immediately. Remove it from the movement area!")
+                };
+                self.state.push_caption(&cs, "DRONE", CaptionCategory::Emergency, text, 6.0);
+                self.state.log_event(LogKind::Incident, &cs, "Drone strike hazard — aircraft stopped / aborted. Reputation penalty.");
+                self.state.stats.incidents += 1;
+                self.state.profile.reputation = (self.state.profile.reputation - 1.5).max(0.0);
+            }
+        }
+
         if !auto_mode {
             // runway conflicts: a departure rolling while an arrival rolls out on the same strip
             let conflict = self.aircraft.iter().any(|a| {
@@ -1645,6 +1711,33 @@ impl Simulation {
                 }
             }
         }
+    }
+
+    /// Launch / recall the camera drone. It starts at the player's eye and can fly anywhere over the airfield.
+    pub fn toggle_drone(&mut self) {
+        if self.tower.drone.active {
+            self.tower.drone.active = false;
+            self.state.push_caption("Drone", "DRONE", CaptionCategory::System, "Drone recalled — back at the tower.", 3.0);
+            return;
+        }
+        if self.state.mode == GameMode::Landing || self.tower.cutscene != tower::CutsceneKind::None {
+            return;
+        }
+        let ap = self.current_airport();
+        let tw = &ap.towers[self.state.current_tower_idx % ap.towers.len()];
+        let lp = self.tower.player_local_pos;
+        self.tower.drone.pos = [tw.pos[0] + lp[0], tw.cab_height_m + 1.6, tw.pos[2] + lp[2]];
+        self.tower.drone.yaw_deg = self.tower.yaw_deg;
+        self.tower.drone.pitch_deg = self.tower.pitch_deg;
+        self.tower.drone.active = true;
+        self.tower.computer_open = false;
+        self.state.push_caption(
+            "Drone",
+            "DRONE",
+            CaptionCategory::System,
+            "Drone launched — WASD fly, mouse look, Space up / Ctrl down, Shift boost, B recall. Stay out of the aircraft's way!",
+            6.0,
+        );
     }
 
     pub fn look_at_aircraft(&mut self, ac_id: u32) {
@@ -1933,6 +2026,46 @@ mod tests {
         }
         assert!(loaded, "baggage crews never worked an aircraft");
         assert!(pushed, "tug never pushed an aircraft back");
+    }
+
+    #[test]
+    fn player_can_walk_out_onto_the_balcony() {
+        let mut sim = Simulation::new();
+        sim.start_freeform("KSFO", Some(14.0), Some(WeatherType::Clear));
+        sim.tower.cutscene = tower::CutsceneKind::None;
+        let r = sim.current_airport().towers[0].cab_radius_m;
+        sim.tower.player_local_pos = [0.0, 1.68, 0.0];
+        sim.tower.yaw_deg = 90.0; // face east, toward the door
+        for _ in 0..400 {
+            sim.tower.move_player(1.0, 0.0, 0.0, 0.0, r, 0.02);
+        }
+        let (x, z) = (sim.tower.player_local_pos[0], sim.tower.player_local_pos[2]);
+        let edge_r = (r * 0.84).max(4.4);
+        assert!(x > edge_r + 0.5, "never reached the balcony: x={x} z={z} edge={edge_r}");
+        assert!(tower::balcony_walkable(r, x, z));
+    }
+
+    #[test]
+    fn drone_in_the_way_stops_a_taxiing_aircraft() {
+        let mut sim = Simulation::new();
+        sim.start_freeform("KSFO", Some(14.0), Some(WeatherType::Clear));
+        sim.tower.cutscene = tower::CutsceneKind::None;
+        let id = sim.aircraft.iter().find(|a| a.phase == FlightPhase::TaxiToRunway).map(|a| a.id).expect("taxiing aircraft");
+        let p = sim.aircraft.iter().find(|a| a.id == id).unwrap().pos;
+        sim.tower.drone.active = true;
+        sim.tower.drone.pos = [p[0], p[1] + 6.0, p[2]];
+        let before = sim.aircraft.iter().find(|a| a.id == id).unwrap().pos;
+        for _ in 0..60 {
+            sim.tower.drone.pos = {
+                let a = sim.aircraft.iter().find(|a| a.id == id).unwrap();
+                [a.pos[0], a.pos[1] + 6.0, a.pos[2]]
+            };
+            sim.tick(0.05);
+        }
+        let a = sim.aircraft.iter().find(|a| a.id == id).unwrap();
+        assert!(a.speed_kts < 0.5, "aircraft kept moving");
+        assert!((a.pos[0] - before[0]).hypot(a.pos[2] - before[2]) < 3.0);
+        assert!(sim.state.log.iter().any(|e| e.text.contains("Drone")));
     }
 
     #[test]

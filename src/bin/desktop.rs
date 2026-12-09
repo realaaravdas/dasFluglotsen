@@ -149,6 +149,16 @@ impl DesktopApp {
             }
         }
 
+        self.sim.tower.drone.up = 0.0;
+        self.sim.tower.drone.boost = self.keys.contains(&KeyCode::ShiftLeft) || self.keys.contains(&KeyCode::ShiftRight);
+        if !self.egui_ctx.egui_wants_keyboard_input() {
+            if self.keys.contains(&KeyCode::Space) {
+                self.sim.tower.drone.up += 1.0;
+            }
+            if self.keys.contains(&KeyCode::ControlLeft) || self.keys.contains(&KeyCode::KeyC) {
+                self.sim.tower.drone.up -= 1.0;
+            }
+        }
         let cab_radius = {
             let ap = self.sim.current_airport();
             ap.towers[self.sim.state.current_tower_idx % ap.towers.len()].cab_radius_m
@@ -440,6 +450,7 @@ impl ApplicationHandler for DesktopApp {
                         match code {
                             KeyCode::KeyE => self.sim.interact_focused(),
                             KeyCode::KeyX => self.sim.stop_tracking(),
+                            KeyCode::KeyB => self.sim.toggle_drone(),
                             KeyCode::Tab => {
                                 if self.sim.state.mode != GameMode::Landing {
                                     self.sim.tower.computer_open = !self.sim.tower.computer_open;

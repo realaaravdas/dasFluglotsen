@@ -425,16 +425,23 @@ fn apply_precip(rgb_in: vec3<f32>, frag: vec2<f32>, dist: f32) -> vec3<f32> {
     } else {
         let slant = clamp(lat / 9.0 * 0.9, -0.7, 0.7);
         var acc = 0.0;
-        var zs = array<f32, 5>(4.5, 9.0, 18.0, 36.0, 72.0);
-        let dens = 0.80 * (0.55 + 0.45 * w.precip);
-        for (var i = 0; i < 5; i = i + 1) {
+        var zs = array<f32, 8>(2.4, 4.5, 8.0, 14.0, 26.0, 48.0, 92.0, 180.0);
+        let dens = 0.92 * (0.55 + 0.45 * w.precip);
+        for (var i = 0; i < 8; i = i + 1) {
             let z = zs[i];
             if dist > z {
-                acc += rain_layer(frag, z, t, slant, dens, f32(i) + 1.0) * exp(-z * u.fog_color_density.w * 0.5) * mix(0.60, 0.34, f32(i) / 4.0);
+                // nearer drops are bigger, faint, motion-blurred smears; far ones are thin sharp threads
+                acc += rain_layer(frag, z, t, slant, dens, f32(i) + 1.0) * exp(-z * u.fog_color_density.w * 0.5) * mix(0.42, 0.30, f32(i) / 7.0) * select(1.0, 0.55, i == 0);
             }
         }
-        let streak_col = fogc * 1.9 + vec3<f32>(0.04, 0.05, 0.07) + flash_tint(fl) * 3.0;
-        rgb = mix(rgb, streak_col, clamp(acc * w.precip, 0.0, 0.70));
+        // streaks are lit by the overcast sky (bright against dark backgrounds, faint against the bright sky), not painted white
+        let bg_l = dot(rgb, vec3<f32>(0.3, 0.55, 0.15));
+        let streak_col = fogc * (1.5 + 0.8 * clamp(1.0 - bg_l * 0.5, 0.0, 1.0)) + vec3<f32>(0.03, 0.04, 0.06) + flash_tint(fl) * 3.0;
+        rgb = mix(rgb, streak_col, clamp(acc * w.precip * 1.1, 0.0, 0.62));
+        // mist wash-out: contrast and saturation fall with depth in heavy rain
+        let mist = (1.0 - exp(-dist * 0.00055)) * w.precip * 0.22;
+        let rl = dot(rgb, vec3<f32>(0.3, 0.55, 0.15));
+        rgb = mix(rgb, mix(vec3<f32>(rl), fogc * 1.25, 0.55), mist);
         // distant rain curtain: faint vertically-streaked sheet that grows with depth
         if dist > 90.0 {
             let q = vec2<f32>(frag.x - frag.y * slant, frag.y - t * 60.0) * vec2<f32>(0.9, 0.035);
@@ -476,33 +483,58 @@ fn rain_ripples(p: vec2<f32>, t: f32, inten: f32) -> vec3<f32> {
 }
 
 // Water droplets and runnels on a vertical glass pane. uv in metres (x along the pane, y up).
-// xy = lens-like normal offset, z = water coverage (0..1)
-fn glass_drops(uv: vec2<f32>, t: f32, inten: f32) -> vec3<f32> {
+// n = lens-like normal offset, cover = water coverage (0..1), lens = vertical position inside a drop (-1 top .. 1 bottom),
+// body = drop body mask (drops act as tiny inverting lenses; the caller paints the inverted sky / ground into them)
+struct GlassOut {
+    n: vec2<f32>,
+    cover: f32,
+    lens: f32,
+    body: f32,
+    rim: f32,
+}
+
+fn glass_drops(uv: vec2<f32>, t: f32, inten: f32) -> GlassOut {
+    var o: GlassOut;
     var nrm = vec2<f32>(0.0);
     var cover = 0.0;
-    // 1) large drops that slide with a trail
-    let cw = 0.24;
-    let ch = 0.34;
-    let id = floor(uv / vec2<f32>(cw, ch));
-    let lp = (uv / vec2<f32>(cw, ch) - id);
-    let r = hash22(id + vec2<f32>(3.0, 8.0));
-    let r2 = hash21(id * 0.77 + 4.0);
-    if r.x < inten * 0.75 {
-        let phase = fract(t * (0.010 + 0.016 * r.y) + r2);
-        let dy = 1.0 - (0.08 + 0.84 * (phase * phase * (3.0 - 2.0 * phase)));
-        let cx = 0.5 + (r.y - 0.5) * 0.45 + sin(uv.y * 40.0 + r2 * 6.0) * 0.012;
-        let rad = (0.040 + 0.045 * r2) ;
-        let dv = (lp - vec2<f32>(cx, dy)) * vec2<f32>(cw, ch);
-        let d = length(dv * vec2<f32>(1.0, 0.82));
-                let body = smoothstep(rad * 0.30, rad * 0.18, d);
-        cover = max(cover, body);
-        nrm += -dv / (rad * 0.30) * body * 0.9;
-        // trail above the drop
-        let above = lp.y - dy;
-        let tr = smoothstep(0.0, 0.03, above) * (1.0 - smoothstep(0.1, 0.9, above))
-            * smoothstep(0.0075, 0.0015, abs(lp.x - cx) * cw);
-        cover = max(cover, tr * 0.55);
-        nrm.x += (lp.x - cx) * cw * 80.0 * tr * 0.3;
+    var body_m = 0.0;
+    var lens_y = 0.0;
+    var rim_m = 0.0;
+    // 1) large drops that slide with a trail (two overlapping grids so the pane never looks regular)
+    for (var layer = 0; layer < 2; layer = layer + 1) {
+        let cw = select(0.24, 0.17, layer == 1);
+        let ch = select(0.34, 0.25, layer == 1);
+        let uvl = uv + select(vec2<f32>(0.0), vec2<f32>(0.37, 0.11), layer == 1);
+        let id = floor(uvl / vec2<f32>(cw, ch));
+        let lp = (uvl / vec2<f32>(cw, ch) - id);
+        let r = hash22(id + vec2<f32>(3.0 + f32(layer) * 5.0, 8.0));
+        let r2 = hash21(id * 0.77 + 4.0 + f32(layer));
+        if r.x < inten * 0.30 {
+            // drops creep, pause, then slide a short way and leave a trail
+            let tt = t * (0.010 + 0.016 * r.y) + r2;
+            let ph = fract(tt);
+            let slide = smoothstep(0.55, 0.62, ph) * (1.0 - smoothstep(0.62, 0.95, ph) * 0.0);
+            let dy = 1.0 - (0.10 + 0.78 * (ph * ph * (3.0 - 2.0 * ph)) * (0.55 + 0.45 * slide));
+            let cx = 0.5 + (r.y - 0.5) * 0.45 + sin(uvl.y * 40.0 + r2 * 6.0) * 0.012;
+            let rad = (0.030 + 0.034 * r2) * select(1.0, 0.75, layer == 1);
+            let dv = (lp - vec2<f32>(cx, dy)) * vec2<f32>(cw, ch);
+            let dd = length(dv * vec2<f32>(1.0, 0.80));
+            let rr = rad * 0.30;
+            let body = smoothstep(rr, rr * 0.82, dd);
+            if body > body_m {
+                body_m = body;
+                lens_y = clamp(dv.y / rr, -1.0, 1.0);
+            }
+            cover = max(cover, body);
+            rim_m = max(rim_m, smoothstep(rr * 0.55, rr * 0.95, dd) * body);
+            nrm += -dv / rr * body * 0.9;
+            // thin trail left above the drop, with tiny satellite beads along it
+            let above = lp.y - dy;
+            let tr = smoothstep(0.0, 0.03, above) * (1.0 - smoothstep(0.1, 0.9, above))
+                * smoothstep(0.0075, 0.0015, abs(lp.x - cx) * cw);
+            cover = max(cover, tr * 0.5);
+            nrm.x += (lp.x - cx) * cw * 80.0 * tr * 0.3;
+        }
     }
     // 2) fine beads of water everywhere
     let fw = 0.055;
@@ -510,13 +542,26 @@ fn glass_drops(uv: vec2<f32>, t: f32, inten: f32) -> vec3<f32> {
     let fr = hash22(fid + vec2<f32>(11.0, 5.0));
     let fd = length((fract(uv / fw) - (0.2 + 0.6 * fr)) * fw);
     let frad = 0.0045 + 0.0075 * fr.x;
-    let live = step(fr.y, inten * 0.42) * step(0.35, hash21(fid * 1.9));
+    let live = step(fr.y, inten * 0.50) * step(0.30, hash21(fid * 1.9));
     let bead = smoothstep(frad, frad * 0.5, fd) * live;
     cover = max(cover, bead);
-    nrm += (fract(uv / fw) - (0.2 + 0.6 * fr)) * bead * 3.0;
+    nrm += (fract(uv / fw) - (0.2 + 0.6 * fr)) * bead * 1.5;
+    // finer mist droplets
+    let mw = 0.021;
+    let mid = floor(uv / mw);
+    let mr = hash22(mid + vec2<f32>(5.0, 17.0));
+    let md = length((fract(uv / mw) - (0.25 + 0.5 * mr)) * mw);
+    let mist = smoothstep(0.0045, 0.002, md) * step(mr.y, inten * 0.55);
+    cover = max(cover, mist * 0.8);
+    nrm += (fract(uv / mw) - (0.25 + 0.5 * mr)) * mist * 1.0;
     // 3) thin sheet film
     cover = max(cover, 0.10 * inten);
-    return vec3<f32>(nrm * 0.7, cover);
+    o.n = nrm * 0.7;
+    o.cover = cover;
+    o.lens = lens_y;
+    o.body = body_m;
+    o.rim = rim_m;
+    return o;
 }
 
 // ============================= SHADOW PASS =============================
@@ -717,6 +762,7 @@ struct WorldOut {
     @location(4) emissive_rgb_str: vec4<f32>,
     @location(5) material_params: vec4<f32>,
     @location(6) tex_params: vec4<f32>,
+    @location(7) model_dim: vec2<f32>,
 };
 
 @vertex
@@ -738,6 +784,8 @@ fn vs_world(v: VertexIn, inst: InstanceIn) -> WorldOut {
     out.emissive_rgb_str = inst.emissive_rgb_str;
     out.material_params = inst.material_params;
     out.tex_params = inst.tex_params;
+    // exact box dimensions (x width, z length) for scaled unit boxes: stable pavement coordinates (derivative-based ones jitter far away)
+    out.model_dim = vec2<f32>(length(inst.model_0.xyz), length(inst.model_2.xyz));
     return out;
 }
 
@@ -830,6 +878,75 @@ fn water_surface(p: vec2<f32>, dist: f32) -> WaterOut {
     return o;
 }
 
+// ---------------- Material-detail helpers: integer-hash noise (stable at any world offset), footprint LOD ----------------
+// Approximate metric footprint of one pixel at the current fragment; detail finer than this is faded out (no shimmer)
+var<private> g_px: f32 = 0.01;
+// Wet / lacquer clear-coat lobe: x = strength, y = roughness
+var<private> g_coat: vec2<f32> = vec2<f32>(0.0, 0.08);
+// Vegetation translucency / sheen weight
+var<private> g_veg: f32 = 0.0;
+// Procedural micro-slope added to the shading normal (xz components)
+var<private> g_dn: vec2<f32> = vec2<f32>(0.0, 0.0);
+// Retro-reflective glass-bead / aggregate glint energy
+var<private> g_spark: f32 = 0.0;
+// Pavement kind of the current fragment (-1 = not pavement); used for reflected airfield lighting
+var<private> g_kind: i32 = -1;
+var<private> g_dimT: f32 = 1.0;
+var<private> g_dimB: f32 = 1.0;
+
+fn pcg_u(v: u32) -> u32 {
+    let s = v * 747796405u + 2891336453u;
+    let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+    return (w >> 22u) ^ w;
+}
+fn vh(p: vec2<f32>) -> f32 {
+    let i = vec2<i32>(floor(p));
+    return f32(pcg_u(u32(i.x) + pcg_u(u32(i.y)))) * (1.0 / 4294967295.0);
+}
+fn vh3(p: vec3<f32>) -> f32 {
+    let i = vec3<i32>(floor(p));
+    return f32(pcg_u(u32(i.x) + pcg_u(u32(i.y) + pcg_u(u32(i.z))))) * (1.0 / 4294967295.0);
+}
+fn vn(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let w = f * f * (3.0 - 2.0 * f);
+    return mix(mix(vh(i), vh(i + vec2<f32>(1.0, 0.0)), w.x), mix(vh(i + vec2<f32>(0.0, 1.0)), vh(i + vec2<f32>(1.0, 1.0)), w.x), w.y);
+}
+fn vn3(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let w = f * f * (3.0 - 2.0 * f);
+    let a = mix(mix(vh3(i), vh3(i + vec3<f32>(1.0, 0.0, 0.0)), w.x), mix(vh3(i + vec3<f32>(0.0, 1.0, 0.0)), vh3(i + vec3<f32>(1.0, 1.0, 0.0)), w.x), w.y);
+    let b = mix(mix(vh3(i + vec3<f32>(0.0, 0.0, 1.0)), vh3(i + vec3<f32>(1.0, 0.0, 1.0)), w.x), mix(vh3(i + vec3<f32>(0.0, 1.0, 1.0)), vh3(i + vec3<f32>(1.0, 1.0, 1.0)), w.x), w.y);
+    return mix(a, b, w.z);
+}
+fn vfbm(p_in: vec2<f32>) -> f32 {
+    var p = p_in;
+    var v = 0.0;
+    var a = 0.5;
+    for (var i = 0; i < 4; i = i + 1) {
+        v += a * vn(p);
+        p = vec2<f32>(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8) * 2.07 + vec2<f32>(5.3, 9.1);
+        a *= 0.5;
+    }
+    return v / 0.9375;
+}
+// Fade factor for detail whose feature size is `feature_m` metres
+fn dfade(feature_m: f32) -> f32 {
+    return 1.0 - smoothstep(feature_m * 0.30, feature_m * 1.15, g_px);
+}
+// Anti-aliased line coverage: signed-free distance `d` (m) to a line of full width `w` (m)
+fn aaline(d: f32, w: f32) -> f32 {
+    let we = max(w, g_px * 1.4);
+    return (1.0 - smoothstep(we * 0.35, we * 0.65, d)) * min(1.0, w / we + 0.12 * (1.0 - dfade(w * 2.0)));
+}
+fn rot2(p: vec2<f32>, a: f32) -> vec2<f32> {
+    let c = cos(a);
+    let s = sin(a);
+    return vec2<f32>(p.x * c - p.y * s, p.x * s + p.y * c);
+}
+
 // ---------------- Procedural land cover: farmland patchwork, hedgerows, rural roads, forests, mowed airfield ----------------
 struct GroundOut {
     albedo: vec3<f32>,
@@ -914,8 +1031,11 @@ fn shade_ground(wp: vec3<f32>, dist: f32, base: vec3<f32>, n_in: vec3<f32>, wet:
     } else {
         // Airfield mowed grass with ride-on-mower stripes
         let stripe = 0.5 + 0.5 * sin(dot(p, vec2<f32>(0.9, 0.43)) * 0.42);
-        let mowed = vec3<f32>(0.21, 0.35, 0.13) * (0.90 + 0.17 * smoothstep(0.35, 0.65, stripe));
-        var airfield = mix(mowed, vec3<f32>(0.26, 0.37, 0.15), macro_n * 0.8);
+        let mowed = vec3<f32>(0.31, 0.405, 0.185) * (0.90 + 0.17 * smoothstep(0.35, 0.65, stripe));
+        var airfield = mix(mowed, vec3<f32>(0.40, 0.43, 0.20), macro_n * 0.8);
+        // sun-cured straw patches and tawny hillside grass (strong where the ground rises towards the hills)
+        let dry_n = smoothstep(0.52, 0.80, vfbm(p * 0.0062 + vec2<f32>(9.0, 4.0)) + smoothstep(15.0, 140.0, wp.y) * 0.35);
+        airfield = mix(airfield, vec3<f32>(0.56, 0.50, 0.27) * (0.85 + 0.3 * meso_n), dry_n * 0.65);
         airfield *= 0.92 + meso_n * 0.18 + micro_n * 0.06;
 
         // Farmland: 6 crop families with row structure
@@ -998,6 +1118,23 @@ fn shade_ground(wp: vec3<f32>, dist: f32, base: vec3<f32>, n_in: vec3<f32>, wet:
         relief_amp = 0.4;
     }
 
+    // Blade-scale grass: three octaves of stretched speckle give the sward individual blades up close; it averages out with distance
+    let veg_ok = select(1.0, 0.0, is_desert || is_snow) * (1.0 - rock_mask);
+    let fb1 = dfade(0.03);
+    let fb2 = dfade(0.10);
+    let blade = vn(p * 41.0) * 0.40 + vn(p * 15.0 + vec2<f32>(3.0, 1.0)) * 0.35 + vn(p * 5.3 + vec2<f32>(7.0, 2.0)) * 0.25;
+    col *= mix(1.0, 0.50 + 1.0 * blade, 0.85 * fb1 * veg_ok);
+    col *= mix(1.0, 0.80 + 0.40 * vn(p * 2.2), 0.8 * fb2 * veg_ok);
+    // tuft clumps and patches at 0.5-8 m keep the mid-distance sward from going smooth
+    let tuft_m = vn(p * 0.9 + vec2<f32>(4.0, 2.0)) * 0.55 + vn(p * 0.31 + vec2<f32>(1.0, 9.0)) * 0.45;
+    col *= mix(1.0, 0.78 + 0.46 * tuft_m, 0.85 * dfade(0.5) * veg_ok);
+    col = mix(col, col * vec3<f32>(1.18, 1.08, 0.78), smoothstep(0.62, 0.9, vn(p * 0.12 + vec2<f32>(6.0, 6.0))) * 0.5 * veg_ok);
+    // dead blades, bare soil flecks and clover / weed speckle
+    let sp = vh(floor(p * 9.0));
+    col = mix(col, vec3<f32>(0.46, 0.38, 0.24), step(0.965, sp) * 0.7 * fb1 * veg_ok);
+    col = mix(col, vec3<f32>(0.62, 0.60, 0.30), step(sp, 0.025) * 0.8 * fb1 * veg_ok);
+    g_veg = veg_ok * 0.85;
+
     // Normal from analytic-finite-difference relief (grass tufts, furrows, canopy bumps)
     let e = 0.35;
     let hx = tuft_height(p + vec2<f32>(e, 0.0)) * fine_fade;
@@ -1011,10 +1148,16 @@ fn shade_ground(wp: vec3<f32>, dist: f32, base: vec3<f32>, n_in: vec3<f32>, wet:
     let gx = fbm4((p + vec2<f32>(eps, 0.0)) * 0.0045) + noise2d((p + vec2<f32>(eps, 0.0)) * 0.028) * 0.22;
     let gz = fbm4((p + vec2<f32>(0.0, eps)) * 0.0045) + noise2d((p + vec2<f32>(0.0, eps)) * 0.028) * 0.22;
     nn = normalize(vec3<f32>(nn.x - (gx - g0) * 1.1, nn.y, nn.z - (gz - g0) * 1.1));
+    // blade-scale slope
+    let be = 0.012;
+    let bh0 = vn(p * 41.0) * 0.5 + vn(p * 15.0) * 0.5;
+    let bhx = vn((p + vec2<f32>(be, 0.0)) * 41.0) * 0.5 + vn((p + vec2<f32>(be, 0.0)) * 15.0) * 0.5;
+    let bhz = vn((p + vec2<f32>(0.0, be)) * 41.0) * 0.5 + vn((p + vec2<f32>(0.0, be)) * 15.0) * 0.5;
+    nn = normalize(nn + vec3<f32>(-(bhx - bh0), 0.0, -(bhz - bh0)) / be * 0.045 * fb1 * veg_ok);
 
     // Wet ground darkens and gets glossy
     let pnoise = fbm4(p * 0.019 + vec2<f32>(8.0, 2.0)) * 0.75 + noise2d(p * 0.13) * 0.25;
-    let puddle = smoothstep(0.66 - 0.17 * wet, 0.74 - 0.15 * wet, pnoise) * smoothstep(0.25, 0.8, wet) * (1.0 - smoothstep(600.0, 3000.0, dist));
+    let puddle = smoothstep(0.74 - 0.10 * wet, 0.88 - 0.08 * wet, pnoise) * smoothstep(0.30, 0.85, wet) * 0.9 * (1.0 - smoothstep(600.0, 3000.0, dist));
     col *= 1.0 - 0.34 * wet - 0.30 * puddle;
     rough = mix(rough * (1.0 - 0.35 * wet), 0.025, puddle);
     g_puddle = puddle;
@@ -1026,60 +1169,313 @@ fn shade_ground(wp: vec3<f32>, dist: f32, base: vec3<f32>, n_in: vec3<f32>, wet:
     return o;
 }
 
-// Weathered airfield pavement: tar-snake cracks, repair patches, oil drips, tire rubber at touchdown zones
-fn shade_pavement(wp: vec3<f32>, uv: vec2<f32>, dist: f32, is_runway: bool, layer: f32, albedo_in: vec3<f32>, wet: f32) -> vec4<f32> {
+struct PavOut {
+    col: vec3<f32>,
+    rough: f32,
+    ao: f32,
+}
+
+// Tar-filled crack lines from a voronoi tessellation; returns (line coverage, cell random)
+fn is_pavm(pm: i32) -> bool {
+    return pm == 1 || (pm >= 43 && pm <= 46) || pm == 51;
+}
+
+fn crack_net(p_in: vec2<f32>, cell: f32, seed: f32, w: f32) -> vec2<f32> {
+    // domain-warped so the crack network meanders instead of showing straight polygon edges
+    let p = p_in + (vec2<f32>(vn(p_in / cell * 1.7 + vec2<f32>(seed, 3.0)), vn(p_in / cell * 1.7 + vec2<f32>(9.0, seed))) - vec2<f32>(0.5)) * cell * 0.55;
+    let c = voronoi_cell(p / cell + vec2<f32>(seed, seed * 0.37 + 2.0));
+    return vec2<f32>(aaline(c.y * cell * 0.5, w), c.z);
+}
+
+// Surface kinds: 0 generic asphalt, 1 runway, 2 taxiway, 3 apron concrete, 4 major road, 5 minor road, 6 service road, 7 plain concrete
+fn shade_pavement(wp: vec3<f32>, uv: vec2<f32>, dist: f32, kind: i32, base_in: vec3<f32>, wet: f32, Tm: f32, Lm: f32) -> PavOut {
+    var o: PavOut;
     let p = wp.xz;
-    var col = albedo_in;
-    var rough = 0.0;
-    let g = fbm4(p * 0.045);
-    col *= 0.86 + g * 0.30 + noise2d(p * 0.85) * 0.07;
-    // panel joints / slab seams
-    let slab = vec2<f32>(7.6, 5.4);
-    let sp = fract(p / slab);
-    let sd = min(min(sp.x, 1.0 - sp.x) * slab.x, min(sp.y, 1.0 - sp.y) * slab.y);
-    let is_conc = abs(layer - 2.0) < 0.5;
-    let seam = (1.0 - smoothstep(0.0, 0.05 + dist * 0.00012, sd)) * select(0.0, 1.0, is_conc);
-    let slab_id = floor(p / slab);
-    let hf = 1.0 - smoothstep(120.0, 700.0, dist);
-    col *= 1.0 + (hash21(slab_id) - 0.5) * 0.05 * hf;
-    col *= 1.0 - seam * 0.24 * (1.0 - smoothstep(80.0, 520.0, dist));
-    // random cracks
-    let crk = voronoi_cell(p / 5.5 + vec2<f32>(11.0, 4.0));
-    let crack = 1.0 - smoothstep(0.0, 0.035, crk.y);
-    col *= 1.0 - crack * 0.12 * (1.0 - smoothstep(20.0, 120.0, dist)) * step(0.85, crk.z);
-    // repair patches
-    let patch_id = floor(p / 23.0);
-    let patch_r = hash21(patch_id);
-    let pp = fract(p / 23.0);
-    let patch_in = step(0.93, patch_r) * step(0.2, pp.x) * step(pp.x, 0.75) * step(0.3, pp.y) * step(pp.y, 0.82);
-    col = mix(col, col * 0.70, patch_in * hf);
-    // oil stains
-    let oil = smoothstep(0.66, 0.86, fbm4(p * 0.35 + vec2<f32>(5.0, 2.0)));
-    col *= 1.0 - oil * 0.38 * (0.4 + 0.6 * hf);
-    var oil_gloss = oil;
-    // tire rubber near runway ends
-    var rubber = 0.0;
-    if is_runway {
-        let along = uv.y;
-        let across = uv.x;
-        let end_d = min(along, 1.0 - along);
-        let zone = 1.0 - smoothstep(0.04, 0.15, end_d);
-        let tracks = exp(-pow((across - 0.5 - 0.11) * 13.0, 2.0)) + exp(-pow((across - 0.5 + 0.11) * 13.0, 2.0));
-        let smear = smoothstep(0.35, 0.85, fbm4(vec2<f32>(across * 45.0, along * 900.0)));
-        let wide = exp(-pow((across - 0.5) * 3.6, 2.0));
-        rubber = clamp(zone * (tracks * smear * 0.95 + wide * 0.35 * smear), 0.0, 1.0);
-        col *= 1.0 - rubber * 0.55;
+    let conc = kind == 3 || kind == 7;
+    let lum = dot(base_in, vec3<f32>(0.3, 0.55, 0.15));
+    var col = vec3<f32>(0.40, 0.405, 0.42);
+    if conc {
+        col = vec3<f32>(0.64, 0.625, 0.595) * clamp(lum / 0.47, 0.7, 1.25);
+    } else {
+        col = vec3<f32>(0.355, 0.357, 0.368) * pow(clamp(lum / 0.17, 0.6, 1.8), 0.85);
     }
-    rough = 0.80 - oil_gloss * 0.30 - rubber * 0.06;
-    // Rain film everywhere plus deeper standing puddles in the low spots (dark water, near-mirror finish)
-    let pn = fbm4(p * 0.05 + vec2<f32>(3.0, 9.0)) * 0.7 + fbm4(p * 0.31) * 0.3;
-    let puddle = smoothstep(0.64 - 0.17 * wet, 0.72 - 0.15 * wet, pn) * smoothstep(0.25, 0.8, wet) * (1.0 - smoothstep(900.0, 3500.0, dist));
-    rough = mix(rough, 0.22, wet * 0.85 * (1.0 - rubber * 0.5));
+    var rough = select(0.84, 0.90, conc);
+    var ao = 1.0;
+    var wear_dark = 0.0;   // rubber / oil darkening that also smooths the micro relief
+    var gloss_add = 0.0;   // polished / oily glossiness
+    var dn = vec2<f32>(0.0);
+
+    // ---- macro ageing: sun-bleached vs fresh patches at 10-100 m, plus broad repaving blocks ----
+    let age = vfbm(p * 0.011 + vec2<f32>(3.0, 8.0));
+    let age2 = vfbm(p * 0.052 + vec2<f32>(12.0, 1.0));
+    col *= 0.82 + 0.42 * age + 0.14 * (age2 - 0.5);
+    col = mix(col, col * vec3<f32>(1.06, 1.03, 0.97), vn(p * 0.03 + 4.0));
+
+    // ---- paving geometry ----
+    var seam_dark = 0.0;
+    var sd_m = 100.0;
+    if conc {
+        // slab grid (rotated off the world axes so it never reads as a graph-paper tiling)
+        let slab = select(vec2<f32>(6.1, 6.1), vec2<f32>(4.6, 3.8), kind == 7);
+        let q = rot2(p, 0.31) / slab;
+        let sid = floor(q);
+        let sf = fract(q);
+        let dxm = min(sf.x, 1.0 - sf.x) * slab.x;
+        let dym = min(sf.y, 1.0 - sf.y) * slab.y;
+        sd_m = min(dxm, dym);
+        let rnd = vh(sid + vec2<f32>(3.0, 7.0));
+        let rnd2 = vh(sid + vec2<f32>(11.0, 2.0));
+        col *= 0.90 + 0.17 * rnd;
+        col = mix(col, col * vec3<f32>(0.95, 0.97, 1.0), step(0.8, rnd2));
+        // sealed joints, a wider expansion joint every fourth slab
+        let wide = select(0.0, 1.0, fract(sid.x * 0.25) < 0.01 || fract(sid.y * 0.25) < 0.01);
+        let jw = mix(0.016, 0.032, wide);
+        seam_dark = aaline(sd_m, jw);
+        // arris chamfer catches light, sealant is dark and recessed
+        let arris = 1.0 - smoothstep(jw * 0.5, jw * 0.5 + 0.07, sd_m);
+        col *= 1.0 + 0.10 * arris * dfade(0.05);
+        // per-slab tilt: every slab catches the sky differently (visible in gloss and wet reflections)
+        let tilt = vec2<f32>(vh(sid + vec2<f32>(5.0, 1.0)) - 0.5, vh(sid + vec2<f32>(2.0, 9.0)) - 0.5) * 0.012 * (1.0 - smoothstep(60.0, 900.0, dist));
+        dn += tilt;
+        // joint spalling: broken chips along the seams
+        let spall = smoothstep(0.55, 0.85, vn(p * 6.0)) * (1.0 - smoothstep(0.0, 0.10, sd_m)) * dfade(0.05);
+        col *= 1.0 - spall * 0.22;
+        // corner / diagonal hairline cracks
+        if dist < 120.0 {
+            let hc = crack_net(p, 3.7, 17.0, 0.012);
+            col *= 1.0 - hc.x * step(0.80, hc.y) * 0.28;
+        }
+        // weathering streaks: rain-washed bands across the slabs
+        col *= 0.95 + 0.07 * vn(vec2<f32>(p.x * 0.7, p.y * 0.09) + 4.0) * 2.0;
+    }
+
+    // ---- aggregate grain: multi-scale, LOD-faded so far pavement just averages to its tone ----
+    let f1 = dfade(0.14);
+    let f2 = dfade(0.036);
+    let f3 = dfade(0.010);
+    let g1 = vn(p * 7.3 + vec2<f32>(1.0, 5.0));
+    let g2 = vn(p * 29.0 + vec2<f32>(9.0, 3.0));
+    let g3 = vn(p * 113.0 + vec2<f32>(2.0, 6.0));
+    let gscale = select(1.0, 0.55, conc);
+    col *= 1.0 + gscale * ((g1 - 0.5) * 0.15 * f1 + (g2 - 0.5) * 0.20 * f2 + (g3 - 0.5) * 0.30 * f3);
+    // pale quartzite / dark basalt chips in the matrix
+    let chipc = vh(floor(p * select(86.0, 60.0, conc)));
+    let fleck = step(0.955, chipc) * f3 * select(1.0, 0.5, conc);
+    let pit = step(chipc, 0.03) * f3;
+    col += vec3<f32>(0.16, 0.16, 0.15) * fleck;
+    col *= 1.0 - pit * 0.35;
+    g_spark = fleck * 0.9;
+    // micro relief: three octaves of the same noise, gradient by finite difference
+    let hh = (g1 * 0.16 * f1 + g2 * 0.35 * f2 + g3 * 0.20 * f3) * select(1.0, 0.35, conc);
+    let e = max(g_px * 0.5, 0.0035);
+    let h_x = (vn((p + vec2<f32>(e, 0.0)) * 7.3 + vec2<f32>(1.0, 5.0)) * 0.16 * f1 + vn((p + vec2<f32>(e, 0.0)) * 29.0 + vec2<f32>(9.0, 3.0)) * 0.35 * f2 + vn((p + vec2<f32>(e, 0.0)) * 113.0 + vec2<f32>(2.0, 6.0)) * 0.20 * f3) * select(1.0, 0.35, conc);
+    let h_z = (vn((p + vec2<f32>(0.0, e)) * 7.3 + vec2<f32>(1.0, 5.0)) * 0.16 * f1 + vn((p + vec2<f32>(0.0, e)) * 29.0 + vec2<f32>(9.0, 3.0)) * 0.35 * f2 + vn((p + vec2<f32>(0.0, e)) * 113.0 + vec2<f32>(2.0, 6.0)) * 0.20 * f3) * select(1.0, 0.35, conc);
+    dn += -vec2<f32>(h_x - hh, h_z - hh) / e * 0.05;
+
+    // ---- paving lanes / construction seams (asphalt) ----
+    var across = (uv.x - 0.5) * Tm;
+    if !conc && kind <= 2 {
+        let lane_w = 7.5;
+        let lq = (uv.x * Tm) / lane_w;
+        let lid = floor(lq);
+        let ld = min(fract(lq), 1.0 - fract(lq)) * lane_w;
+        col *= 0.95 + 0.10 * vh(vec2<f32>(lid, 4.0));
+        let isjoint = select(0.0, 1.0, kind >= 1 && uv.y > -50.0);
+        col *= 1.0 - 0.30 * aaline(ld, 0.018) * isjoint;
+    }
+
+    // ---- cracks, tar-sealed snakes, alligator cracking, patches ----
+    var tar = 0.0;
+    if dist < 700.0 {
+        let crk = crack_net(p, 10.5, 11.0, 0.022);
+        tar += crk.x * step(0.78, crk.y) * select(0.8, 0.0, conc);
+        if dist < 160.0 {
+            let crk2 = crack_net(p, 3.1, 31.0, 0.011);
+            tar += crk2.x * step(0.80, crk2.y) * select(0.8, 0.25, conc);
+        }
+    }
+    // fatigue ("alligator") cracking in worn zones
+    let gator_zone = smoothstep(0.58, 0.80, vfbm(p * 0.045 + vec2<f32>(41.0, 7.0))) * select(1.0, 0.0, conc);
+    if gator_zone > 0.02 && dist < 60.0 {
+        let ag = crack_net(p, 0.34, 3.0, 0.007);
+        tar += ag.x * gator_zone * dfade(0.12) * 0.8;
+    }
+    // patches: rectangular repairs with sealed outlines
+    let pcell = select(26.0, 15.0, kind >= 4);
+    let pid = floor(p / pcell);
+    let pr = vh(pid + vec2<f32>(21.0, 3.0));
+    let pc = (p / pcell - pid);
+    let plo = vec2<f32>(0.12 + 0.2 * vh(pid + vec2<f32>(1.0, 8.0)), 0.15 + 0.2 * vh(pid + vec2<f32>(8.0, 2.0)));
+    let phi = vec2<f32>(0.55 + 0.35 * vh(pid + vec2<f32>(4.0, 4.0)), 0.55 + 0.35 * vh(pid + vec2<f32>(6.0, 9.0)));
+    let pin = step(plo.x, pc.x) * step(pc.x, phi.x) * step(plo.y, pc.y) * step(pc.y, phi.y);
+    let pe = min(min(pc.x - plo.x, phi.x - pc.x), min(pc.y - plo.y, phi.y - pc.y)) * pcell;
+    let patch_on = step(select(0.90, 0.86, conc), pr) * pin;
+    let patch_tone = mix(0.72, 1.18, vh(pid + vec2<f32>(9.0, 1.0)));
+    col = mix(col, col * patch_tone * (0.96 + 0.08 * g2 * f2), patch_on);
+    tar += patch_on * aaline(pe, 0.035) * 0.9;
+    rough = mix(rough, rough - 0.05 * (patch_tone - 1.0), patch_on * 0.5);
+    col *= 1.0 - tar * 0.55;
+    gloss_add += tar * 0.35;
+
+    // ---- rubber, oil and traffic wear ----
+    var rubber = 0.0;
+    if kind == 1 {
+        // runway: aircraft touchdown zones (two wheel-track bands each side of the centreline, repeated smears)
+        let dend = min(uv.y, 1.0 - uv.y) * Lm;
+        let zone = smoothstep(60.0, 160.0, dend) * (1.0 - smoothstep(520.0, 1100.0, dend));
+        let bandw = smoothstep(1.8, 3.8, abs(across)) * (1.0 - smoothstep(8.0, 15.0, abs(across)));
+        // two smooth octaves only (no high-frequency fbm: foreshortened along the runway it would alias into dashes)
+        let streak_raw = vn(vec2<f32>(across * 2.0, dend * 0.045) + vec2<f32>(3.0, 1.0)) * 0.6 + vn(vec2<f32>(across * 0.55, dend * 0.019) + vec2<f32>(8.0, 4.0)) * 0.4;
+        let streak = mix(0.58, streak_raw, dfade(2.5));
+        let smear = smoothstep(0.40, 0.78, streak);
+        let ev = vh(vec2<f32>(floor(dend / 21.0), floor(across / 3.4)));
+        let cl = exp(-pow(across / 1.4, 2.0));
+        rubber = zone * (bandw * (smear * 0.80 + smoothstep(0.5, 0.85, ev) * 0.25) + cl * 0.45 * smear);
+        // light general rubber film along the whole centre third and brake-dust around the aiming point
+        rubber += (1.0 - smoothstep(0.0, 9.0, abs(across))) * 0.10 * smoothstep(0.4, 0.8, vfbm(vec2<f32>(across * 0.7, dend * 0.01)));
+        rubber = clamp(rubber, 0.0, 1.0);
+    } else if kind == 2 {
+        // taxiway: nose-wheel polish and oil along the centreline, jet-blast scour at the edges
+        let cl = exp(-pow(across / 1.7, 2.0));
+        rubber = cl * 0.28 * smoothstep(0.35, 0.7, vfbm(vec2<f32>(across * 1.8, uv.y * 16.0 * 0.15)));
+        gloss_add += cl * 0.12;
+        col *= 1.0 - (1.0 - smoothstep(0.0, 1.2, (0.5 - abs(uv.x - 0.5)) * Tm)) * 0.08;
+    } else if kind >= 4 && kind <= 6 && uv.y > -50.0 {
+        // road: polished, oil-dripped wheel tracks in each lane
+        let lanes = select(2.0, 1.0, kind == 6);
+        let lw = Tm / (2.0 * lanes);
+        let lc = (floor((across + Tm * 0.5) / lw) + 0.5) * lw - Tm * 0.5;
+        let ld = across - lc;
+        let tr = exp(-pow((abs(ld) - 0.85) / 0.30, 2.0)) * smoothstep(0.4, 1.4, lw);
+        rubber = tr * 0.22 * smoothstep(0.3, 0.7, vfbm(vec2<f32>(across * 1.3, uv.y * 16.0 * 0.12)));
+        gloss_add += tr * 0.10;
+    }
+    col *= 1.0 - rubber * 0.52;
+    gloss_add += rubber * 0.10;
+    wear_dark += rubber;
+
+    // ---- oil / hydraulic fluid / fuel stains: blotches with dendritic edges and tiny drip dots (strongest on aprons) ----
+    let ocell = select(44.0, 30.0, conc);
+    let oid = floor(p / ocell);
+    let o_r = vh(oid + vec2<f32>(5.0, 13.0));
+    let o_c = (vec2<f32>(vh(oid + vec2<f32>(2.0, 3.0)), vh(oid + vec2<f32>(7.0, 5.0))) * 0.6 + 0.2) * ocell;
+    let o_size = mix(1.0, 3.4, vh(oid + vec2<f32>(9.0, 9.0))) * select(1.0, 1.4, conc);
+    let od = length((p - oid * ocell - o_c) * vec2<f32>(1.0, 1.0 + 0.7 * vh(oid + vec2<f32>(3.0, 3.0)))) / o_size;
+    let od_n = od + (vfbm(p * 1.7) - 0.5) * 0.7 + (vn(p * 9.0) - 0.5) * 0.18;
+    let oil_p = select(0.55, 0.30, conc);
+    let oil = (1.0 - smoothstep(0.55, 1.0, od_n)) * step(oil_p, o_r) * select(1.0, 0.6, kind >= 4);
+    // scattered dots
+    let dcell = 2.3;
+    let did = floor(p / dcell);
+    let dpos = (vec2<f32>(vh(did + vec2<f32>(1.0, 4.0)), vh(did + vec2<f32>(8.0, 1.0))) * 0.7 + 0.15) * dcell;
+    let dd = length(p - did * dcell - dpos);
+    let drip = (1.0 - smoothstep(0.02, 0.07 + vh(did) * 0.10, dd)) * step(0.55, vh(did + vec2<f32>(6.0, 6.0))) * dfade(0.05) * select(1.0, 1.6, conc);
+    let oil_all = clamp(oil * 0.85 + drip * 0.8, 0.0, 1.0);
+    col = mix(col, col * vec3<f32>(0.50, 0.46, 0.43), oil_all * 0.7 * select(1.0, 0.7, conc));
+    gloss_add += oil_all * 0.38;
+    wear_dark += oil_all * 0.5;
+
+    // ---- final surface response ----
+    rough = clamp(rough - gloss_add + (g1 - 0.5) * 0.10 * f1 + (g3 - 0.5) * 0.10 * f3, 0.24, 0.95);
+    // wet: darkening, patchy glossy film, and puddles pooling in dips and along slab joints
+    let wdark = select(0.54, 0.68, conc);
+    let film_n = vn(p * 0.55 + vec2<f32>(3.0, 3.0)) * 0.55 + vn(p * 3.1) * 0.25 + vn(p * 17.0) * 0.20;
+    let film = clamp(smoothstep(0.08, 0.55, wet * 1.35 - film_n * 0.45 * (1.0 - wet * 0.5)), 0.0, 1.0);
+    col *= mix(1.0, wdark, clamp(wet * 1.1, 0.0, 1.0) * (0.55 + 0.45 * film));
+    let pn = vfbm(p * 0.052 + vec2<f32>(3.0, 9.0)) * 0.65 + vfbm(p * 0.33) * 0.35;
+    let dish = select(0.0, 0.10 * (1.0 - smoothstep(0.0, 0.5, sd_m)), conc);
+    let puddle = smoothstep(0.70 - 0.10 * wet, 0.84 - 0.08 * wet, pn + dish) * smoothstep(0.30, 0.85, wet) * 0.92 * (1.0 - smoothstep(900.0, 3500.0, dist));
+    rough = mix(rough, 0.17 + 0.10 * (g1 - 0.5) * f1, film * wet * 0.9);
     rough = mix(rough, 0.025, puddle);
-    col *= 1.0 - 0.36 * wet;
-    col *= 1.0 - 0.30 * puddle;
+    col *= 1.0 - 0.14 * puddle;
     g_puddle = puddle;
-    return vec4<f32>(col, rough);
+    // wet film behaves like a clear-coat over the paving micro-relief
+    g_coat = vec2<f32>(film * wet * 0.75, 0.07);
+    // rubber and joint sealant stay darker than the film
+    col *= 1.0 - seam_dark * select(0.30, 0.50, conc);
+    // tonal break of the micro-relief with the sun: AO in the grain
+    ao = 1.0 - wear_dark * 0.05 - seam_dark * 0.25;
+    g_dn = dn * (1.0 - 0.8 * puddle);
+
+    // ---- road marking paint integrated in the surface (lane lines, edge lines) ----
+    if kind >= 4 && kind <= 5 && uv.y > -50.0 {
+        let along = uv.y * 16.0;
+        let halfw = Tm * 0.5;
+        let edge_d = halfw - abs(across);
+        var white = 0.0;
+        var yellow = 0.0;
+        if kind == 4 {
+            white = aaline(abs(edge_d - 0.45), 0.15);
+            yellow = aaline(abs(abs(across) - 0.11), 0.10);
+            if Tm >= 12.0 {
+                let lanes = max(floor(Tm / 3.6), 2.0);
+                let ls = Tm / lanes;
+                let lq = (across + halfw) / ls;
+                let nd = abs((lq - round(lq)) * ls);
+                let not_center = step(0.5, abs(lq - lanes * 0.5));
+                white = max(white, aaline(nd, 0.12) * step(fract(along / 12.0), 0.33) * not_center);
+            }
+        } else {
+            white = max(aaline(abs(across), 0.12) * step(fract(along / 9.0), 0.35), aaline(abs(edge_d - 0.3), 0.08) * 0.8);
+        }
+        let wear = 0.40 + 0.5 * smoothstep(0.35, 0.8, vfbm(p * 0.9 + vec2<f32>(7.0, 7.0)));
+        let chip = mix(0.55, 1.0, smoothstep(0.30, 0.75, vn(p * 38.0) * 0.6 + vn(p * 9.0) * 0.4));
+        let pm = wear * chip;
+        col = mix(col, vec3<f32>(0.74, 0.74, 0.72) * (0.85 + 0.15 * g2), clamp(white * pm, 0.0, 1.0));
+        col = mix(col, vec3<f32>(0.84, 0.64, 0.12) * (0.85 + 0.15 * g2), clamp(yellow * pm, 0.0, 1.0));
+        rough = mix(rough, 0.58, clamp(max(white, yellow) * pm, 0.0, 1.0));
+    }
+
+    o.col = col;
+    o.rough = rough;
+    o.ao = ao;
+    return o;
+}
+
+// Mirror-like reflections of runway edge lights / taxiway centreline + edge lights in wet pavement. The light rows are
+// analytic in the pavement's own (across, along) frame, so a flat-mirror ray test locates them; roughness stretches them
+// along the view direction into the long streaks seen in rain footage, and ripple normals break them up.
+fn wet_light_reflect(wp: vec3<f32>, uv: vec2<f32>, kind: i32, Tm: f32, Lm: f32, fT: vec3<f32>, fB: vec3<f32>,
+                     v: vec3<f32>, n: vec3<f32>, rough: f32) -> vec3<f32> {
+    if kind != 1 && kind != 2 { return vec3<f32>(0.0); }
+    let r = reflect(-v, n);
+    if r.y < 0.004 { return vec3<f32>(0.0); }
+    let Tn = normalize(fT.xz + vec2<f32>(1e-6, 0.0));
+    let Bn = normalize(fB.xz + vec2<f32>(0.0, 1e-6));
+    let hl = select(0.14, 0.05, kind == 1);
+    let t = hl / r.y;
+    let off = r.xz * t;
+    let Dl = length(off);
+    if Dl > 260.0 { return vec3<f32>(0.0); }
+    let across = (uv.x - 0.5) * Tm + dot(off, Tn);
+    let along = uv.y * Lm + dot(off, Bn);
+    let rh = normalize(r.xz + vec2<f32>(1e-6, 0.0));
+    let rc = vec2<f32>(dot(rh, Tn), dot(rh, Bn));
+    let pc = vec2<f32>(-rc.y, rc.x);
+    let rr = clamp(0.05 + rough * 0.5, 0.06, 0.16);
+    let sig_r = 0.16 + Dl * rr * 2.2;
+    let sig_l = 0.12 + Dl * rr * 0.45;
+    var acc = vec3<f32>(0.0);
+    if kind == 1 {
+        // runway centreline lights: flush, every 30 m from the runway's midpoint
+        let rel = along - 0.5 * Lm;
+        let d = vec2<f32>(across, (rel / 30.0 - round(rel / 30.0)) * 30.0);
+        let q = vec2<f32>(dot(d, rc), dot(d, pc));
+        let gi = exp(-0.5 * (q.x * q.x / (sig_r * sig_r) + q.y * q.y / (sig_l * sig_l))) * min(1.0, 1.2 / (sig_r * sig_l));
+        acc += vec3<f32>(1.0, 0.95, 0.82) * 9.0 * gi;
+    } else {
+        // taxiway: green centreline lights every 14 m (first at 7 m), blue edge lights every 22 m (first at 11 m)
+        let ac = across;
+        let al = uv.y * Lm + dot(off, Bn);
+        let dc = vec2<f32>(ac, ((al - 7.0) / 14.0 - round((al - 7.0) / 14.0)) * 14.0);
+        let qc = vec2<f32>(dot(dc, rc), dot(dc, pc));
+        acc += vec3<f32>(0.15, 1.0, 0.35) * 7.0 * exp(-0.5 * (qc.x * qc.x / (sig_r * sig_r) + qc.y * qc.y / (sig_l * sig_l))) * min(1.0, 1.2 / (sig_r * sig_l));
+        let hw = Tm * 0.5 + 0.7;
+        let de = vec2<f32>((abs(ac) - hw) * select(-1.0, 1.0, ac > 0.0), ((al - 11.0) / 22.0 - round((al - 11.0) / 22.0)) * 22.0);
+        let qe = vec2<f32>(dot(de, rc), dot(de, pc));
+        acc += vec3<f32>(0.18, 0.34, 1.0) * 10.0 * exp(-0.5 * (qe.x * qe.x / (sig_r * sig_r) + qe.y * qe.y / (sig_l * sig_l))) * min(1.0, 1.2 / (sig_r * sig_l));
+    }
+    return acc;
 }
 
 // Interior mapping: ray-march a box "room" behind a glass pane so curtain walls show lit offices, ceilings, floors and
@@ -1156,6 +1552,9 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     let idet = select(0.0, 1.0 / det, abs(det) > 1e-12);
     let frame_T = (dp1 * duv2.y - dp2 * duv1.y) * idet;
     let frame_B = (dp2 * duv1.x - dp1 * duv2.x) * idet;
+    let frame_Tm = length(frame_T);
+    let frame_Bm = length(frame_B);
+    g_px = clamp(dist * 0.0017 / max(dot(base_n, v), 0.07), 0.0004, 40.0);
 
     // Pattern mode 7: soft volumetric light beam (cone apex at the lamp). Fades along the axis and towards the silhouette
     // so it reads as scattered light in haze instead of a hard solid triangle.
@@ -1179,7 +1578,10 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
 
     // True tangent-space PBR normal perturbation via cotangent frame
     let n_map_xy = pbr_sample.xy * 2.0 - vec2<f32>(1.0, 1.0);
-    let norm_str = tex_blend * (1.0 - smoothstep(180.0, 1400.0, dist)) * select(0.92, 0.0, layer_idx == 8);
+    let pmode_pre = i32(in.material_params.z + 0.5);
+    // procedural pavements / facades carry their own micro-relief; the tiled texture normal would only add visible repetition
+    let tex_n_k = select(select(0.92, 0.12, pmode_pre == 1), 0.0, pmode_pre >= 40);
+    let norm_str = tex_blend * (1.0 - smoothstep(180.0, 1400.0, dist)) * select(0.92, 0.0, layer_idx == 8) * tex_n_k / 0.92;
     var n = perturb_normal(base_n, v_vec, tiled_uv, n_map_xy, norm_str);
 
     var albedo = in.base_color_alpha.rgb * mix(vec3<f32>(1.0), tex_sample.rgb, tex_blend);
@@ -1271,10 +1673,30 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     }
 
     // World-space procedural materials: weathered pavement (pmode 1), land-cover terrain (pmode 2), ocean (pmode 4)
-    if pmode == 1 {
-        let pv = shade_pavement(in.world_pos, in.uv, dist, in.tex_params.y > 2.0, in.tex_params.x, albedo, u.env_params.w);
-        albedo = pv.rgb;
-        rough = mix(rough, pv.a, 0.85);
+    if is_pavm(pmode) {
+        // kind: 0 asphalt, 1 runway, 2 taxiway, 3 apron concrete, 4 major road, 5 minor road, 6 service road, 7 plain concrete
+        var kind = 0;
+        if pmode == 1 {
+            kind = select(select(0, 3, layer_idx == 2), 1, in.tex_params.y > 2.0);
+        } else if pmode == 43 { kind = 2; }
+        else if pmode == 44 { kind = 3; }
+        else if pmode == 45 { kind = 4; }
+        else if pmode == 46 { kind = 5; }
+        else if pmode == 51 { kind = 7; }
+        g_kind = kind;
+        var pTm = frame_Tm;
+        var pLm = frame_Bm;
+        if kind == 1 && pmode == 1 {
+            pTm = in.model_dim.x;
+            pLm = in.model_dim.y;
+        }
+        g_dimT = pTm;
+        g_dimB = pLm;
+        let pv = shade_pavement(in.world_pos, in.uv, dist, kind, in.base_color_alpha.rgb, u.env_params.w, pTm, pLm);
+        albedo = pv.col;
+        rough = pv.rough;
+        ao *= pv.ao;
+        n = normalize(n + vec3<f32>(g_dn.x, 0.0, g_dn.y));
     } else if pmode == 2 {
         let gr = shade_ground(in.world_pos, dist, albedo, n, u.env_params.w, lcv, lc_ok);
         albedo = gr.albedo;
@@ -1292,6 +1714,151 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
                 ao = mix(ao, 1.0, wm);
             }
         }
+    } else if pmode == 54 {
+        // ---- Gravel / compacted-dirt shoulder along pavement edges, breaking up into grass tufts at its outer rim ----
+        let sp_ = in.world_pos.xz;
+        let d_out = (0.5 - abs(in.uv.x - 0.5)) * frame_Tm;
+        let nz = vn(sp_ * 1.3) * 0.6 + vn(sp_ * 5.0 + 3.0) * 0.4;
+        let gm = smoothstep(3.4, 0.5, d_out + (nz - 0.5) * 3.2);
+        if gm > 0.60 && dist < 5000.0 { discard; }
+        var dc = mix(vec3<f32>(0.44, 0.42, 0.36), vec3<f32>(0.33, 0.31, 0.27), vn(sp_ * 0.35 + 5.0));
+        dc *= 0.80 + 0.40 * vn(sp_ * 31.0) * dfade(0.04) + 0.2 * (1.0 - dfade(0.04));
+        dc = mix(dc, dc * 1.35, step(0.93, vh(floor(sp_ * 48.0))) * dfade(0.02));
+        dc = mix(dc, vec3<f32>(0.33, 0.40, 0.19), gm * 0.7);
+        albedo = dc;
+        rough = 0.94;
+        ao = 1.0;
+        g_veg = gm * 0.6;
+        let sh_e = 0.01;
+        let sh0 = vn(sp_ * 24.0);
+        n = normalize(n + vec3<f32>(-(vn((sp_ + vec2<f32>(sh_e, 0.0)) * 24.0) - sh0), 0.0, -(vn((sp_ + vec2<f32>(0.0, sh_e)) * 24.0) - sh0)) / sh_e * 0.03 * dfade(0.04));
+        let wsh = u.env_params.w;
+        albedo *= 1.0 - 0.35 * wsh;
+        rough = mix(rough, 0.55, wsh * 0.6);
+    } else if pmode == 47 || pmode == 52 || pmode == 53 {
+        // ---- Building facades: windows with frames and reflective glass, panel joints, rain streaks, grime, splash band ----
+        let wpb = in.world_pos;
+        let td = normalize(vec2<f32>(-base_n.z, base_n.x) + vec2<f32>(1e-5, 0.0));
+        let ws = dot(wpb.xz, td);
+        let wy = wpb.y;
+        let vert = 1.0 - smoothstep(0.25, 0.6, abs(base_n.y));
+        let reg = hash21(floor(wpb.xz / 26.0) + vec2<f32>(3.0, 5.0));
+        var fc = in.base_color_alpha.rgb;
+        fc *= 0.90 + 0.18 * vn(vec2<f32>(ws, wy) * 0.15 + vec2<f32>(reg * 20.0, 1.0));
+        let stucco = vn(vec2<f32>(ws, wy) * 22.0) * dfade(0.05) + vn(vec2<f32>(ws, wy) * 5.0) * 0.5 * dfade(0.2);
+        fc *= 0.94 + 0.10 * stucco;
+        var fr = 0.90;
+        var glass = 0.0;
+        if pmode == 47 {
+            let bay = 3.0 + 1.4 * reg;
+            let fh = 3.2 + 0.5 * hash21(vec2<f32>(reg * 9.0, 2.0));
+            let cu = fract(ws / bay);
+            let cv = fract((wy + 0.25) / fh);
+            let wid = floor(ws / bay) + floor((wy + 0.25) / fh) * 31.0;
+            let in_w = smoothstep(0.17, 0.19, cu) * (1.0 - smoothstep(0.81, 0.83, cu)) * smoothstep(0.28, 0.30, cv) * (1.0 - smoothstep(0.78, 0.80, cv));
+            let frame = smoothstep(0.13, 0.15, cu) * (1.0 - smoothstep(0.85, 0.87, cu)) * smoothstep(0.24, 0.26, cv) * (1.0 - smoothstep(0.82, 0.84, cv));
+            let has_win = step(1.8, wy) * 0.0 + select(1.0, 0.0, wy < 0.6 && hash21(vec2<f32>(wid, 4.0)) < 0.5);
+            let win = in_w * vert * has_win;
+            // frame / sill
+            fc = mix(fc, fc * 0.45 + vec3<f32>(0.10), frame * (1.0 - in_w) * vert * has_win * 0.85);
+            fc = mix(fc, fc * 1.2, smoothstep(0.30, 0.26, cv) * smoothstep(0.20, 0.26, cv) * vert * 0.3);
+            if win > 0.5 {
+                glass = 1.0;
+                let night_w = smoothstep(0.2, 0.8, u.env_params.y);
+                let lit = step(0.62, hash21(vec2<f32>(wid, 7.0)));
+                let curtain = mix(vec3<f32>(1.0, 0.78, 0.50), vec3<f32>(0.75, 0.85, 1.0), step(0.75, hash21(vec2<f32>(wid, 11.0))));
+                let room = mix(vec3<f32>(0.05, 0.055, 0.06), vec3<f32>(0.16, 0.15, 0.13), cv) * (0.5 + hash21(vec2<f32>(wid, 2.0)));
+                emissive += room * 0.28 + curtain * lit * night_w * 1.6 * (0.6 + 0.4 * cv);
+                fc = vec3<f32>(0.020, 0.028, 0.036);
+                fr = 0.04;
+            }
+        } else if pmode == 52 {
+            // corrugated hangar cladding with a roll-up door band and bolted seams
+            let rib = 0.5 + 0.5 * sin(ws * 21.0);
+            fc *= 0.86 + 0.16 * mix(1.0, rib, dfade(0.12));
+            n = normalize(n + vec3<f32>(td.x, 0.0, td.y) * (cos(ws * 21.0) * 0.28) * dfade(0.12) * vert);
+            fc *= 1.0 - 0.12 * (1.0 - smoothstep(0.0, 0.45, abs(fract(wy / 2.4) - 0.5) * 2.4));
+            fr = 0.55;
+        } else {
+            // parking structure: slab edges and dark open bays
+            let band = fract((wy - 0.2) / 3.2);
+            let open_b = smoothstep(0.30, 0.34, band) * (1.0 - smoothstep(0.80, 0.84, band)) * vert * step(0.8, 1.0 - 0.0) * step(0.9, abs(fract(ws / 2.5) - 0.5) * 2.0 + 0.4);
+            fc = mix(fc, vec3<f32>(0.05, 0.05, 0.055), open_b * 0.9);
+            fc *= 0.96 + 0.08 * vn(vec2<f32>(ws, wy) * 3.0);
+        }
+        // concrete panel joints
+        let pj = aaline(min(abs(fract(ws / 3.0 + 0.5) - 0.5) * 3.0, abs(fract(wy / 1.6 + 0.5) - 0.5) * 1.6), 0.012);
+        fc *= 1.0 - 0.18 * pj * vert * (1.0 - glass);
+        // grime: rain streaks run down from sills and parapets, thicker near the ground (splash band + damp rise)
+        let rs = vn(vec2<f32>(ws * 2.6, wy * 0.10) + vec2<f32>(reg * 31.0, 0.0)) * 0.6 + vn(vec2<f32>(ws * 9.0, wy * 0.35)) * 0.4;
+        var grime = smoothstep(0.52, 0.86, rs) * (0.20 + 0.45 * (1.0 - smoothstep(0.0, 14.0, wy)));
+        grime += (1.0 - smoothstep(0.0, 1.1, wy)) * 0.5 + (1.0 - smoothstep(0.0, 0.25, wy)) * 0.3;
+        let moss = smoothstep(0.55, 0.9, vn(vec2<f32>(ws * 0.7, wy * 0.5) + 9.0)) * (1.0 - smoothstep(0.0, 1.6, wy)) * 0.5;
+        fc = mix(fc, fc * vec3<f32>(0.42, 0.40, 0.38), clamp(grime, 0.0, 0.85) * (1.0 - glass) * vert);
+        fc = mix(fc, vec3<f32>(0.20, 0.27, 0.12), moss * (1.0 - glass));
+        albedo = fc;
+        rough = mix(fr, 0.04, glass);
+        if glass > 0.5 { glass_amt = 1.0; metal = 0.0; }
+        ao = mix(0.78, 1.0, smoothstep(0.0, 1.2, wy));
+        let wv = u.env_params.w;
+        albedo *= 1.0 - 0.30 * wv * (1.0 - glass) * vert;
+        rough = mix(rough, 0.45, wv * 0.4 * (1.0 - glass));
+    } else if pmode == 48 {
+        // ---- Flat roofs: ballast gravel / membrane strips, patches, seams, water staining, moss ----
+        let rp = in.world_pos.xz;
+        let rr = hash21(floor(rp / 40.0) + vec2<f32>(1.0, 7.0));
+        var rc = in.base_color_alpha.rgb;
+        rc *= 0.82 + 0.34 * vn(rp * 0.18 + vec2<f32>(rr * 30.0, 2.0));
+        if rr > 0.5 {
+            // gravel ballast
+            let gv = vh(floor(rp * 16.0));
+            rc *= mix(1.0, 0.65 + 0.7 * gv, dfade(0.07)) * 1.05;
+        } else {
+            // single-ply membrane with seam lines every 1.8 m
+            let sm = aaline(abs(fract(dot(rp, vec2<f32>(0.866, 0.5)) / 1.8) - 0.5) * 1.8, 0.02);
+            rc *= 1.0 + 0.10 * (1.0 - dfade(0.1)) * 0.0;
+            rc *= 1.0 - 0.18 * sm;
+            rc = mix(rc, vec3<f32>(0.62, 0.62, 0.60) * (0.9 + 0.2 * vn(rp * 0.3)), 0.55 * step(0.78, rr) );
+        }
+        let stain = smoothstep(0.5, 0.85, vfbm(rp * 0.22 + vec2<f32>(rr * 9.0, 3.0)));
+        rc = mix(rc, rc * 0.55, stain * 0.5);
+        rc = mix(rc, vec3<f32>(0.18, 0.25, 0.12), smoothstep(0.7, 0.9, vn(rp * 0.6 + 4.0)) * 0.30);
+        albedo = rc;
+        rough = 0.86 - 0.2 * smoothstep(0.5, 0.9, vfbm(rp * 0.3 + 2.0));
+        let wr = u.env_params.w;
+        albedo *= 1.0 - 0.32 * wr;
+        rough = mix(rough, 0.3, wr * 0.6);
+        n = normalize(n + vec3<f32>(vn(rp * 12.0) - 0.5, 0.0, vn(rp * 12.0 + 7.0) - 0.5) * 0.14 * dfade(0.08));
+    } else if pmode == 49 {
+        // ---- Foliage: leaf-cluster albedo, self-shadowed interior, fuzzy cut-out silhouette, translucency ----
+        let wpf = in.world_pos;
+        let ndv = abs(dot(base_n, v));
+        let hgt = in.uv.y;
+        let f_leaf = dfade(0.22);
+        let f_twig = dfade(0.9);
+        let leaf = vn3(wpf * 3.6 + vec3<f32>(in.uv.x * 41.0, 0.0, 0.0));
+        let leaf2 = vn3(wpf * 9.5 + vec3<f32>(3.0, in.uv.x * 17.0, 1.0));
+        let clump = vn3(wpf * 0.55 + vec3<f32>(in.uv.x * 7.0, 2.0, 5.0));
+        let mid_c = vn3(wpf * 1.4 + 7.0);
+        // silhouette: leaf-card style holes that grow towards the rim of the lobe (sky shows through the crown edge)
+        let rim = pow(1.0 - ndv, 1.6);
+        let near_fuzz = 1.0 - smoothstep(60.0, 320.0, dist);
+        let cut_thr = 0.97 - (0.34 * rim + 0.10 * (1.0 - hgt)) * near_fuzz;
+        if mix(leaf, leaf2, 0.5) > cut_thr && dist < 360.0 { discard; }
+        let tipness = clamp(hgt * 0.8 + rim * 0.5 + (mid_c - 0.5) * 0.7, 0.0, 1.0);
+        var fc = in.base_color_alpha.rgb;
+        fc *= 0.50 + 0.95 * tipness;
+        fc *= mix(1.0, 0.66 + 0.72 * leaf, f_leaf * 0.8) * mix(1.0, 0.75 + 0.5 * clump, 0.8);
+        // sun-bleached yellow tips, dark twig / shadow gaps
+        fc = mix(fc, fc * vec3<f32>(1.35, 1.2, 0.55), smoothstep(0.62, 0.95, leaf2 * 0.6 + tipness * 0.5) * 0.5 * f_twig);
+        fc *= 1.0 - 0.45 * smoothstep(0.72, 0.9, 1.0 - leaf) * f_leaf;
+        albedo = fc;
+        rough = 0.82;
+        ao = mix(0.30, 1.0, smoothstep(0.05, 0.85, hgt)) * (0.62 + 0.38 * (1.0 - rim));
+        // rustling normal from the clump noise so facets read as leaf masses, not a smooth blob
+        let nn = vec3<f32>(vn3(wpf * 2.1 + 1.0), vn3(wpf * 2.1 + 5.0), vn3(wpf * 2.1 + 9.0)) - vec3<f32>(0.5);
+        n = normalize(base_n + nn * 1.15 * mix(0.5, 1.0, f_leaf));
+        g_veg = 1.0;
     } else if pmode == 4 {
         let wsurf = water_surface(in.world_pos.xz, dist);
         n = wsurf.n;
@@ -1303,6 +1870,62 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     var out_alpha = in.base_color_alpha.a;
     var glass_m = 0.0;
     let wxv = wx();
+    // ---------------- Painted markings: ragged hand-sprayed edges, chipped / worn paint, grime, glass-bead glints, raised lip ----------------
+    {
+        let top_flat = base_n.y > 0.95 && in.world_pos.y < 0.14 && in.world_pos.y > -0.08;
+        let lum0 = dot(in.base_color_alpha.rgb, vec3<f32>(0.3, 0.55, 0.15));
+        let paint_h = pmode == 0 && tex_blend < 0.05 && unlit < 0.5 && top_flat && in.emissive_rgb_str.a < 0.7 && metal < 0.1
+            && in.base_color_alpha.a > 0.95 && lum0 > 0.3;
+        let decal_h = pmode == 0 && unlit < 0.5 && top_flat && in.base_color_alpha.a < 0.95 && in.base_color_alpha.a > 0.2 && lum0 < 0.15 && tex_blend < 0.05;
+        let pp = in.world_pos.xz;
+        if pmode == 40 || paint_h {
+            let edx = min(in.uv.x, 1.0 - in.uv.x) * frame_Tm;
+            var ed = edx;
+            if pmode == 0 { ed = min(edx, min(in.uv.y, 1.0 - in.uv.y) * frame_Bm); }
+            let rag = (vn(pp * 21.0) - 0.5) * 0.05 + (vn(pp * 4.7) - 0.5) * 0.05;
+            let wear_n = vfbm(pp * 0.31 + vec2<f32>(2.0, 7.0)) * 0.6 + vn(pp * 2.3) * 0.4;
+            let wear = smoothstep(0.30, 0.85, wear_n);
+            let chip_n = vn(pp * 57.0) * 0.45 + vn(pp * 17.0) * 0.35 + vn(pp * 3.9) * 0.20;
+            let chip_thr = 0.84 - 0.34 * wear;
+            let f_edge = dfade(0.05);
+            let f_chip = dfade(0.035);
+            if f_edge > 0.5 && ed + rag < 0.0 { discard; }
+            if f_chip > 0.5 && chip_n > chip_thr { discard; }
+            // grime: rubber dust, brake dust and weathering; far away the chipped fraction averages into a dirtier tone
+            let grime = 0.93 + 0.10 * vn(pp * 2.9) - 0.12 * smoothstep(0.55, 0.9, vfbm(pp * 0.11 + vec2<f32>(11.0, 3.0)));
+            let speck = 1.0 - 0.28 * step(0.93, vn(pp * 41.0)) * f_chip;
+            albedo = in.base_color_alpha.rgb * grime * speck * (1.0 - 0.10 * wear);
+            albedo = mix(albedo, vec3<f32>(0.20, 0.205, 0.22), (1.0 - f_chip) * wear * 0.22);
+            albedo = mix(albedo, albedo * vec3<f32>(1.0, 0.97, 0.88), 0.35 * (1.0 - wear));
+            rough = clamp(0.60 - 0.10 * (1.0 - wear) + (vn(pp * 30.0) - 0.5) * 0.12 * f_chip, 0.35, 0.8);
+            metal = 0.0;
+            ao = 1.0;
+            let lip = (1.0 - smoothstep(0.0, 0.02, ed)) * f_edge;
+            let Tn = normalize(frame_T.xz + vec2<f32>(1e-5, 0.0));
+            let side = select(-1.0, 1.0, in.uv.x > 0.5);
+            n = normalize(n + vec3<f32>(Tn.x, 0.0, Tn.y) * side * lip * 0.30);
+            // micro-relief of the sprayed paint over asphalt grain
+            n = normalize(n + vec3<f32>(vn(pp * 70.0) - 0.5, 0.0, vn(pp * 70.0 + 9.0) - 0.5) * 0.30 * dfade(0.015));
+            g_spark = step(0.965, vh(floor(pp * 170.0))) * dfade(0.012) * 1.0;
+            let w = u.env_params.w;
+            rough = mix(rough, 0.30, w * 0.8);
+            albedo *= 1.0 - 0.20 * w;
+            g_coat = vec2<f32>(w * 0.5, 0.08);
+        } else if decal_h {
+            // weathered tyre-rubber deposits: patchy streaks with soft edges instead of a hard black rectangle
+            let across_m = in.uv.x * frame_Tm;
+            let along_m = in.uv.y * frame_Bm;
+            let streak = vfbm(vec2<f32>(across_m * 1.7, along_m * 0.045) + vec2<f32>(4.0, 8.0));
+            let edy = min(in.uv.y, 1.0 - in.uv.y) * frame_Bm;
+            let edx = min(in.uv.x, 1.0 - in.uv.x) * frame_Tm;
+            let a = smoothstep(0.38, 0.78, streak) * smoothstep(0.0, 1.1, edx) * smoothstep(0.0, 28.0, edy) * (0.55 + 0.45 * vn(pp * 5.0));
+            out_alpha = clamp(a * 0.78, 0.0, 0.85);
+            albedo = vec3<f32>(0.045, 0.045, 0.05);
+            rough = 0.58 - u.env_params.w * 0.25;
+            ao = 1.0;
+        }
+    }
+
     if pmode == 8 {
         let rel = in.world_pos.xz - u.cab_light_pos.xz;
         let uvg = vec2<f32>(atan2(rel.x, -rel.y) * length(rel), in.world_pos.y);
@@ -1310,11 +1933,21 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         if rain_i > 0.01 {
             let gd = glass_drops(uvg, u.env_params.x, rain_i);
             let tg = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), base_n));
-            n = normalize(n + (tg * gd.x + vec3<f32>(0.0, gd.y, 0.0)) * 0.9);
-            glass_m = gd.z;
-            out_alpha = max(out_alpha, gd.z * 0.50);
-            rough = mix(rough, 0.05, gd.z);
-            glass_amt = max(glass_amt, gd.z * 1.2);
+            n = normalize(n + (tg * gd.n.x + vec3<f32>(0.0, gd.n.y, 0.0)) * 0.9);
+            glass_m = gd.cover;
+            out_alpha = max(out_alpha, gd.cover * 0.26);
+            rough = mix(rough, 0.05, gd.cover);
+            glass_amt = max(glass_amt, gd.cover * 1.2);
+            // each drop is a tiny inverting lens: bright sky at its bottom, dark ground at its top, dark thick rim,
+            // a hard sky highlight on the upper edge
+            if gd.body > 0.01 {
+                let sky_c = compute_sky_base(normalize(vec3<f32>(-v.x * 0.3, 0.35, -v.z * 0.3)), l, u.env_params.y);
+                let gnd_c = sky_c * 0.18 + vec3<f32>(0.01);
+                let inv = mix(gnd_c, sky_c * 0.95, smoothstep(-0.8, 0.9, gd.lens));
+                emissive += inv * gd.body * 0.32;
+                out_alpha = max(out_alpha, gd.body * 0.30 + gd.rim * 0.50);
+                albedo = mix(albedo, vec3<f32>(0.01), gd.rim * 0.85);
+            }
         }
     }
 
@@ -1334,7 +1967,7 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     // Snow cover: fresh snow settles on every upward-facing outdoor surface (thinner on plowed pavement)
     if wxv.snow > 0.5 && pmode != 2 && pmode != 4 && pmode != 8 && glass_amt < 0.1 && out_alpha > 0.9 && unlit < 0.5
         && !in_cab_early && dot(emissive, vec3<f32>(0.33)) < 0.08 {
-        let sn = smoothstep(0.52, 0.85, base_n.y) * select(0.92, 0.55, pmode == 1) * (1.0 - metal * 0.75)
+        let sn = smoothstep(0.52, 0.85, base_n.y) * select(0.92, 0.55, is_pavm(pmode)) * (1.0 - metal * 0.75)
             * (0.75 + 0.25 * smoothstep(0.2, 0.6, noise2d(in.world_pos.xz * 0.9)));
         albedo = mix(albedo, vec3<f32>(0.78, 0.82, 0.90), sn);
         rough = mix(rough, 0.78, sn);
@@ -1343,7 +1976,7 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
 
     // Standing water: flatten the surface, then rain ripples + splash crowns
     var splash = 0.0;
-    let rip_amt = max(g_puddle, 0.35 * u.env_params.w * select(0.0, 1.0, pmode == 1 || pmode == 2));
+    let rip_amt = max(g_puddle, 0.35 * u.env_params.w * select(0.0, 1.0, is_pavm(pmode)));
     if g_puddle > 0.02 {
         n = normalize(mix(n, vec3<f32>(0.0, 1.0, 0.0), clamp(g_puddle * 0.92, 0.0, 1.0)));
     }
@@ -1354,6 +1987,13 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         splash = rp.z * rf;
     }
     emissive += u.fog_color_density.rgb * splash * 0.9;
+    // reflected runway / taxiway lights in wet pavement (night and dusk)
+    if g_kind > 0 && u.env_params.w > 0.25 {
+        let nv = max(dot(n, v), 0.001);
+        let fr = 0.04 + 0.96 * pow(1.0 - nv, 5.0);
+        let wl = wet_light_reflect(in.world_pos, in.uv, g_kind, g_dimT, g_dimB, frame_T, frame_B, v, n, rough);
+        emissive += wl * fr * 1.6 * clamp(u.env_params.w * 1.2 - 0.25, 0.0, 1.0) * (0.30 + 0.70 * smoothstep(0.1, 0.6, u.env_params.y));
+    }
 
     let raw_ndotl = max(dot(n, l), 0.0);
     let shadow = sample_shadow_pcf(in.world_pos, raw_ndotl);
@@ -1385,7 +2025,9 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     var lit_color = albedo;
     if unlit < 0.5 {
         // Energy-conserving Cook-Torrance PBR + Dual-Lobe Clearcoat + Horizon-Mapped Sky/Earth IBL
-        let direct_diff = raw_ndotl * mix(0.14, 1.0, shadow) * cloud_sh;
+        // vegetation: wrapped diffuse so leaf / blade surfaces never go flat black on the shaded side
+        let wrapped = clamp(dot(n, l) * 0.62 + 0.38, 0.0, 1.0);
+        let direct_diff = mix(raw_ndotl, wrapped * wrapped, g_veg) * mix(0.14, 1.0, shadow) * cloud_sh;
 
         let hemi = 0.5 + 0.5 * n.y;
         let amb_atmo = compute_sky_base(normalize(vec3<f32>(n.x, max(n.y, 0.0) * 0.8 + 0.35, n.z)), l, u.env_params.y);
@@ -1400,8 +2042,9 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         let k_d = (vec3<f32>(1.0) - fresnel) * (1.0 - metal);
 
         let base_spec = ggx_spec(ndoth, ndotv, max(raw_ndotl, 0.001), rough, f0);
-        let clearcoat = select(0.0, 0.48, rough < 0.25);
-        let cc_spec = ggx_spec(ndoth, ndotv, max(raw_ndotl, 0.001), 0.035, vec3<f32>(0.04)) * clearcoat;
+        let clearcoat = max(select(0.0, 0.48, rough < 0.25), g_coat.x * 0.85);
+        let cc_rough = select(0.035, g_coat.y, g_coat.x > 0.01);
+        let cc_spec = ggx_spec(ndoth, ndotv, max(raw_ndotl, 0.001), cc_rough, vec3<f32>(0.04)) * clearcoat;
         let spec = (base_spec + cc_spec) * raw_ndotl * mix(0.12, 1.0, shadow) * cloud_sh;
 
         // Horizon-mapped IBL: bright atmospheric sky above horizon, rich terrain/apron bounce below
@@ -1450,7 +2093,13 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
             cab_diff += vec3<f32>(1.1, 0.68, 0.30) * low_wash * 0.22;
         }
 
-        lit_color = k_d * albedo * (ambient + u.sun_color.rgb * direct_diff + cab_diff)
+        // vegetation back-lighting (light scattered through leaves / blades) and grazing sheen
+        let trans = g_veg * pow(clamp(dot(-v, l), 0.0, 1.0), 3.0) * (1.0 - raw_ndotl) * 0.75 * mix(0.25, 1.0, shadow) * cloud_sh;
+        let veg_extra = albedo * (u.sun_color.rgb * trans * vec3<f32>(1.0, 1.1, 0.55)) + g_veg * pow(1.0 - ndotv, 3.0) * 0.10 * sky_hemi * albedo;
+        // retro-reflective glass beads / aggregate facets glint under the sun
+        let glint = u.sun_color.rgb * g_spark * raw_ndotl * mix(0.0, 1.0, shadow) * cloud_sh
+            * (0.05 + 0.45 * pow(clamp(dot(reflect(-v, n), l), 0.0, 1.0), 6.0));
+        lit_color = k_d * albedo * (ambient + u.sun_color.rgb * direct_diff + cab_diff) + veg_extra + glint
             + u.sun_color.rgb * spec
             + cab_spec
             + ibl_spec;

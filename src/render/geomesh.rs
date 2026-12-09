@@ -193,9 +193,9 @@ fn disc(acc: &mut Acc, c: [f32; 2], r: f32, y_off: f32, ter: &Terrain) {
     let pt = |k: usize| {
         let a = k as f32 / n as f32 * std::f32::consts::TAU;
         let (x, z) = (c[0] + a.cos() * r, c[1] + a.sin() * r);
-        Vertex { pos: [x, ter.ground(x, z) + y_off, z], normal: [0.0, 1.0, 0.0], uv: [0.5 + a.cos() * 0.5, 0.5 + a.sin() * 0.5] }
+        Vertex { pos: [x, ter.ground(x, z) + y_off, z], normal: [0.0, 1.0, 0.0], uv: [0.5 + a.cos() * 0.5, -1000.0] }
     };
-    let ctr = Vertex { pos: [c[0], y, c[1]], normal: [0.0, 1.0, 0.0], uv: [0.5, 0.5] };
+    let ctr = Vertex { pos: [c[0], y, c[1]], normal: [0.0, 1.0, 0.0], uv: [0.5, -1000.0] };
     for k in 0..n {
         acc.tri(ctr, pt(k + 1), pt(k), Vec3::Y);
     }
@@ -575,6 +575,7 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
         fan_flat(&mut apron, &p.pts, 0.02, 1.0 / 5.0);
     }
     let mut taxi = Acc::default();
+    let mut shoulder = Acc::default();
     let mut center = Acc::default();
     let mut road_major = Acc::default();
     let mut road_minor = Acc::default();
@@ -585,6 +586,7 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
     for (li, l) in geo.lines.iter().enumerate() {
         match l.kind {
             L_TAXIWAY | L_TAXILANE => {
+                ribbon(&mut shoulder, &l.pts, l.width + if l.kind == L_TAXIWAY { 7.0 } else { 4.0 }, 0.012, true, &ter, 16.0, 0.0);
                 ribbon(&mut taxi, &l.pts, l.width, 0.035, true, &ter, 16.0, 0.0);
                 if l.kind == L_TAXIWAY {
                     ribbon(&mut center, &l.pts, 0.30, 0.050, true, &ter, 16.0, 0.0);
@@ -658,6 +660,7 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
                     }
                 }
             }
+            L_RUNWAY => ribbon(&mut shoulder, &l.pts, l.width + 15.0, 0.012, true, &ter, 16.0, 0.0),
             L_RAIL => ribbon(&mut rail, &l.pts, l.width, 0.06, false, &ter, 8.0, 0.0),
             L_JETBRIDGE if false => {
                 // boxy elevated corridor
@@ -691,12 +694,13 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
             batches.push(GeoBatch { verts: acc.verts, idx: acc.idx, mat, cast_shadow: shadow });
         }
     };
-    push(apron, identity_mat([0.47, 0.48, 0.50], 0.86, 0.0, 1.0, 2, 1.0, 0.9, ([0.0; 3], 0.0)), false);
-    push(taxi, identity_mat([0.21, 0.22, 0.24], 0.84, 0.0, 1.0, 0, 1.0, 0.9, ([0.0; 3], 0.0)), false);
-    push(center, identity_mat([0.95, 0.76, 0.12], 0.55, 0.0, 0.0, 0, 1.0, 0.0, ([0.0; 3], 0.0)), false);
-    push(road_major, identity_mat([0.16, 0.16, 0.17], 0.88, 0.0, 1.0, 0, 1.0, 0.9, ([0.0; 3], 0.0)), false);
-    push(road_minor, identity_mat([0.19, 0.19, 0.20], 0.90, 0.0, 1.0, 0, 1.0, 0.9, ([0.0; 3], 0.0)), false);
-    push(service, identity_mat([0.26, 0.26, 0.27], 0.90, 0.0, 1.0, 0, 1.0, 0.9, ([0.0; 3], 0.0)), false);
+    push(shoulder, identity_mat([0.45, 0.41, 0.34], 0.95, 0.0, 54.0, 1, 1.0, 0.0, ([0.0; 3], 0.0)), false);
+    push(apron, identity_mat([0.47, 0.48, 0.50], 0.86, 0.0, 44.0, 2, 1.0, 0.9, ([0.0; 3], 0.0)), false);
+    push(taxi, identity_mat([0.21, 0.22, 0.24], 0.84, 0.0, 43.0, 0, 1.0, 0.9, ([0.0; 3], 0.0)), false);
+    push(center, identity_mat([0.95, 0.76, 0.12], 0.55, 0.0, 40.0, 0, 1.0, 0.0, ([0.0; 3], 0.0)), false);
+    push(road_major, identity_mat([0.16, 0.16, 0.17], 0.88, 0.0, 45.0, 0, 1.0, 0.9, ([0.0; 3], 0.0)), false);
+    push(road_minor, identity_mat([0.19, 0.19, 0.20], 0.90, 0.0, 46.0, 0, 1.0, 0.9, ([0.0; 3], 0.0)), false);
+    push(service, identity_mat([0.26, 0.26, 0.27], 0.90, 0.0, 46.0, 0, 1.0, 0.9, ([0.0; 3], 0.0)), false);
     push(bridge_conc, identity_mat([0.58, 0.57, 0.54], 0.9, 0.0, 1.0, 2, 0.25, 0.8, ([0.0; 3], 0.0)), true);
     push(bridge_rail, identity_mat([0.66, 0.65, 0.62], 0.85, 0.0, 1.0, 2, 0.3, 0.8, ([0.0; 3], 0.0)), true);
     push(rail, identity_mat([0.34, 0.33, 0.31], 0.95, 0.0, 0.0, 2, 1.0, 0.8, ([0.0; 3], 0.0)), false);
@@ -760,13 +764,13 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
         let mat = match slot {
             100 => identity_mat([0.92, 0.95, 1.0], 0.5, 0.45, 0.0, 10, 1.0, 1.0, ([0.0; 3], 0.0)),
             120..=125 => identity_mat([1.0, 1.0, 1.0], 0.5, 0.35, 0.0, 16, 1.0, 1.0, ([0.0; 3], 0.0)),
-            101 => identity_mat([0.70, 0.72, 0.75], 0.55, 0.45, 0.0, 7, 1.0, 0.5, ([0.0; 3], 0.0)),
-            102 => identity_mat([0.58, 0.58, 0.58], 0.9, 0.0, 0.0, 2, 1.0, 0.9, ([0.0; 3], 0.0)),
+            101 => identity_mat([0.70, 0.72, 0.75], 0.55, 0.25, 52.0, 7, 1.0, 0.5, ([0.0; 3], 0.0)),
+            102 => identity_mat([0.58, 0.58, 0.58], 0.9, 0.0, 53.0, 2, 1.0, 0.9, ([0.0; 3], 0.0)),
             103..=105 => {
                 let tints = [[0.95, 0.97, 1.0], [1.0, 0.98, 0.92], [0.88, 0.93, 1.0]];
                 identity_mat(tints[slot - 103], 0.5, 0.4, 0.0, 10, 1.0, 1.0, ([0.0; 3], 0.0))
             }
-            s => identity_mat(WALL_PALETTE[s % 8], 0.9, 0.0, 0.0, 2, 0.5, 0.45, ([0.0; 3], 0.0)),
+            s => identity_mat(WALL_PALETTE[s % 8], 0.9, 0.0, 47.0, 2, 0.5, 0.45, ([0.0; 3], 0.0)),
         };
         push(acc, mat, true);
     }
@@ -775,7 +779,7 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
             200 | 203 => identity_mat([1.0, 1.0, 1.0], 0.7, 0.1, 0.0, 17, 1.0, 1.0, ([0.0; 3], 0.0)),
             201 => identity_mat([0.58, 0.60, 0.63], 0.5, 0.5, 0.0, 7, 1.0, 0.5, ([0.0; 3], 0.0)),
             202 => identity_mat([0.38, 0.38, 0.40], 0.9, 0.0, 0.0, 2, 1.0, 0.8, ([0.0; 3], 0.0)),
-            s => identity_mat(ROOF_PALETTE[(s - 204) % 4], 0.85, 0.0, 0.0, 9, 1.0, 0.7, ([0.0; 3], 0.0)),
+            s => identity_mat(ROOF_PALETTE[(s - 204) % 4], 0.85, 0.0, 48.0, 9, 1.0, 0.7, ([0.0; 3], 0.0)),
         };
         push(acc, mat, true);
     }
@@ -816,9 +820,6 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
                 }
                 L_RUNWAY => {
                     let hw = l.width * 0.5 + 1.6;
-                    walk(&l.pts, 30.0, |p, _d| {
-                        add_box(&mut rw_center, [p[0], 0.02, p[1]], 0.3, 0.05, 0.3, 0.0);
-                    });
                     walk(&l.pts, 45.0, |p, d| {
                         for sg in [-1.0f32, 1.0] {
                             add_box(&mut rw_lights, [p[0] - d[1] * hw * sg, 0.03, p[1] + d[0] * hw * sg], 0.26, 0.3, 0.26, 0.0);
@@ -862,9 +863,7 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
         let mut poles = Acc::default();
         let mut socks = Acc::default();
         let mut sock_pole = Acc::default();
-        let mut trees: [Acc; 3] = [Acc::default(), Acc::default(), Acc::default()];
         let mut n_lamps = 0;
-        let mut n_trees = 0;
         for pt in &geo.points {
             let g = ter.ground(pt.x, pt.z);
             match pt.kind {
@@ -877,53 +876,19 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
                     add_box(&mut sock_pole, [pt.x, g, pt.z], 0.14, 9.0, 0.14, 0.0);
                     add_cone(&mut socks, [pt.x, g + 8.2, pt.z], 0.55, 3.2, 0.0);
                 }
-                PT_TREE if n_trees < 9000 => {
-                    n_trees += 1;
-                    let h = hash2(pt.x, pt.z);
-                    add_blob(&mut trees[(h * 3.0) as usize % 3], [pt.x, g + 5.0 + h * 2.0, pt.z], 3.0 + h * 2.2, 4.4 + h * 2.4, h);
-                }
                 _ => {}
             }
         }
-        // procedural woodland where the land-cover raster says forest, kept clear of runways/aprons
-        if ter.lc.is_some() {
-            let runways: Vec<([f32; 2], [f32; 2])> = geo.lines.iter().filter(|l| l.kind == L_RUNWAY).flat_map(|l| l.pts.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>()).collect();
-            let step = 21.0f32;
-            let reach = 2600.0f32;
-            let mut ix = -reach;
-            while ix < reach && n_trees < 16000 {
-                let mut iz = -reach;
-                while iz < reach && n_trees < 16000 {
-                    let h = hash2(ix * 0.37, iz * 0.91);
-                    let (x, z) = (ix + (h - 0.5) * step * 0.9, iz + (hash2(iz, ix) - 0.5) * step * 0.9);
-                    iz += step;
-                    if let Some(c) = ter.lc_at(x, z) {
-                        if c[0] < 140 || c[1] > 100 || c[2] > 160 {
-                            continue;
-                        }
-                    } else {
-                        continue;
-                    }
-                    if runways.iter().any(|(a, b)| dist_to_seg([x, z], *a, *b).0 < 160.0) {
-                        continue;
-                    }
-                    if taxi_segs.iter().any(|(a, b, _)| dist_to_seg([x, z], *a, *b).0 < 60.0) {
-                        continue;
-                    }
-                    // thin out beyond the dense near-field
-                    let r = (x * x + z * z).sqrt();
-                    if r > 1500.0 && hash2(x, z) > 0.5 {
-                        continue;
-                    }
-                    let g = ter.ground(x, z);
-                    if g <= ter.sea_y() + 0.6 {
-                        continue;
-                    }
-                    n_trees += 1;
-                    let hh = hash2(x * 1.7, z * 2.3);
-                    add_blob(&mut trees[(hh * 3.0) as usize % 3], [x, g + 6.0 + hh * 3.0, z], 3.4 + hh * 2.6, 5.4 + hh * 3.2, hh);
+        // runway centreline lights on a 30 m grid anchored at each runway's midpoint (the wet-pavement shader reflects exactly this grid)
+        if let Some(apd) = crate::data::airports::find_airport(icao) {
+            for rw in apd.runways {
+                let rad = rw.heading_deg.to_radians();
+                let (fx, fz) = (rad.sin(), -rad.cos());
+                let n = (rw.length_m * 0.5 / 30.0) as i32 - 1;
+                for k in -n..=n {
+                    let d = k as f32 * 30.0;
+                    add_box(&mut rw_center, [rw.center[0] + fx * d, 0.02, rw.center[1] + fz * d], 0.3, 0.05, 0.3, 0.0);
                 }
-                ix += step;
             }
         }
         // stand markings: yellow lead-in line, stop bar and number box from the (clearance-adjusted) stand nodes
@@ -951,19 +916,18 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
         let _ = lamps.verts.len();
         push(edge, identity_mat([0.1, 0.2, 0.7], 0.4, 0.0, 0.0, 0, 1.0, 0.0, lit_blue), false);
         push(rw_lights, identity_mat([0.9, 0.9, 0.85], 0.4, 0.0, 0.0, 0, 1.0, 0.0, lit_white), false);
-        push(holds, identity_mat([0.95, 0.78, 0.1], 0.6, 0.0, 0.0, 0, 1.0, 0.0, ([0.0; 3], 0.0)), false);
+        push(holds, identity_mat([0.95, 0.78, 0.1], 0.6, 0.0, 40.0, 0, 1.0, 0.0, ([0.0; 3], 0.0)), false);
         push(cl_green, identity_mat([0.1, 0.8, 0.25], 0.4, 0.0, 0.0, 0, 1.0, 0.0, ([0.15, 1.0, 0.35], 3.5)), false);
         push(rw_center, identity_mat([0.95, 0.95, 0.9], 0.4, 0.0, 0.0, 0, 1.0, 0.0, lit_white), false);
         push(sign_body, identity_mat([0.04, 0.04, 0.05], 0.7, 0.2, 0.0, 0, 1.0, 0.0, ([0.0; 3], 0.0)), true);
         push(sign_face, identity_mat([0.95, 0.78, 0.05], 0.5, 0.0, 0.0, 0, 1.0, 0.0, ([1.0, 0.8, 0.1], 0.9)), true);
-        push(stand_paint, identity_mat([0.95, 0.78, 0.1], 0.6, 0.0, 0.0, 0, 1.0, 0.0, ([0.0; 3], 0.0)), false);
+        push(stand_paint, identity_mat([0.95, 0.78, 0.1], 0.6, 0.0, 40.0, 0, 1.0, 0.0, ([0.0; 3], 0.0)), false);
         push(poles, identity_mat([0.40, 0.42, 0.45], 0.5, 0.6, 0.0, 7, 1.0, 0.3, ([0.0; 3], 0.0)), true);
         push(lamp_heads, identity_mat([0.9, 0.85, 0.7], 0.4, 0.0, 0.0, 0, 1.0, 0.0, lit_warm), false);
         push(sock_pole, identity_mat([0.85, 0.85, 0.88], 0.5, 0.3, 0.0, 7, 1.0, 0.2, ([0.0; 3], 0.0)), false);
         push(socks, identity_mat([1.0, 0.45, 0.08], 0.8, 0.0, 0.0, 0, 1.0, 0.0, ([0.0; 3], 0.0)), false);
-        let tcol = [[0.13, 0.24, 0.10], [0.19, 0.29, 0.12], [0.10, 0.20, 0.13]];
-        for (i, t) in trees.into_iter().enumerate() {
-            push(t, identity_mat(tcol[i], 0.95, 0.0, 0.0, 1, 0.5, 0.55, ([0.0; 3], 0.0)), true);
+        for b in build_vegetation(&gather_vegetation(&geo, &ter), &ter) {
+            batches.push(b);
         }
     }
 
@@ -1033,4 +997,475 @@ pub fn road_paths(icao: &str, elev_ft: i32) -> std::sync::Arc<Vec<RoadPath>> {
     let a = Arc::new(out);
     m.lock().unwrap().insert(icao.to_string(), a.clone());
     a
+}
+
+// ======================================================================================================================
+// Vegetation: instanced-quality trees and shrubs (merged static batches). Canopies are lumpy ellipsoid clusters whose
+// leaf-scale detail, fuzzy cut-out silhouette and translucency come from the foliage material in shader.wgsl (pmode 49).
+// ======================================================================================================================
+
+struct Ico {
+    v: Vec<Vec3>,
+    f: Vec<[u32; 3]>,
+}
+
+fn ico(subdiv: u32) -> Ico {
+    let t = (1.0 + 5.0f32.sqrt()) * 0.5;
+    let mut v: Vec<Vec3> = [
+        [-1.0, t, 0.0], [1.0, t, 0.0], [-1.0, -t, 0.0], [1.0, -t, 0.0], [0.0, -1.0, t], [0.0, 1.0, t],
+        [0.0, -1.0, -t], [0.0, 1.0, -t], [t, 0.0, -1.0], [t, 0.0, 1.0], [-t, 0.0, -1.0], [-t, 0.0, 1.0],
+    ].iter().map(|p| Vec3::from(*p).normalize()).collect();
+    let mut f: Vec<[u32; 3]> = vec![
+        [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+        [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
+    ];
+    for _ in 0..subdiv {
+        let mut cache: HashMap<(u32, u32), u32> = HashMap::new();
+        let mut nf = Vec::with_capacity(f.len() * 4);
+        for tri in &f {
+            let mut mid = [0u32; 3];
+            for k in 0..3 {
+                let (a, b) = (tri[k], tri[(k + 1) % 3]);
+                let key = (a.min(b), a.max(b));
+                mid[k] = *cache.entry(key).or_insert_with(|| {
+                    v.push(((v[a as usize] + v[b as usize]) * 0.5).normalize());
+                    (v.len() - 1) as u32
+                });
+            }
+            nf.push([tri[0], mid[0], mid[2]]);
+            nf.push([tri[1], mid[1], mid[0]]);
+            nf.push([tri[2], mid[2], mid[1]]);
+            nf.push([mid[0], mid[1], mid[2]]);
+        }
+        f = nf;
+    }
+    // guarantee outward winding
+    for tri in f.iter_mut() {
+        let (a, b, c) = (v[tri[0] as usize], v[tri[1] as usize], v[tri[2] as usize]);
+        if (b - a).cross(c - a).dot(a + b + c) < 0.0 {
+            tri.swap(1, 2);
+        }
+    }
+    Ico { v, f }
+}
+
+fn hash3(x: f32, y: f32, z: f32) -> f32 {
+    ((x * 12.9898 + y * 78.233 + z * 37.719).sin() * 43758.5453).fract().abs()
+}
+
+/// Lumpy ellipsoid canopy cluster. `h0..h1` is the height-in-tree parameter (uv.y) spanned by the lobe, uv.x a per-tree seed.
+fn add_lobe(acc: &mut Acc, tpl: &Ico, c: [f32; 3], r: [f32; 3], seed: f32, lump: f32, h0: f32, h1: f32) {
+    let base = acc.verts.len() as u32;
+    for d in &tpl.v {
+        let k = 1.0 + lump * (hash3(d.x * 2.3 + seed * 17.0, d.y * 2.3 + seed * 5.0, d.z * 2.3 + seed * 11.0) - 0.5);
+        let pos = [c[0] + d.x * r[0] * k, c[1] + d.y * r[1] * k, c[2] + d.z * r[2] * k];
+        let nrm = Vec3::new(d.x / r[0], d.y / r[1], d.z / r[2]).normalize_or_zero();
+        acc.verts.push(Vertex { pos, normal: nrm.to_array(), uv: [seed, h0 + (h1 - h0) * (d.y * 0.5 + 0.5)] });
+    }
+    for t in &tpl.f {
+        acc.idx.extend_from_slice(&[base + t[0], base + t[1], base + t[2]]);
+    }
+}
+
+fn add_trunk(acc: &mut Acc, c: [f32; 3], r0: f32, r1: f32, h: f32, seed: f32) {
+    const SEG: usize = 6;
+    let base = acc.verts.len() as u32;
+    for k in 0..SEG {
+        let a = k as f32 / SEG as f32 * std::f32::consts::TAU + seed * 6.0;
+        let (s, co) = a.sin_cos();
+        let n = [co, 0.15, s];
+        acc.verts.push(Vertex { pos: [c[0] + co * r0, c[1] - 0.3, c[2] + s * r0], normal: n, uv: [seed, 0.0] });
+        acc.verts.push(Vertex { pos: [c[0] + co * r1 + 0.15 * (seed - 0.5), c[1] + h, c[2] + s * r1], normal: n, uv: [seed, 0.0] });
+    }
+    for k in 0..SEG as u32 {
+        let (a0, a1, b0, b1) = (base + k * 2, base + k * 2 + 1, base + ((k + 1) % SEG as u32) * 2, base + ((k + 1) % SEG as u32) * 2 + 1);
+        acc.idx.extend_from_slice(&[a0, b0, a1, b0, b1, a1]);
+    }
+}
+
+/// Conifer tier: a skirted cone with scalloped (lumpy) rim.
+fn add_tier(acc: &mut Acc, c: [f32; 3], r: f32, h: f32, seed: f32, h0: f32, h1: f32, segs: usize) {
+    let base = acc.verts.len() as u32;
+    acc.verts.push(Vertex { pos: [c[0], c[1] + h, c[2]], normal: [0.0, 1.0, 0.0], uv: [seed, h1] });
+    for k in 0..segs {
+        let a = k as f32 / segs as f32 * std::f32::consts::TAU + seed * 3.0;
+        let (s, co) = a.sin_cos();
+        let rr = r * (0.85 + 0.3 * hash3(a * 3.0, seed * 9.0, h));
+        let n = Vec3::new(co * h, r * 0.9, s * h).normalize();
+        acc.verts.push(Vertex { pos: [c[0] + co * rr, c[1], c[2] + s * rr], normal: n.to_array(), uv: [seed, h0] });
+    }
+    for k in 0..segs as u32 {
+        let (a, b) = (base + 1 + k, base + 1 + (k + 1) % segs as u32);
+        acc.idx.extend_from_slice(&[base, b, a]);
+    }
+    // underside
+    let cb = acc.verts.len() as u32;
+    acc.verts.push(Vertex { pos: [c[0], c[1] - 0.1, c[2]], normal: [0.0, -1.0, 0.0], uv: [seed, h0] });
+    for k in 0..segs {
+        let a = k as f32 / segs as f32 * std::f32::consts::TAU + seed * 3.0;
+        let (s, co) = a.sin_cos();
+        acc.verts.push(Vertex { pos: [c[0] + co * r * 0.9, c[1] - 0.1, c[2] + s * r * 0.9], normal: [0.0, -1.0, 0.0], uv: [seed, h0] });
+    }
+    for k in 0..segs as u32 {
+        acc.idx.extend_from_slice(&[cb, cb + 1 + k, cb + 1 + (k + 1) % segs as u32]);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Species {
+    Broadleaf,
+    Eucalyptus,
+    Conifer,
+    Cypress,
+    Shrub,
+    Chaparral,
+}
+
+#[derive(Clone, Copy)]
+struct TreeSpec {
+    x: f32,
+    z: f32,
+    sp: Species,
+    size: f32,
+    seed: f32,
+}
+
+/// Coarse raster of where vegetation must not grow (buildings, pavement, roads, airfield clearance).
+struct BlockMask {
+    cell: f32,
+    half: f32,
+    n: usize,
+    d: Vec<u8>,
+}
+
+const MASK_BLDG: u8 = 1;
+const MASK_ROAD: u8 = 2;
+const MASK_AIRFIELD: u8 = 4;
+
+impl BlockMask {
+    fn new(half: f32, cell: f32) -> Self {
+        let n = (half * 2.0 / cell) as usize;
+        BlockMask { cell, half, n, d: vec![0; n * n] }
+    }
+    fn ix(&self, v: f32) -> Option<usize> {
+        let i = ((v + self.half) / self.cell).floor();
+        (i >= 0.0 && (i as usize) < self.n).then_some(i as usize)
+    }
+    fn get(&self, x: f32, z: f32) -> u8 {
+        match (self.ix(x), self.ix(z)) {
+            (Some(i), Some(j)) => self.d[j * self.n + i],
+            _ => 0,
+        }
+    }
+    fn disc(&mut self, x: f32, z: f32, r: f32, bits: u8) {
+        let (Some(i0), Some(j0)) = (self.ix(x - r), self.ix(z - r)) else { return };
+        let (i1, j1) = (self.ix(x + r).unwrap_or(self.n - 1), self.ix(z + r).unwrap_or(self.n - 1));
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                let (cx, cz) = (i as f32 * self.cell - self.half + self.cell * 0.5, j as f32 * self.cell - self.half + self.cell * 0.5);
+                if (cx - x).powi(2) + (cz - z).powi(2) <= r * r {
+                    self.d[j * self.n + i] |= bits;
+                }
+            }
+        }
+    }
+    fn poly(&mut self, pts: &[[f32; 2]], grow: f32, bits: u8) {
+        if pts.len() < 3 {
+            return;
+        }
+        let (mut mn, mut mx) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for p in pts {
+            for k in 0..2 {
+                mn[k] = mn[k].min(p[k]);
+                mx[k] = mx[k].max(p[k]);
+            }
+        }
+        let (Some(i0), Some(j0)) = (self.ix(mn[0] - grow), self.ix(mn[1] - grow)) else { return };
+        let (i1, j1) = (self.ix(mx[0] + grow).unwrap_or(self.n - 1), self.ix(mx[1] + grow).unwrap_or(self.n - 1));
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                let (cx, cz) = (i as f32 * self.cell - self.half + self.cell * 0.5, j as f32 * self.cell - self.half + self.cell * 0.5);
+                if pip(pts, cx, cz) {
+                    self.d[j * self.n + i] |= bits;
+                }
+            }
+        }
+        if grow > 0.0 {
+            // dilate by walking the outline
+            let mut prev = pts[pts.len() - 1];
+            for p in pts {
+                walk(&[prev, *p], self.cell, |q, _| self.disc(q[0], q[1], grow, bits));
+                prev = *p;
+            }
+        }
+    }
+    fn line(&mut self, pts: &[[f32; 2]], r: f32, bits: u8) {
+        let step = (self.cell * 0.8).max(r * 0.5);
+        walk(pts, step, |q, _| self.disc(q[0], q[1], r, bits));
+    }
+}
+
+fn vnoise(x: f32, z: f32) -> f32 {
+    let (ix, iz) = (x.floor(), z.floor());
+    let (fx, fz) = (x - ix, z - iz);
+    let (ux, uz) = (fx * fx * (3.0 - 2.0 * fx), fz * fz * (3.0 - 2.0 * fz));
+    let a = hash2(ix, iz);
+    let b = hash2(ix + 1.0, iz);
+    let c = hash2(ix, iz + 1.0);
+    let d = hash2(ix + 1.0, iz + 1.0);
+    (a + (b - a) * ux) + ((c + (d - c) * ux) - (a + (b - a) * ux)) * uz
+}
+
+/// Gather every tree / shrub in the area: OSM-mapped trees, baked-land-cover woodland, residential street & garden trees,
+/// highway verges, parking-lot islands, airport perimeter landscaping, and chaparral / oak scatter on the DEM hills.
+fn gather_vegetation(geo: &GeoData, ter: &Terrain) -> Vec<TreeSpec> {
+    let mut mask = BlockMask::new(6200.0, 4.0);
+    for p in &geo.polys {
+        mask.poly(&p.pts, if p.kind == P_APRON { 8.0 } else { 1.5 }, if p.kind == P_APRON { MASK_AIRFIELD } else { MASK_BLDG });
+    }
+    for l in &geo.lines {
+        match l.kind {
+            L_RUNWAY => mask.line(&l.pts, l.width * 0.5 + 120.0, MASK_AIRFIELD),
+            L_TAXIWAY | L_TAXILANE => mask.line(&l.pts, l.width * 0.5 + 22.0, MASK_AIRFIELD),
+            L_ROAD_MAJOR | L_ROAD_MINOR | L_SERVICE => mask.line(&l.pts, l.width * 0.5 + 1.0, MASK_ROAD),
+            L_RAIL => mask.line(&l.pts, 3.5, MASK_ROAD),
+            _ => {}
+        }
+    }
+    let free = |x: f32, z: f32| mask.get(x, z) == 0;
+    let mut out: Vec<TreeSpec> = Vec::with_capacity(30000);
+    let sea = ter.sea_y();
+    let ok_ground = |x: f32, z: f32| ter.ground(x, z) > sea + 0.8;
+
+    // --- OSM mapped trees
+    for pt in geo.points.iter().filter(|p| p.kind == PT_TREE).take(9000) {
+        if mask.get(pt.x, pt.z) & (MASK_BLDG | MASK_AIRFIELD) != 0 || !ok_ground(pt.x, pt.z) {
+            continue;
+        }
+        let h = hash2(pt.x, pt.z);
+        let sp = if h < 0.5 { Species::Broadleaf } else if h < 0.72 { Species::Eucalyptus } else if h < 0.88 { Species::Conifer } else { Species::Cypress };
+        out.push(TreeSpec { x: pt.x, z: pt.z, sp, size: 0.8 + 0.5 * hash2(pt.z, pt.x), seed: h });
+    }
+
+    // --- area scatter driven by baked land cover (R forest, G water, B built-up) and the DEM hills
+    let step = 13.0f32;
+    let reach = 5600.0f32;
+    let mut iz = -reach;
+    while iz < reach {
+        let mut ix = -reach;
+        while ix < reach {
+            let h1 = hash2(ix * 0.37 + 3.1, iz * 0.91 + 1.7);
+            let h2 = hash2(iz * 0.53 + 9.3, ix * 1.13 + 4.1);
+            let h3 = hash2(ix * 1.71 + 2.2, iz * 0.67 + 8.8);
+            let (x, z) = (ix + (h1 - 0.5) * step, iz + (h2 - 0.5) * step);
+            ix += step;
+            if out.len() >= 90000 {
+                break;
+            }
+            let r = (x * x + z * z).sqrt();
+            // thinning with distance keeps the near field dense and the horizon cheap
+            let keep = (1500.0 / r.max(1.0)).powf(1.9).clamp(0.045, 1.0);
+            if h3 > keep || !free(x, z) {
+                continue;
+            }
+            let Some(c) = ter.lc_at(x, z) else { continue };
+            if c[1] > 100 || !ok_ground(x, z) {
+                continue;
+            }
+            let g = ter.ground(x, z);
+            let n_big = vnoise(x * 0.0023 + 5.0, z * 0.0023 + 1.0);
+            let n_mid = vnoise(x * 0.012 + 8.0, z * 0.012 + 3.0);
+            let s = 0.75 + 0.6 * hash2(x * 1.3, z * 0.7);
+            if c[0] > 140 {
+                // woodland: mixed eucalyptus / conifer / broadleaf stands
+                let sp = if n_big > 0.62 { Species::Conifer } else if n_big > 0.42 { Species::Eucalyptus } else { Species::Broadleaf };
+                out.push(TreeSpec { x, z, sp, size: s * (1.0 + 0.2 * n_mid), seed: h2 });
+            } else if c[2] > 128 {
+                // suburbia: gardens and street trees between the mapped buildings
+                if h1 < 0.27 {
+                    let sp = if h2 < 0.55 { Species::Broadleaf } else if h2 < 0.75 { Species::Cypress } else if h2 < 0.9 { Species::Eucalyptus } else { Species::Conifer };
+                    out.push(TreeSpec { x, z, sp, size: s * 1.05, seed: h3 });
+                } else if h1 < 0.45 {
+                    out.push(TreeSpec { x, z, sp: Species::Shrub, size: s * 0.9, seed: h3 });
+                }
+            } else if g > 25.0 && mask.get(x, z) & MASK_AIRFIELD == 0 {
+                // open hillside: oak / bay clumps in the draws, chaparral scrub on the slopes
+                if n_mid > 0.60 && h1 < 0.55 {
+                    out.push(TreeSpec { x, z, sp: if n_big > 0.5 { Species::Eucalyptus } else { Species::Broadleaf }, size: s * 0.9, seed: h2 });
+                } else if n_mid > 0.42 && h1 < 0.38 {
+                    out.push(TreeSpec { x, z, sp: Species::Chaparral, size: s, seed: h3 });
+                }
+            } else if g > 3.0 && r > 1700.0 && n_mid > 0.55 && h1 < 0.18 {
+                out.push(TreeSpec { x, z, sp: Species::Chaparral, size: s * 0.8, seed: h3 });
+            }
+        }
+        iz += step;
+    }
+
+    // --- highway & street verges (US-101 / I-280 sound-wall trees and residential street trees)
+    for l in &geo.lines {
+        if l.level > 0 {
+            continue;
+        }
+        match l.kind {
+            L_ROAD_MAJOR => {
+                let off = l.width * 0.5 + 6.0;
+                walk(&l.pts, 11.0, |p, d| {
+                    for sg in [-1.0f32, 1.0] {
+                        let h = hash2(p[0] * 3.1 + sg, p[1] * 1.7);
+                        if h > 0.62 {
+                            continue;
+                        }
+                        let (x, z) = (p[0] - d[1] * off * sg + (h - 0.3) * 3.0, p[1] + d[0] * off * sg);
+                        if mask.get(x, z) & (MASK_BLDG | MASK_ROAD | MASK_AIRFIELD) != 0 || !ok_ground(x, z) {
+                            continue;
+                        }
+                        let sp = if h < 0.25 { Species::Eucalyptus } else if h < 0.4 { Species::Conifer } else { Species::Shrub };
+                        out.push(TreeSpec { x, z, sp, size: 0.9 + h, seed: h });
+                    }
+                });
+            }
+            L_ROAD_MINOR => {
+                let off = l.width * 0.5 + 3.8;
+                walk(&l.pts, 15.0, |p, d| {
+                    for sg in [-1.0f32, 1.0] {
+                        let h = hash2(p[0] * 2.1 + sg * 5.0, p[1] * 3.7);
+                        if h > 0.55 {
+                            continue;
+                        }
+                        let (x, z) = (p[0] - d[1] * off * sg, p[1] + d[0] * off * sg);
+                        if mask.get(x, z) & (MASK_BLDG | MASK_ROAD | MASK_AIRFIELD) != 0 || !ok_ground(x, z) {
+                            continue;
+                        }
+                        out.push(TreeSpec { x, z, sp: if h < 0.3 { Species::Broadleaf } else { Species::Cypress }, size: 0.7 + 0.5 * h, seed: h });
+                    }
+                });
+            }
+            _ => {}
+        }
+    }
+
+    // --- parking lots and terminal forecourts: perimeter trees, shrub hedges and landscaped islands
+    for p in geo.polys.iter().filter(|p| p.kind == P_PARKING || p.kind == P_TERMINAL) {
+        let n = p.pts.len();
+        if n < 3 {
+            continue;
+        }
+        let cen = [p.pts.iter().map(|q| q[0]).sum::<f32>() / n as f32, p.pts.iter().map(|q| q[1]).sum::<f32>() / n as f32];
+        let mut ring = p.pts.clone();
+        ring.push(p.pts[0]);
+        walk(&ring, if p.kind == P_PARKING { 9.0 } else { 7.0 }, |q, _| {
+            let h = hash2(q[0] * 1.9, q[1] * 2.7);
+            // push outwards from the centroid
+            let (dx, dz) = (q[0] - cen[0], q[1] - cen[1]);
+            let len = (dx * dx + dz * dz).sqrt().max(1.0);
+            let off = 3.5;
+            let (x, z) = (q[0] + dx / len * off, q[1] + dz / len * off);
+            if mask.get(x, z) & (MASK_BLDG | MASK_ROAD | MASK_AIRFIELD) != 0 {
+                return;
+            }
+            if h < 0.45 {
+                out.push(TreeSpec { x, z, sp: if h < 0.2 { Species::Broadleaf } else { Species::Shrub }, size: 0.6 + h, seed: h });
+            }
+        });
+    }
+    out
+}
+
+/// Build the merged vegetation batches (near/far LOD per species; only the near batches cast shadows).
+fn build_vegetation(specs: &[TreeSpec], ter: &Terrain) -> Vec<GeoBatch> {
+    let ico0 = ico(0);
+    let ico1 = ico(1);
+    // [near, far] x [broadleaf, eucalyptus, conifer, cypress, shrub, chaparral]
+    let mut acc: Vec<Acc> = (0..12).map(|_| Acc::default()).collect();
+    let mut trunks_near = Acc::default();
+    for t in specs {
+        let g = ter.ground(t.x, t.z);
+        let r = (t.x * t.x + t.z * t.z).sqrt();
+        let near = r < 1800.0;
+        let slot = |sp: Species| match sp {
+            Species::Broadleaf => 0, Species::Eucalyptus => 1, Species::Conifer => 2, Species::Cypress => 3, Species::Shrub => 4, Species::Chaparral => 5,
+        } + if near { 0 } else { 6 };
+        let a = &mut acc[slot(t.sp)];
+        let (s, sd) = (t.size, t.seed);
+        let yaw = sd * 6.28;
+        let off = |d: f32, k: f32| [(yaw + k).cos() * d, (yaw + k).sin() * d];
+        match t.sp {
+            Species::Broadleaf => {
+                let (rad, ht) = (4.2 * s, 9.5 * s);
+                if near {
+                    add_trunk(&mut trunks_near, [t.x, g, t.z], 0.32 * s, 0.17 * s, ht * 0.55, sd);
+                    add_lobe(a, &ico1, [t.x, g + ht * 0.66, t.z], [rad, rad * 0.78, rad], sd, 0.32, 0.45, 1.0);
+                    for k in 0..3 {
+                        let o = off(rad * 0.55, k as f32 * 2.1);
+                        add_lobe(a, &ico0, [t.x + o[0], g + ht * (0.50 + 0.07 * k as f32), t.z + o[1]], [rad * 0.62, rad * 0.5, rad * 0.62], sd + k as f32 * 0.13, 0.35, 0.2, 0.8);
+                    }
+                } else {
+                    add_lobe(a, &ico0, [t.x, g + ht * 0.62, t.z], [rad, rad * 0.8, rad], sd, 0.3, 0.2, 1.0);
+                }
+            }
+            Species::Eucalyptus => {
+                let (rad, ht) = (3.3 * s, 17.0 * s);
+                if near {
+                    add_trunk(&mut trunks_near, [t.x, g, t.z], 0.36 * s, 0.14 * s, ht * 0.6, sd);
+                    add_lobe(a, &ico1, [t.x, g + ht * 0.72, t.z], [rad, ht * 0.27, rad], sd, 0.42, 0.35, 1.0);
+                    for k in 0..2 {
+                        let o = off(rad * 0.7, k as f32 * 3.1);
+                        add_lobe(a, &ico0, [t.x + o[0], g + ht * (0.55 + 0.1 * k as f32), t.z + o[1]], [rad * 0.6, ht * 0.13, rad * 0.6], sd + k as f32 * 0.21, 0.4, 0.2, 0.7);
+                    }
+                } else {
+                    add_lobe(a, &ico0, [t.x, g + ht * 0.65, t.z], [rad, ht * 0.32, rad], sd, 0.35, 0.2, 1.0);
+                }
+            }
+            Species::Conifer => {
+                let (rad, ht) = (2.8 * s, 13.0 * s);
+                if near {
+                    add_trunk(&mut trunks_near, [t.x, g, t.z], 0.26 * s, 0.12 * s, ht * 0.3, sd);
+                    for k in 0..4 {
+                        let f = k as f32 / 4.0;
+                        add_tier(a, [t.x, g + ht * (0.18 + 0.2 * f), t.z], rad * (1.0 - 0.7 * f), ht * 0.34, sd + f, 0.1 + 0.8 * f, 0.5 + 0.5 * f, 7);
+                    }
+                } else {
+                    add_tier(a, [t.x, g + ht * 0.15, t.z], rad, ht * 0.85, sd, 0.1, 1.0, 5);
+                }
+            }
+            Species::Cypress => {
+                let (rad, ht) = (1.7 * s, 12.0 * s);
+                if near {
+                    add_lobe(a, &ico1, [t.x, g + ht * 0.5, t.z], [rad, ht * 0.5, rad], sd, 0.22, 0.0, 1.0);
+                } else {
+                    add_lobe(a, &ico0, [t.x, g + ht * 0.5, t.z], [rad, ht * 0.5, rad], sd, 0.2, 0.0, 1.0);
+                }
+            }
+            Species::Shrub | Species::Chaparral => {
+                let chap = t.sp == Species::Chaparral;
+                let (rad, ht) = (if chap { 1.6 } else { 1.0 } * s, if chap { 1.5 } else { 1.2 } * s);
+                add_lobe(a, &ico0, [t.x, g + ht * 0.4, t.z], [rad, ht * 0.6, rad], sd, 0.4, 0.0, 1.0);
+                if near {
+                    let o = off(rad * 0.6, 1.0);
+                    add_lobe(a, &ico0, [t.x + o[0], g + ht * 0.3, t.z + o[1]], [rad * 0.7, ht * 0.45, rad * 0.7], sd + 0.3, 0.4, 0.0, 0.8);
+                }
+            }
+        }
+    }
+    let cols: [[f32; 3]; 6] = [
+        [0.22, 0.31, 0.12], // broadleaf (oak / sycamore)
+        [0.30, 0.38, 0.22], // eucalyptus (blue-grey green)
+        [0.09, 0.19, 0.10], // pine / redwood
+        [0.11, 0.22, 0.12], // cypress / hedge
+        [0.19, 0.30, 0.13], // garden shrub
+        [0.36, 0.37, 0.19], // dry coastal scrub
+    ];
+    let mut out = Vec::new();
+    for (i, a) in acc.into_iter().enumerate() {
+        if a.idx.is_empty() {
+            continue;
+        }
+        let mat = identity_mat(cols[i % 6], 0.88, 0.0, 49.0, 1, 0.5, 0.0, ([0.0; 3], 0.0));
+        out.push(GeoBatch { verts: a.verts, idx: a.idx, mat, cast_shadow: i < 6 && i % 6 < 4 });
+    }
+    if !trunks_near.idx.is_empty() {
+        out.push(GeoBatch { verts: trunks_near.verts, idx: trunks_near.idx, mat: identity_mat([0.20, 0.15, 0.11], 0.95, 0.0, 0.0, 4, 1.0, 0.0, ([0.0; 3], 0.0)), cast_shadow: true });
+    }
+    out
 }

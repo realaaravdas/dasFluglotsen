@@ -17,6 +17,7 @@ use std::sync::OnceLock;
 // ---------------------------------------------------------------------------------------------------------------
 thread_local! {
     static CAM: Cell<Vec3> = const { Cell::new(Vec3::ZERO) };
+    static LOOK: Cell<Vec3> = const { Cell::new(Vec3::NEG_Z) };
     static BUDGET: Cell<i32> = const { Cell::new(0) };
     static CLEAR: Cell<bool> = const { Cell::new(false) };
 }
@@ -25,6 +26,22 @@ thread_local! {
 const R_ANIM: f32 = 170.0;
 const R_DRAW: f32 = 520.0;
 const R_GLASS: f32 = 90.0;
+
+fn env_look() -> Option<Vec3> {
+    static C: OnceLock<Option<Vec3>> = OnceLock::new();
+    *C.get_or_init(|| {
+        let v: Vec<f32> = std::env::var("DFL_CAM").ok()?.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        (v.len() >= 6).then(|| Vec3::new(v[3], v[4], v[5]))
+    })
+}
+
+/// Camera position / unit view direction of the current frame (valid after `begin_frame`).
+pub fn cam_pos() -> Vec3 {
+    CAM.with(|c| c.get())
+}
+pub fn cam_dir() -> Vec3 {
+    LOOK.with(|c| c.get())
+}
 
 fn env_cam() -> Option<Vec3> {
     static C: OnceLock<Option<Vec3>> = OnceLock::new();
@@ -42,6 +59,15 @@ pub fn begin_frame(sim: &Simulation) {
         Vec3::from(p)
     });
     CAM.with(|c| c.set(cam));
+    let look_at = match (env_cam(), env_look()) {
+        (Some(_), Some(l)) => l,
+        _ => {
+            let ap = sim.current_airport();
+            let (_, l, _, _) = sim.tower.camera_world_pose(ap, sim.state.current_tower_idx);
+            Vec3::from(l)
+        }
+    };
+    LOOK.with(|c| c.set((look_at - cam).normalize_or_zero()));
     BUDGET.with(|b| b.set(1500)); // animated figures per frame
     CLEAR.with(|c| c.set(false));
 }

@@ -8,6 +8,15 @@ use crate::sim::Simulation;
 use crate::state::story::WeatherType;
 use glam::{Mat4, Vec3};
 
+#[path = "airlights.rs"]
+pub mod airlights;
+#[path = "dress.rs"]
+pub mod dress;
+
+pub use crate::sim::tower::{BALCONY_DOOR_DEG, BALCONY_OUT_M};
+/// Height of the balcony railing above the grating.
+pub const BALCONY_RAIL_H: f32 = 1.1;
+
 // Texture array layers (match src/render/textures.rs)
 pub(crate) const TEX_ASPHALT: u32 = 0;
 pub(crate) const TEX_TERRAIN: u32 = 1;
@@ -75,6 +84,7 @@ impl SceneBatches {
 pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
     batches.clear();
     crate::render::crew::begin_frame(sim);
+    airlights::begin_frame(sim, sim.env.night_factor, time_s);
     let ap = sim.current_airport();
     let night = sim.env.night_factor;
     let snow = sim.state.weather == WeatherType::Snow;
@@ -956,6 +966,11 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
         let props = sim.tower.cutscene_props(ap, sim.state.current_tower_idx);
         push_cutscene_props(batches, ap, &props, time_s, night);
     }
+
+    // 12c. Night / dusk airfield lighting (runway, approach, PAPI, masts, signs, pools, halos, beacon)
+    batches.suppress = false;
+    airlights::push_airfield_lights(batches, sim, night, time_s);
+    dress::push_ksfo_dressing(batches, ap, night, crate::render::crew::cam_pos());
 
     // 13. Weather particles (rain streaks, snow flakes, splashes, lightning) are rendered per pixel in shader.wgsl
     // with true depth layering, so no particle geometry is emitted here.
@@ -3068,7 +3083,96 @@ fn push_pine_forests(batches: &mut SceneBatches, ap: &AirportDef, snow: bool) {
     }
 }
 
+/// External catwalk ring around the cab: grating floor, toe plate, posts + three rails, an access door with exit sign and
+/// small wall lamps under the visor roof.
+fn push_tower_balcony(batches: &mut SceneBatches, tw: &crate::data::airports::TowerDef, night: f32) {
+    let edge_r = (tw.cab_radius_m * 0.84).max(4.4);
+    let out_r = edge_r + BALCONY_OUT_M;
+    let floor_y = tw.cab_height_m + 0.03;
+    let o = Vec3::new(tw.pos[0], 0.0, tw.pos[2]);
+    let n = 48usize;
+    let steel = [0.30, 0.32, 0.35];
+    let rail_col = [0.88, 0.89, 0.91];
+    let mid_r = (edge_r - 0.15 + out_r) * 0.5;
+    let wdt = out_r - edge_r + 0.15;
+    for i in 0..n {
+        let ang = i as f32 / n as f32 * std::f32::consts::TAU;
+        let (sa, ca) = (ang.sin(), -ang.cos());
+        let yaw = ang.to_degrees() + 90.0;
+        let seg = std::f32::consts::TAU / n as f32;
+        // grating floor (perforated steel look through the pavement-style metal material)
+        batches.push(
+            MeshKind::Box,
+            inst_tex(
+                make_transform(o + Vec3::new(sa * mid_r, floor_y, ca * mid_r), yaw, 0.0, 0.0, Vec3::new(wdt, 0.07, mid_r * seg * 1.06)),
+                steel,
+                1.0,
+                [0.0; 3],
+                0.0,
+                0.55,
+                0.75,
+                0.0,
+                false,
+                TEX_ENAMEL,
+                [3.0, 1.0],
+                0.35,
+            ),
+            false,
+        );
+        // toe plate
+        batches.push(
+            MeshKind::Box,
+            inst(make_transform(o + Vec3::new(sa * (out_r - 0.03), floor_y + 0.1, ca * (out_r - 0.03)), yaw, 0.0, 0.0, Vec3::new(0.05, 0.16, out_r * seg * 1.03)), steel, 1.0, [0.0; 3], 0.0, 0.5, 0.7, 0.0, false),
+            false,
+        );
+        // posts every other segment
+        if i % 2 == 0 {
+            batches.push(
+                MeshKind::Cylinder,
+                inst(make_transform(o + Vec3::new(sa * (out_r - 0.06), floor_y + BALCONY_RAIL_H * 0.5, ca * (out_r - 0.06)), 0.0, 0.0, 0.0, Vec3::new(0.06, BALCONY_RAIL_H, 0.06)), rail_col, 1.0, [0.0; 3], 0.0, 0.35, 0.8, 0.0, false),
+                false,
+            );
+        }
+        // top rail (fat), mid rail and knee rail
+        for (h, th, wd) in [(BALCONY_RAIL_H, 0.07, 0.07), (BALCONY_RAIL_H * 0.62, 0.035, 0.035), (0.3, 0.035, 0.035)] {
+            batches.push(
+                MeshKind::Box,
+                inst(make_transform(o + Vec3::new(sa * (out_r - 0.06), floor_y + h, ca * (out_r - 0.06)), yaw, 0.0, 0.0, Vec3::new(wd, th, out_r * seg * 1.04)), rail_col, 1.0, [0.0; 3], 0.0, 0.32, 0.8, 0.0, false),
+                false,
+            );
+        }
+    }
+    // access door through the cab glass: a 1.1 m opening at the door bearing, framed, with the leaf swung open outwards
+    let b = BALCONY_DOOR_DEG.to_radians();
+    let (sb, cb) = (b.sin(), -b.cos());
+    let sc = tw.cab_radius_m / 9.0;
+    let rg = (8.5 + (2.0 - 0.85) * 8.0_f32.to_radians().tan()) * sc; // radius of the glazing
+    let dp = |tan: f32, y: f32, rad: f32| -> Vec3 { o + Vec3::new(sb * rad + b.cos() * tan, y, cb * rad + b.sin() * tan) };
+    let dyaw = BALCONY_DOOR_DEG;
+    let frame = [0.10, 0.11, 0.13];
+    let fy = tw.cab_height_m;
+    for sg in [-1.0f32, 1.0] {
+        batches.push(MeshKind::Box, inst(make_transform(dp(sg * 0.575, fy + 1.15, rg), dyaw, 0.0, 0.0, Vec3::new(0.07, 2.3, 0.14)), frame, 1.0, [0.0; 3], 0.0, 0.4, 0.6, 0.0, false), false);
+    }
+    batches.push(MeshKind::Box, inst(make_transform(dp(0.0, fy + 2.3, rg), dyaw, 0.0, 0.0, Vec3::new(1.22, 0.09, 0.14)), frame, 1.0, [0.0; 3], 0.0, 0.4, 0.6, 0.0, false), false);
+    batches.push(MeshKind::Box, inst(make_transform(dp(0.0, fy + 0.04, rg), dyaw, 0.0, 0.0, Vec3::new(1.12, 0.07, 0.3)), frame, 1.0, [0.0; 3], 0.0, 0.4, 0.6, 0.0, false), false);
+    // open leaf (hinged on the +tangent jamb, swung 90 degrees outwards), dark glass with a push bar
+    let leaf_c = dp(0.55, fy + 1.1, rg + 0.53);
+    batches.push(MeshKind::Box, inst(make_transform(leaf_c, dyaw + 90.0, 0.0, 0.0, Vec3::new(1.04, 2.14, 0.04)), [0.05, 0.08, 0.11], 0.5, [0.0; 3], 0.0, 0.05, 0.6, 0.0, false), true);
+    batches.push(MeshKind::Box, inst(make_transform(leaf_c + Vec3::new(sb * 0.0, 0.0, 0.0), dyaw + 90.0, 0.0, 0.0, Vec3::new(0.7, 0.04, 0.06)), [0.7, 0.72, 0.75], 1.0, [0.0; 3], 0.0, 0.3, 0.8, 0.0, false), false);
+    // lit exit sign above the opening + a lamp lighting the landing
+    batches.push(MeshKind::Box, inst(make_transform(dp(0.0, fy + 2.5, rg + 0.1), dyaw, 0.0, 0.0, Vec3::new(0.46, 0.17, 0.05)), [0.05, 0.6, 0.2], 1.0, [0.1, 1.0, 0.3], 1.6 + night * 1.6, 0.4, 0.0, 0.0, true), false);
+    // wall lamps under the visor
+    for i in 0..6 {
+        let ang = (BALCONY_DOOR_DEG + 30.0 + i as f32 * 60.0).to_radians();
+        let p = o + Vec3::new(ang.sin() * (out_r - 0.3), tw.cab_height_m + 3.2, -ang.cos() * (out_r - 0.3));
+        batches.push(MeshKind::Box, inst(make_transform(p, ang.to_degrees(), 0.0, 0.0, Vec3::new(0.3, 0.1, 0.18)), [1.0, 0.9, 0.7], 1.0, [1.0, 0.82, 0.55], 2.0 + night * 3.0, 0.3, 0.0, 0.0, true), false);
+        airlights::light(batches, p - Vec3::Y * 0.1, [1.0, 0.85, 0.6], 3.0, 0.2, 0.9, 0.12);
+    }
+}
+
 fn push_tower_structure(batches: &mut SceneBatches, tw: &crate::data::airports::TowerDef, is_current: bool, night: f32, time_s: f32) {
+    push_tower_balcony(batches, tw, night);
     let shaft_h = (tw.cab_height_m - 2.6).max(12.0);
     let is_twisted = tw.name.contains("Twisted");
 
@@ -3347,23 +3451,41 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         let tilt = 8.0_f32.to_radians();
         let rho = (8.5 + (2.0 - 0.85) * tilt.tan()) * s;
         let w = 2.0 * rho * (std::f32::consts::PI / n as f32).tan() * 1.0;
+        let door_deg = BALCONY_DOOR_DEG;
+        let half_door_deg = (0.55 / rho).to_degrees();
+        let tint_a = 0.025 + sim.tower.blinds_tint * 0.45;
         for k in 0..n {
-            let a = k as f32 / n as f32 * std::f32::consts::TAU;
-            batches.push(
-                MeshKind::Box,
-                inst(
-                    make_transform(origin + Vec3::new(a.sin() * rho, 2.0, -a.cos() * rho), a.to_degrees(), -8.0, 0.0, Vec3::new(w, 2.32, 0.02)),
-                    [0.82, 0.92, 1.0],
-                    0.025 + sim.tower.blinds_tint * 0.45,
-                    [0.0, 0.0, 0.0],
-                    0.0,
-                    0.02,
-                    0.12,
-                    8.0, // pattern 8 = rain-beaded cab glazing (see shader.wgsl)
+            let a_deg = k as f32 / n as f32 * 360.0;
+            let hw = 180.0 / n as f32;
+            // pieces of this pane as angular spans; the pane that contains the door bearing is split around the opening
+            let dd = (door_deg - a_deg + 540.0).rem_euclid(360.0) - 180.0;
+            let spans: Vec<(f32, f32)> = if dd.abs() < hw {
+                vec![(-hw, dd - half_door_deg), (dd + half_door_deg, hw)]
+            } else {
+                vec![(-hw, hw)]
+            };
+            for (lo, hi) in spans {
+                if hi - lo < 0.2 {
+                    continue;
+                }
+                let ac = (a_deg + (lo + hi) * 0.5).to_radians();
+                let wp = if (hi - lo - 2.0 * hw).abs() < 1e-3 { w } else { 2.0 * rho * ((hi - lo) * 0.5).to_radians().tan() };
+                batches.push(
+                    MeshKind::Box,
+                    inst(
+                        make_transform(origin + Vec3::new(ac.sin() * rho, 2.0, -ac.cos() * rho), ac.to_degrees(), -8.0, 0.0, Vec3::new(wp, 2.32, 0.02)),
+                        [0.82, 0.92, 1.0],
+                        tint_a,
+                        [0.0, 0.0, 0.0],
+                        0.0,
+                        0.02,
+                        0.12,
+                        8.0, // pattern 8 = rain-beaded cab glazing (see shader.wgsl)
+                        true,
+                    ),
                     true,
-                ),
-                true,
-            );
+                );
+            }
         }
     }
 
@@ -3934,28 +4056,19 @@ fn push_ground_vehicle(batches: &mut SceneBatches, v: &crate::sim::ground::Groun
         );
     }
 
-    if v.beacon_on && ((time_s * 6.0 + v.id as f32).sin() > 0.0) {
-        let bcol = if matches!(v.kind, GroundVehicleKind::FireTruck | GroundVehicleKind::Ambulance) {
-            [1.0, 0.15, 0.15]
-        } else {
-            [1.0, 0.72, 0.10]
-        };
-        batches.push(
-            MeshKind::Box,
-            inst(
-                make_transform(pos + Vec3::new(0.0, size.y + 0.35, 0.0), 0.0, 0.0, 0.0, Vec3::new(0.6, 0.4, 0.6)),
-                bcol,
-                1.0,
-                bcol,
-                1.8,
-                0.2,
-                0.0,
-                0.0,
-                true,
-            ),
-            false,
-        );
-    }
+    airlights::vehicle_lights(
+        batches,
+        pos,
+        v.heading_deg,
+        size.x * 0.5,
+        size.z * 0.5,
+        size.y + 0.35,
+        v.speed_mps > 0.3,
+        matches!(v.kind, GroundVehicleKind::FireTruck | GroundVehicleKind::Ambulance),
+        v.beacon_on || matches!(v.kind, GroundVehicleKind::FireTruck | GroundVehicleKind::Ambulance) && v.speed_mps > 0.3,
+        v.id,
+        false,
+    );
 }
 
 fn push_aircraft(batches: &mut SceneBatches, ac: &Aircraft, time_s: f32, night: f32) {
@@ -4099,47 +4212,8 @@ fn push_aircraft(batches: &mut SceneBatches, ac: &Aircraft, time_s: f32, night: 
 
     }
 
-    // Wingtip Nav Lights + Blazing Wingtip Strobe Flashes mounted at the sculpted SweptWing tips!
-    let strobe_flash = if ((time_s * 2.2 + ac.id as f32 * 0.7).fract()) < 0.14 { 5.5 } else { 0.0 };
-    for side in [-1.0f32, 1.0] {
-        let tip = match model {
-            Some(m) => model_xf.transform_point3(Vec3::new(m.meta.tip[0] * side, m.meta.tip[1], m.meta.tip[2])),
-            None => root + Vec3::new(rx * (span * 0.50 * side) - fx * (len * 0.11), diam * 0.25, rz * (span * 0.50 * side) - fz * (len * 0.11)),
-        };
-        let nav_col = if side < 0.0 { [1.0, 0.12, 0.12] } else { [0.12, 1.0, 0.32] };
-        batches.push(
-            MeshKind::Dome,
-            inst(
-                make_transform(tip, 0.0, 0.0, 0.0, Vec3::new(0.55, 0.50, 0.55)),
-                nav_col,
-                1.0,
-                nav_col,
-                2.2 + night * 1.4,
-                0.15,
-                0.0,
-                0.0,
-                true,
-            ),
-            false,
-        );
-        if strobe_flash > 0.1 {
-            batches.push(
-                MeshKind::Dome,
-                inst(
-                    make_transform(tip + Vec3::new(0.0, 0.25, 0.0), 0.0, 0.0, 0.0, Vec3::new(0.95, 0.95, 0.95)),
-                    [1.0, 0.99, 0.95],
-                    1.0,
-                    [1.0, 0.99, 0.95],
-                    strobe_flash,
-                    0.1,
-                    0.0,
-                    0.0,
-                    true,
-                ),
-                false,
-            );
-        }
-    }
+    // Full external lighting rig: nav / double-flash strobes / beacons / landing lights with glare and ground pools
+    airlights::aircraft_lights(batches, ac, model.map(|m| &m.meta), model_xf, root, len, span, diam);
 
     if model.is_none() {
     // Sculpted High-Bypass Turbofan Engine Nacelles (-Z intake spinner -> +Z exhaust) + Landing Gear
@@ -4275,69 +4349,26 @@ fn push_aircraft(batches: &mut SceneBatches, ac: &Aircraft, time_s: f32, night: 
         );
     }
 
-    if ac.beacon_flash > 0.65 {
-        for &by in &[diam * 0.68, -diam * 0.54] {
-            batches.push(
-                MeshKind::Dome,
-                inst(
-                    make_transform(root + Vec3::new(0.0, by, 0.0), 0.0, 0.0, 0.0, Vec3::new(1.05, 1.05, 1.05)),
-                    [1.0, 0.14, 0.10],
-                    1.0,
-                    [1.0, 0.14, 0.10],
-                    4.8,
-                    0.15,
-                    0.0,
-                    0.0,
-                    true,
-                ),
-                false,
-            );
-        }
-    }
-    if ac.landing_lights {
+    if ac.landing_lights && (night > 0.02 || ac.pos[1] > 5.0) {
+        // Subtle volumetric landing light beam: real landing lights are nearly invisible in clear air, only a faint
+        // scatter haze, stronger in fog / rain
         let nose = root + Vec3::new(fx * (len * 0.48), -0.3, fz * (len * 0.48));
-        // Blazing HDR Nose + Wing-Root Landing Headlights
-        for lp in [
-            nose,
-            root + Vec3::new(rx * span * 0.14 + fx * len * 0.06, -diam * 0.25, rz * span * 0.14 + fz * len * 0.06),
-            root + Vec3::new(-rx * span * 0.14 + fx * len * 0.06, -diam * 0.25, -rz * span * 0.14 + fz * len * 0.06),
-        ] {
-            batches.push(
-                MeshKind::Dome,
-                inst(
-                    make_transform(lp, 0.0, 0.0, 0.0, Vec3::new(1.5, 1.2, 1.5)),
-                    [1.0, 0.98, 0.90],
-                    1.0,
-                    [1.0, 0.97, 0.85],
-                    5.5,
-                    0.1,
-                    0.0,
-                    0.0,
-                    true,
-                ),
-                false,
-            );
-        }
-        // Subtle volumetric landing light beam cone in dusk/night OR when airborne
-        if night > 0.02 || ac.pos[1] > 5.0 {
-            // real landing lights are nearly invisible in clear air: only a faint scatter haze, stronger in fog/rain
-            let beam_alpha = 0.05 * night + 0.012;
-            batches.push(
-                MeshKind::Cone,
-                inst(
-                    make_transform(nose + Vec3::new(fx * 40.0, -4.0, fz * 40.0), ac.heading_deg, 96.0, 0.0, Vec3::new(14.0, 80.0, 14.0)),
-                    [1.0, 0.96, 0.84],
-                    beam_alpha,
-                    [1.0, 0.95, 0.80],
-                    1.8,
-                    0.3,
-                    0.0,
-                    7.0,
-                    true,
-                ),
+        let beam_alpha = (0.05 * night + 0.012) * (1.0 + 2.0 * airlights::haze());
+        batches.push(
+            MeshKind::Cone,
+            inst(
+                make_transform(nose + Vec3::new(fx * 40.0, -4.0, fz * 40.0), ac.heading_deg, 96.0, 0.0, Vec3::new(14.0, 80.0, 14.0)),
+                [1.0, 0.96, 0.84],
+                beam_alpha,
+                [1.0, 0.95, 0.80],
+                1.8,
+                0.3,
+                0.0,
+                7.0,
                 true,
-            );
-        }
+            ),
+            true,
+        );
     }
     // High-speed approach / climbout wingtip aerodynamic vapor trails so distant aircraft stand out in the sky!
     if ac.pos[1] > 18.0 && ac.speed_kts > 110.0 {
@@ -5147,6 +5178,9 @@ fn push_road_traffic(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, n
             crate::render::crew::set_glass_clear(near_cam);
             push_model(batches, kind, xf, Some(&lv), &Pose::STATIC, night);
             crate::render::crew::set_glass_clear(false);
+            if near_cam || crate::render::crew::near_cam(pos, 420.0) {
+                airlights::vehicle_lights(batches, pos + Vec3::new(0.0, bob, 0.0), heading, 0.85, if kind == "bus_city" { 5.2 } else { 2.2 }, 1.45, true, false, false, h, false);
+            }
             if near_cam {
                 crate::render::crew::road_driver(batches, kind, pos, heading, bob, time_s, h >> 5, left_hand, night);
             }

@@ -79,6 +79,16 @@ pub struct Aircraft {
     pub nag_s: f32,
     #[serde(default)]
     pub go_arounds: u32,
+    #[serde(default)]
+    pub route_final: bool,
+    #[serde(default)]
+    pub player_route: bool,
+    #[serde(default)]
+    pub cross_cleared: bool,
+    #[serde(default)]
+    pub hold_short_node: Option<String>,
+    #[serde(default)]
+    pub hold_msg: String,
     pub turnaround_total_s: f32,
     pub emergency: EmergencyKind,
     pub squawk: u16,
@@ -298,6 +308,11 @@ pub fn spawn_aircraft<R: Rng>(
             wait_s: 0.0,
             nag_s: 0.0,
             go_arounds: 0,
+            route_final: true,
+            player_route: false,
+            cross_cleared: false,
+            hold_short_node: None,
+            hold_msg: String::new(),
             turnaround_total_s: 28.0,
             emergency: EmergencyKind::None,
             squawk,
@@ -352,6 +367,11 @@ pub fn spawn_aircraft<R: Rng>(
             wait_s: 0.0,
             nag_s: 0.0,
             go_arounds: 0,
+            route_final: true,
+            player_route: false,
+            cross_cleared: false,
+            hold_short_node: None,
+            hold_msg: String::new(),
             turnaround_total_s: 24.0,
             emergency: EmergencyKind::None,
             squawk,

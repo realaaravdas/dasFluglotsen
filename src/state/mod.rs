@@ -100,6 +100,58 @@ pub struct SaveSnapshot {
     pub profile: PlayerProfile,
 }
 
+/// Player-selectable difficulty (0.0 = relaxed training, 1.0 = brutally realistic). Drives traffic volume and which
+/// ground-control chores the player must do by hand.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Difficulty {
+    pub level: f32,
+}
+
+impl Default for Difficulty {
+    fn default() -> Self {
+        Self { level: 0.4 }
+    }
+}
+
+impl Difficulty {
+    pub fn name(&self) -> &'static str {
+        match self.level {
+            l if l < 0.2 => "Trainee",
+            l if l < 0.45 => "Controller",
+            l if l < 0.7 => "Senior Controller",
+            l if l < 0.9 => "Supervisor",
+            _ => "Realistic Hell",
+        }
+    }
+    /// Aircraft volume multiplier (spawn rate and how many may be on the field).
+    pub fn traffic_mult(&self) -> f32 {
+        0.35 + self.level * 1.35
+    }
+    /// One-click automatic taxi routing allowed (otherwise the player must choose the taxiways).
+    pub fn auto_taxi(&self) -> bool {
+        self.level < 0.45
+    }
+    /// Aircraft stop at runway edges and wait for an explicit crossing clearance.
+    pub fn crossing_clearance(&self) -> bool {
+        self.level >= 0.25
+    }
+    /// Player-chosen routes may include a hold-short point and aircraft honour it.
+    pub fn hold_short_required(&self) -> bool {
+        self.level >= 0.5
+    }
+    /// Ground conflicts (aircraft nose-to-tail / head-on on the same taxiway) cost reputation.
+    pub fn ground_conflicts(&self) -> bool {
+        self.level >= 0.3
+    }
+    /// How fast pilots lose patience (higher = shorter fuse).
+    pub fn impatience(&self) -> f32 {
+        0.6 + self.level * 1.1
+    }
+    pub fn penalty_mult(&self) -> f32 {
+        0.5 + self.level * 1.2
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogKind { Info, Instruction, Request, Warning, Incident, Score }
 
@@ -145,6 +197,7 @@ pub struct GameState {
     pub chat_engine: ChatEngine,
     pub log: Vec<LogEntry>,
     pub stats: ShiftStats,
+    pub difficulty: Difficulty,
 }
 
 impl Default for GameState {
@@ -174,6 +227,7 @@ impl Default for GameState {
             chat_engine: ChatEngine::default(),
             log: Vec::new(),
             stats: ShiftStats::default(),
+            difficulty: Difficulty::default(),
         }
     }
 }

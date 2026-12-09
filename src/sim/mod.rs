@@ -2,6 +2,7 @@ pub mod aircraft;
 pub mod disasters;
 pub mod environment;
 pub mod ground;
+pub mod taxinet;
 pub mod tower;
 
 use crate::data::airports::{find_airport, AirportDef};
@@ -31,6 +32,10 @@ pub enum AtcCommand {
     HoldShort { aircraft_id: u32 },
     TaxiToRunway { aircraft_id: u32, runway_idx: usize },
     TaxiToGate { aircraft_id: u32 },
+    /// Player-chosen taxi route: consecutive taxiway-network nodes, optional hold-short node.
+    TaxiRoute { aircraft_id: u32, nodes: Vec<String>, hold_short: Option<String> },
+    CrossRunway { aircraft_id: u32 },
+    ContinueTaxi { aircraft_id: u32 },
     GoAround { aircraft_id: u32 },
     SendToDeIce { aircraft_id: u32 },
     GrantEmergencyPriority { aircraft_id: u32 },
@@ -149,6 +154,8 @@ pub struct Simulation {
     pub next_ac_id: u32,
     pub incursion_cd: f32,
     pub drone_cd: f32,
+    pub taxinet: taxinet::TaxiNet,
+    pub ground_conflict_cd: f32,
     pub spawn_timer_s: f32,
     pub disaster_timer_s: f32,
     pub weather_cycle_s: f32,
@@ -168,6 +175,8 @@ impl Simulation {
             next_ac_id: 1,
             incursion_cd: 0.0,
             drone_cd: 0.0,
+            taxinet: taxinet::TaxiNet::default(),
+            ground_conflict_cd: 0.0,
             spawn_timer_s: 2.0,
             disaster_timer_s: 55.0,
             weather_cycle_s: 95.0,
@@ -185,6 +194,7 @@ impl Simulation {
 
     pub fn rebuild_for_current_airport(&mut self) {
         let ap = self.current_airport();
+        self.taxinet = taxinet::TaxiNet::build(ap);
         self.aircraft.clear();
         self.active_disaster = None;
         self.ground.init_for_airport(ap, &mut self.rng);
@@ -807,6 +817,73 @@ impl Simulation {
                 self.state.push_paced_caption(&cs, "HOLD", CaptionCategory::Radio, msg, 4.5, true, false);
                 Ok(format!("{} holding short", cs))
             }
+            AtcCommand::TaxiToRunway { .. } | AtcCommand::TaxiToGate { .. } if self.state.mode != GameMode::Landing && !self.state.difficulty.auto_taxi() => {
+                Err("At this difficulty you must route the aircraft yourself: pick the taxiways on the radar (Taxi Route).".to_string())
+            }
+            AtcCommand::TaxiRoute { aircraft_id, nodes, hold_short } => {
+                let net = &self.taxinet;
+                net.validate_route(&nodes)?;
+                let ac = self.aircraft.iter_mut().find(|a| a.id == aircraft_id).ok_or_else(|| "Aircraft not found".to_string())?;
+                let arrival = matches!(ac.phase, FlightPhase::TaxiToGate) || (ac.phase == FlightPhase::LandingRollout);
+                let at_gate_or_dep = matches!(ac.phase, FlightPhase::AtGateTurnaround | FlightPhase::Pushback | FlightPhase::TaxiToRunway | FlightPhase::TaxiToDeIce | FlightPhase::HoldShort);
+                if !arrival && !at_gate_or_dep {
+                    return Err("That aircraft cannot taxi right now".to_string());
+                }
+                // the route must start where the aircraft is (its nearest node, or the node it is stopped at)
+                let here = nearest_node_id(ap, [ac.pos[0], ac.pos[2]], None);
+                let start = &nodes[0];
+                let near_start = net.pos.get(start).map(|p| dist2d(*p, [ac.pos[0], ac.pos[2]]) < 90.0).unwrap_or(false);
+                if *start != here && !near_start {
+                    return Err(format!("Route must start at the aircraft's position ({})", here));
+                }
+                let dest = if arrival { ac.assigned_gate_id.clone() } else { ap.runways[ac.assigned_runway % ap.runways.len()].node_a.to_string() };
+                let last = nodes.last().cloned().unwrap_or_default();
+                ac.player_route = true;
+                ac.route_final = last == dest || (arrival && last == ac.assigned_gate_id);
+                ac.taxi_route = nodes.clone();
+                ac.taxi_step = 1;
+                ac.cross_cleared = false;
+                ac.taxi_cleared = true;
+                ac.pushback_cleared = true;
+                ac.wait_s = 0.0;
+                ac.hold_msg.clear();
+                ac.hold_short_node = if self.state.difficulty.hold_short_required() { hold_short.clone() } else { None };
+                if arrival {
+                    ac.phase = FlightPhase::TaxiToGate;
+                } else if !matches!(ac.phase, FlightPhase::AtGateTurnaround | FlightPhase::Pushback) {
+                    ac.phase = FlightPhase::TaxiToRunway;
+                }
+                let via = net.taxiways_along(&nodes).join(", ");
+                let cs = ac.radio_callsign.clone();
+                let mut text = format!("{} taxi via {}", cs, if via.is_empty() { "the ramp".to_string() } else { via });
+                if let Some(h) = &ac.hold_short_node {
+                    text.push_str(&format!(", hold short at {}", h));
+                }
+                if ac.route_final {
+                    text.push_str(if arrival { " to the gate" } else { " to the runway" });
+                }
+                let rb = format!("{} cleared taxi via {}", cs, net.taxiways_along(&nodes).join(", "));
+                self.state.push_paced_caption(&cs, "GROUND", CaptionCategory::Radio, rb, 5.0, true, false);
+                Ok(text)
+            }
+            AtcCommand::CrossRunway { aircraft_id } => {
+                let ac = self.aircraft.iter_mut().find(|a| a.id == aircraft_id).ok_or_else(|| "Aircraft not found".to_string())?;
+                ac.cross_cleared = true;
+                ac.wait_s = 0.0;
+                ac.hold_msg.clear();
+                let cs = ac.radio_callsign.clone();
+                self.state.push_paced_caption(&cs, "GROUND", CaptionCategory::Radio, format!("Cross runway, {}.", cs), 4.0, true, false);
+                Ok(format!("{} cleared to cross the runway", cs))
+            }
+            AtcCommand::ContinueTaxi { aircraft_id } => {
+                let ac = self.aircraft.iter_mut().find(|a| a.id == aircraft_id).ok_or_else(|| "Aircraft not found".to_string())?;
+                ac.hold_short_node = None;
+                ac.wait_s = 0.0;
+                ac.hold_msg.clear();
+                let cs = ac.radio_callsign.clone();
+                self.state.push_paced_caption(&cs, "GROUND", CaptionCategory::Radio, format!("Continue taxi, {}.", cs), 4.0, true, false);
+                Ok(format!("{} continuing taxi", cs))
+            }
             AtcCommand::TaxiToRunway { aircraft_id, runway_idx } => {
                 let ac = self
                     .aircraft
@@ -818,6 +895,9 @@ impl Simulation {
                 let start_node = nearest_node_id(ap, [ac.pos[0], ac.pos[2]], None);
                 ac.taxi_route = find_taxi_path(ap, &start_node, target_node);
                 ac.taxi_step = 0;
+                ac.route_final = true;
+                ac.player_route = false;
+                ac.hold_short_node = None;
                 ac.taxi_cleared = true;
                 ac.pushback_cleared = true;
                 ac.wait_s = 0.0;
@@ -846,6 +926,9 @@ impl Simulation {
                 let gate_id = ac.assigned_gate_id.clone();
                 ac.taxi_route = find_taxi_path(ap, &start_node, &gate_id);
                 ac.taxi_step = 0;
+                ac.route_final = true;
+                ac.player_route = false;
+                ac.hold_short_node = None;
                 ac.taxi_cleared = true;
                 ac.wait_s = 0.0;
                 ac.phase = FlightPhase::TaxiToGate;
@@ -1157,9 +1240,10 @@ impl Simulation {
 
         // Spawn aircraft up to cap
         self.spawn_timer_s -= dt;
-        let max_ac = if self.state.mode == GameMode::Landing { 5 } else { 7 };
+        let traffic = self.state.difficulty.traffic_mult();
+        let max_ac = if self.state.mode == GameMode::Landing { 5 } else { ((7.0 * traffic).round() as usize).clamp(3, 13) };
         if self.spawn_timer_s <= 0.0 && self.aircraft.len() < max_ac {
-            self.spawn_timer_s = self.rng.gen_range(10.0..18.0);
+            self.spawn_timer_s = self.rng.gen_range(10.0..18.0) / if self.state.mode == GameMode::Landing { 1.0 } else { traffic };
             let used: Vec<String> = self.aircraft.iter().map(|a| a.assigned_gate_id.clone()).collect();
             let gates: Vec<_> = crate::data::airports::usable_gates(ap, &used);
             let gid = gates[self.rng.gen_range(0..gates.len())].clone();
@@ -1232,6 +1316,15 @@ impl Simulation {
         // a camera drone parked in someone's way: aircraft stop in their tracks (or go around) and the crew lets rip
         let drone_pos = if self.tower.drone.active && !auto_mode { Some(self.tower.drone.pos) } else { None };
         let mut drone_hits: Vec<String> = Vec::new();
+        let net = &self.taxinet;
+        let diff = self.state.difficulty;
+        let mut ground_blocked: Vec<String> = Vec::new();
+        let ground_pos: Vec<(u32, [f32; 2], f32)> = self
+            .aircraft
+            .iter()
+            .filter(|a| matches!(a.phase, FlightPhase::TaxiToGate | FlightPhase::TaxiToRunway | FlightPhase::TaxiToDeIce | FlightPhase::HoldShort | FlightPhase::LineUpAndWait | FlightPhase::DeIcing))
+            .map(|a| (a.id, [a.pos[0], a.pos[2]], a.heading_deg))
+            .collect();
         // runway occupancy snapshot: (id, runway index, is rolling)
         let occupied: Vec<(u32, usize, [f32; 2])> = self
             .aircraft
@@ -1287,26 +1380,26 @@ impl Simulation {
                 }
             }
             // a stationary aircraft that is waiting on the tower: escalate while ignored
-            let mut waiting_msg: Option<&str> = None;
+            let mut waiting_msg: Option<String> = None;
             match ac.phase {
                 FlightPhase::HoldShort | FlightPhase::LineUpAndWait if !auto_mode && !ac.cleared_for_takeoff => {
-                    waiting_msg = Some("holding for departure, request takeoff clearance");
+                    waiting_msg = Some("holding for departure, request takeoff clearance".to_string());
                 }
-                FlightPhase::TaxiToGate | FlightPhase::TaxiToRunway | FlightPhase::TaxiToDeIce if !auto_mode && !ac.taxi_cleared => {
-                    waiting_msg = Some(if ac.phase == FlightPhase::TaxiToGate { "stopped clear of the runway, request taxi to the gate" } else { "request taxi" });
+                FlightPhase::TaxiToGate | FlightPhase::TaxiToRunway | FlightPhase::TaxiToDeIce if !auto_mode && (!ac.taxi_cleared || !ac.hold_msg.is_empty()) => {
+                    waiting_msg = Some(if !ac.hold_msg.is_empty() { ac.hold_msg.clone() } else if ac.phase == FlightPhase::TaxiToGate { "stopped clear of the runway, request taxi to the gate".to_string() } else { "request taxi".to_string() });
                 }
                 FlightPhase::AtGateTurnaround if !auto_mode && ac.turnaround_timer_s <= 0.0 && !ac.pushback_cleared => {
-                    waiting_msg = Some("ready for pushback and start, request clearance");
+                    waiting_msg = Some("ready for pushback and start, request taxi clearance".to_string());
                 }
                 FlightPhase::InboundApproach | FlightPhase::FinalApproach if !auto_mode && !ac.cleared_to_land => {
                     let d = dist2d([ac.pos[0], ac.pos[2]], rw_a);
                     if d < 7000.0 {
-                        waiting_msg = Some("on approach, request landing clearance");
+                        waiting_msg = Some("on approach, request landing clearance".to_string());
                     }
                 }
                 _ => {}
             }
-            if let Some(msg) = waiting_msg {
+            if let Some(msg) = waiting_msg.as_deref() {
                 ac.wait_s += dt;
                 ac.nag_s += dt;
                 let airborne = matches!(ac.phase, FlightPhase::InboundApproach | FlightPhase::FinalApproach);
@@ -1428,6 +1521,52 @@ impl Simulation {
                         continue;
                     }
                     ac.speed_kts = 18.0 * crew_mult;
+                    ac.hold_msg.clear();
+                    if !auto_mode && ac.taxi_step < ac.taxi_route.len() {
+                        let next = ac.taxi_route[ac.taxi_step].clone();
+                        let prev = if ac.taxi_step > 0 { Some(ac.taxi_route[ac.taxi_step - 1].clone()) } else { None };
+                        let before_prev = if ac.taxi_step > 1 { Some(ac.taxi_route[ac.taxi_step - 2].clone()) } else { None };
+                        let is_last = ac.taxi_step + 1 >= ac.taxi_route.len();
+                        if let Some(pv) = &prev {
+                            let entering_rwy = net.is_runway_edge(pv, &next) && before_prev.as_ref().map(|b| !net.is_runway_edge(b, pv)).unwrap_or(true);
+                            let leaving_rwy = !net.is_runway_edge(pv, &next) && before_prev.as_ref().map(|b| net.is_runway_edge(b, pv)).unwrap_or(false);
+                            if leaving_rwy {
+                                ac.cross_cleared = false;
+                            }
+                            if entering_rwy && !is_last && ac.player_route && diff.crossing_clearance() && !ac.cross_cleared {
+                                let rwl = net.label(pv, &next).unwrap_or("runway").to_string();
+                                ac.speed_kts = 0.0;
+                                ac.hold_msg = format!("holding short of runway {}, request to cross", rwl);
+                                continue;
+                            }
+                        }
+                        if let Some(h) = ac.hold_short_node.clone() {
+                            if h == next {
+                                let hp = net.pos.get(&h).copied().unwrap_or([ac.pos[0], ac.pos[2]]);
+                                if dist2d([ac.pos[0], ac.pos[2]], hp) < 34.0 {
+                                    ac.speed_kts = 0.0;
+                                    ac.hold_msg = format!("holding short at {}, request to continue", h);
+                                    continue;
+                                }
+                            }
+                        }
+                        // ground separation: never drive into an aircraft ahead
+                        let rad = ac.heading_deg.to_radians();
+                        let (fx, fz) = (rad.sin(), -rad.cos());
+                        let blocked = ground_pos.iter().any(|(oid, op, _)| {
+                            if *oid == ac.id {
+                                return false;
+                            }
+                            let (dx, dz) = (op[0] - ac.pos[0], op[1] - ac.pos[2]);
+                            let d = (dx * dx + dz * dz).sqrt();
+                            d < 42.0 && d > 0.1 && (dx * fx + dz * fz) / d > 0.62
+                        });
+                        if blocked {
+                            ac.speed_kts = 0.0;
+                            ground_blocked.push(ac.radio_callsign.clone());
+                            continue;
+                        }
+                    }
                     if ac.taxi_step < ac.taxi_route.len() {
                         let target_id = &ac.taxi_route[ac.taxi_step];
                         if let Some(node) = ap.taxi_nodes.iter().find(|n| n.id == target_id) {
@@ -1479,6 +1618,12 @@ impl Simulation {
                         } else {
                             ac.taxi_step += 1;
                         }
+                    } else if !auto_mode && !ac.route_final && matches!(ac.phase, FlightPhase::TaxiToGate | FlightPhase::TaxiToRunway) {
+                        // end of the player's route short of the destination: wait for further instructions
+                        ac.speed_kts = 0.0;
+                        ac.taxi_cleared = false;
+                        ac.hold_msg = "at the end of the assigned route, request further taxi instructions".to_string();
+                        continue;
                     } else {
                         ac.speed_kts = 0.0;
                         match ac.phase {
@@ -1530,7 +1675,11 @@ impl Simulation {
                         ac.pos[0] -= rad.sin() * d * dt;
                         ac.pos[2] += rad.cos() * d * dt;
                     }
-                    if done {
+                    if done && ac.player_route && !ac.taxi_route.is_empty() {
+                        // the player already routed this departure: just follow the chosen taxiways
+                        ac.taxi_step = ac.taxi_step.max(1);
+                        ac.phase = FlightPhase::TaxiToRunway;
+                    } else if done {
                         let start_node = nearest_node_id(ap, [ac.pos[0], ac.pos[2]], None);
                         if ac.needs_deice && !ac.deiced {
                             if let Some(dn) = ap.deice_nodes().next() {
@@ -1632,6 +1781,14 @@ impl Simulation {
 
         self.aircraft.retain(|a| a.phase != FlightPhase::Departed);
 
+        self.ground_conflict_cd = (self.ground_conflict_cd - dt).max(0.0);
+        if let Some(cs) = ground_blocked.first() {
+            if self.ground_conflict_cd <= 0.0 {
+                self.ground_conflict_cd = 30.0;
+                let cs = cs.clone();
+                self.state.log_event(LogKind::Warning, &cs, "Holding for traffic ahead on the taxiway — resolve the conflict (hold or re-route one of them)");
+            }
+        }
         self.drone_cd = (self.drone_cd - dt).max(0.0);
         if let Some(cs) = drone_hits.first().cloned() {
             if self.drone_cd <= 0.0 {
@@ -2066,6 +2223,59 @@ mod tests {
         assert!(a.speed_kts < 0.5, "aircraft kept moving");
         assert!((a.pos[0] - before[0]).hypot(a.pos[2] - before[2]) < 3.0);
         assert!(sim.state.log.iter().any(|e| e.text.contains("Drone")));
+    }
+
+    #[test]
+    fn hard_difficulty_requires_player_chosen_taxi_route() {
+        let mut sim = Simulation::new();
+        sim.start_freeform("KSFO", Some(14.0), Some(WeatherType::Clear));
+        sim.tower.cutscene = tower::CutsceneKind::None;
+        sim.state.difficulty.level = 0.85;
+        assert!(!sim.taxinet.hold_short.is_empty(), "KSFO should have hold-short points");
+        assert!(sim.taxinet.gates.len() > 20);
+        let id = sim.aircraft.iter().find(|a| a.phase == FlightPhase::AtGateTurnaround).map(|a| a.id).expect("parked aircraft");
+        assert!(sim.issue_command(AtcCommand::TaxiToRunway { aircraft_id: id, runway_idx: 0 }).is_err(), "auto taxi must be refused on hard");
+        let (gate_pos, rwy_node) = {
+            let a = sim.aircraft.iter().find(|a| a.id == id).unwrap();
+            ([a.pos[0], a.pos[2]], sim.current_airport().runways[a.assigned_runway].node_a.to_string())
+        };
+        let start = sim.taxinet.nearest(gate_pos, true).unwrap();
+        let path = find_taxi_path(sim.current_airport(), &start, &rwy_node);
+        assert!(path.len() > 3, "no path from the gate to the runway");
+        let msg = sim.issue_command(AtcCommand::TaxiRoute { aircraft_id: id, nodes: path.clone(), hold_short: None }).expect("route accepted");
+        assert!(msg.contains("taxi via"), "{msg}");
+        // a broken route is rejected
+        assert!(sim.issue_command(AtcCommand::TaxiRoute { aircraft_id: id, nodes: vec![path[0].clone(), path[path.len() - 1].clone()], hold_short: None }).is_err());
+        let p0 = sim.aircraft.iter().find(|a| a.id == id).unwrap().pos;
+        for _ in 0..4000 {
+            sim.tick(0.1);
+            // answer crossing requests so the test can drive on
+            let ids: Vec<u32> = sim.aircraft.iter().filter(|a| a.hold_msg.contains("cross")).map(|a| a.id).collect();
+            for i in ids {
+                let _ = sim.issue_command(AtcCommand::CrossRunway { aircraft_id: i });
+            }
+        }
+        let a = sim.aircraft.iter().find(|a| a.id == id);
+        let moved = a.map(|a| (a.pos[0] - p0[0]).hypot(a.pos[2] - p0[2]) > 60.0).unwrap_or(true);
+        assert!(moved, "aircraft never followed the chosen route");
+    }
+
+    #[test]
+    fn difficulty_scales_traffic() {
+        let mut easy = Simulation::new();
+        easy.start_freeform("KSFO", Some(14.0), Some(WeatherType::Clear));
+        easy.state.difficulty.level = 0.0;
+        let mut hard = Simulation::new();
+        hard.start_freeform("KSFO", Some(14.0), Some(WeatherType::Clear));
+        hard.state.difficulty.level = 1.0;
+        let (mut ne, mut nh) = (0usize, 0usize);
+        for _ in 0..6000 {
+            easy.tick(0.1);
+            hard.tick(0.1);
+            ne = ne.max(easy.aircraft.len());
+            nh = nh.max(hard.aircraft.len());
+        }
+        assert!(nh > ne, "hard {nh} should exceed easy {ne}");
     }
 
     #[test]

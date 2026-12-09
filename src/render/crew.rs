@@ -1054,7 +1054,8 @@ pub fn gate_stand_ops(b: &mut SceneBatches, st: &Stand, h: u32, t: f32, night: f
     // dev: DFL_CREW_T=<seconds> shifts the decorative loop so a given phase can be screenshotted
     static OFF: OnceLock<f32> = OnceLock::new();
     let t = t + *OFF.get_or_init(|| std::env::var("DFL_CREW_T").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0));
-    if std::env::var("DFL_CREWDBG").is_ok() && t < 1.0 {
+    static NDBG: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    if std::env::var("DFL_CREWDBG").is_ok() && NDBG.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 60 {
         eprintln!("stand {:.0},{:.0} hdg {:.0} h {} loader {} fuel {} tug {} cater {}", st.pos.x, st.pos.z, st.hdg, h, h % 3 != 0, h % 2 == 1, h % 5 == 0, h % 4 == 2);
     }
     let cyc = 84.0;

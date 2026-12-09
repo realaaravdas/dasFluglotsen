@@ -1492,7 +1492,7 @@ fn entry_aerial(c: &Ctx) -> CamPose {
 fn entry_landside(c: &Ctx) -> CamPose {
     let st = c.st;
     let along = lerp(-0.5, 0.5, c.ks) * st.term_len.min(420.0);
-    let mut stand = st.term_depth * 0.5 + lerp(78.0, 44.0, c.ks);
+    let mut stand = st.term_depth * 0.5 + lerp(150.0, 100.0, c.ks);
     // push out until the camera line is clear of surveyed walls
     for extra in [0.0_f32, 30.0, 60.0, 100.0] {
         let p = xz_add(xz_add(st.term_c, st.term_u, along), st.term_land, stand + extra);
@@ -1502,7 +1502,7 @@ fn entry_landside(c: &Ctx) -> CamPose {
         }
     }
     let base = xz_add(xz_add(st.term_c, st.term_u, along), st.term_land, stand);
-    let y = lerp(36.0, 5.0, c.ks);
+    let y = lerp(60.0, 20.0, c.ks);
     let aim = xz_add(xz_add(st.term_c, st.term_u, along + 90.0), st.term_land, st.term_depth * 0.35);
     pose(p3(base, y), p3(aim, lerp(8.0, 7.0, c.ks)), lerp(32.0, 42.0, c.ks), lerp(2.5, -1.0, c.ks))
 }
@@ -1548,7 +1548,7 @@ fn entry_base(c: &Ctx) -> CamPose {
     let st = c.st;
     let toward = v_norm([st.apt[0] - st.tw[0], 0.0, st.apt[1] - st.tw[2]]);
     let base_ang = toward[0].atan2(toward[2]);
-    let r0 = (st.cab_r * 3.4).max(30.0);
+    let r0 = (st.cab_r * 4.5).max(58.0);
     // pick the first approach direction/radius with a clear line-in (no building right in front of the lens)
     let mut best = (base_ang, r0);
     'search: for &r in &[r0, r0 + 14.0, r0 + 30.0] {
@@ -1562,7 +1562,7 @@ fn entry_base(c: &Ctx) -> CamPose {
         }
     }
     let r = best.1 - lerp(0.0, 8.0, c.ks);
-    let pos = [st.tw[0] + best.0.sin() * r, lerp(1.2, 3.0, c.ks), st.tw[2] + best.0.cos() * r];
+    let pos = [st.tw[0] + best.0.sin() * r, lerp(10.0, 18.0, c.ks), st.tw[2] + best.0.cos() * r];
     let look = [st.tw[0], lerp(st.cab_y * 0.12, st.cab_y + 3.0, c.ks), st.tw[2]];
     pose(pos, look, lerp(70.0, 54.0, c.ks), lerp(-4.0, 0.0, c.ks))
 }

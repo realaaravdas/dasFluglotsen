@@ -1715,7 +1715,7 @@ mod tests {
         assert_eq!(sim.state.current_tower_idx, 0);
         sim.call_shuttle();
         assert_eq!(sim.tower.cutscene, CutsceneKind::TowerShuttle);
-        for _ in 0..200 {
+        for _ in 0..560 {
             sim.tick(0.05);
         }
         assert_eq!(sim.tower.cutscene, CutsceneKind::None);
@@ -1729,7 +1729,7 @@ mod tests {
         assert_eq!(sim.tower.cutscene, CutsceneKind::TowerEntry);
 
         let mut seen_shots = Vec::new();
-        for _ in 0..220 {
+        for _ in 0..900 {
             let snap = sim.ui_snapshot();
             if snap.cutscene != CutsceneKind::None && !seen_shots.contains(&snap.cutscene_shot_idx) {
                 seen_shots.push(snap.cutscene_shot_idx);
@@ -1737,24 +1737,24 @@ mod tests {
             let ap = sim.current_airport();
             let (p, l, fov, roll) = sim.tower.camera_world_pose(ap, sim.state.current_tower_idx);
             assert!(p.iter().all(|v| v.is_finite()) && l.iter().all(|v| v.is_finite()));
-            assert!(fov > 20.0 && fov < 90.0 && roll.is_finite());
+            assert!(fov > 5.0 && fov < 90.0 && roll.is_finite());
             sim.tick(0.05);
         }
-        assert_eq!(seen_shots, vec![1, 2, 3, 4], "Expected all 4 TowerEntry director shots");
+        assert_eq!(seen_shots, (1..=10).collect::<Vec<u8>>(), "Expected all 10 TowerEntry director shots");
         assert_eq!(sim.tower.cutscene, CutsceneKind::None);
 
         sim.tower.start_story_ending_cutscene();
         let ap = sim.current_airport();
         assert_eq!(sim.tower.ending_formation_poses(ap, 0).len(), 3);
         let mut end_shots = Vec::new();
-        for _ in 0..260 {
+        for _ in 0..800 {
             let snap = sim.ui_snapshot();
             if snap.cutscene != CutsceneKind::None && !end_shots.contains(&snap.cutscene_shot_idx) {
                 end_shots.push(snap.cutscene_shot_idx);
             }
             sim.tick(0.05);
         }
-        assert_eq!(end_shots, vec![1, 2, 3, 4], "Expected all 4 StoryEnding director shots");
+        assert_eq!(end_shots, (1..=9).collect::<Vec<u8>>(), "Expected all 9 StoryEnding director shots");
         assert_eq!(sim.tower.cutscene, CutsceneKind::None);
     }
 

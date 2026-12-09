@@ -226,13 +226,13 @@ pub fn build_cylinder(segs: u16) -> MeshData {
         indices.extend_from_slice(&[top_c, v0 + 1, v0]);
     }
     let bot_c = vertices.len() as u16;
-    vertices.push(Vertex { pos: [0.0, -0.5, 0.0], normal: [0.0, -1.0, 0.0], uv: [0.5, 0.5] });
+    vertices.push(Vertex { pos: [0.0, -0.5, 0.0], normal: [0.0, -1.0, 0.0], uv: [0.5, 2.5] });
     for i in 0..segs {
         let a0 = (i as f32 / segs as f32) * std::f32::consts::TAU;
         let a1 = ((i + 1) as f32 / segs as f32) * std::f32::consts::TAU;
         let v0 = vertices.len() as u16;
-        vertices.push(Vertex { pos: [a0.cos() * 0.5, -0.5, a0.sin() * 0.5], normal: [0.0, -1.0, 0.0], uv: [0.5 + a0.cos() * 0.5, 0.5 + a0.sin() * 0.5] });
-        vertices.push(Vertex { pos: [a1.cos() * 0.5, -0.5, a1.sin() * 0.5], normal: [0.0, -1.0, 0.0], uv: [0.5 + a1.cos() * 0.5, 0.5 + a1.sin() * 0.5] });
+        vertices.push(Vertex { pos: [a0.cos() * 0.5, -0.5, a0.sin() * 0.5], normal: [0.0, -1.0, 0.0], uv: [0.5 + a0.cos() * 0.5, 2.0 + a0.sin() * 0.5] });
+        vertices.push(Vertex { pos: [a1.cos() * 0.5, -0.5, a1.sin() * 0.5], normal: [0.0, -1.0, 0.0], uv: [0.5 + a1.cos() * 0.5, 2.0 + a1.sin() * 0.5] });
         indices.extend_from_slice(&[bot_c, v0, v0 + 1]);
     }
     MeshData { vertices, indices }

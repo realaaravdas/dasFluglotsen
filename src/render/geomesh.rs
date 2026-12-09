@@ -125,8 +125,8 @@ fn ribbon(acc: &mut Acc, pts: &[[f32; 2]], width: f32, y_off: f32, flat: bool, t
 /// Height (m above ground) of a bridge deck at distance `d` along a way of length `total`:
 /// plateau at `top`, easing to `h0`/`h1` at the ends over `ramp` metres.
 fn deck_lift(d: f32, total: f32, top: f32, h0: f32, h1: f32) -> f32 {
-    let ramp = (total * 0.5).min(110.0).max(1.0);
-    let ease = |t: f32| { let t = t.clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
+    let ramp = (total * 0.5).min((top / 0.045).max(110.0)).max(1.0);
+    let ease = |t: f32| { let t = t.clamp(0.0, 1.0); t * t * t * (t * (t * 6.0 - 15.0) + 10.0) };
     let a = h0 + (top - h0) * ease(d / ramp);
     let b = h1 + (top - h1) * ease((total - d) / ramp);
     a.min(b).max(h0.min(h1).min(top))
@@ -228,6 +228,32 @@ fn road_end_heights(geo: &GeoData) -> Vec<(f32, f32)> {
             if l.level == 0 || l.pts.len() < 2 { (0.0, 0.0) } else { (near(i, l.pts[0], l.level), near(i, *l.pts.last().unwrap(), l.level)) }
         }).collect()
     
+}
+
+/// Chaikin corner-cutting (endpoints preserved) so baked, simplified road polylines become smooth carriageway curves.
+fn smooth_path(pts: &[[f32; 2]], iters: usize) -> Vec<[f32; 2]> {
+    let mut p = pts.to_vec();
+    for _ in 0..iters {
+        if p.len() < 3 {
+            break;
+        }
+        let mut q = Vec::with_capacity(p.len() * 2);
+        q.push(p[0]);
+        for w in p.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+            // very short segments are left alone
+            if len < 2.0 {
+                q.push(b);
+                continue;
+            }
+            q.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25]);
+            q.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]);
+        }
+        q.push(*p.last().unwrap());
+        p = q;
+    }
+    p
 }
 
 fn poly_area(p: &[[f32; 2]]) -> f32 {
@@ -571,10 +597,11 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
                     L_ROAD_MINOR => (&mut road_minor, 0.12),
                     _ => (&mut service, 0.08),
                 };
+                let sm = smooth_path(&l.pts, 3);
                 if l.level > 0 {
                     let top = l.level as f32 * LEVEL_H;
                     let (h0, h1) = end_h[li];
-                    let edges = ribbon_ex(acc, &l.pts, l.width, y, false, &ter, 16.0, 0.0, Some((top, h0, h1)));
+                    let edges = ribbon_ex(acc, &sm, l.width, y, false, &ter, 16.0, 0.0, Some((top, h0, h1)));
                     for (i, w) in edges.windows(2).enumerate() {
                         for side in 0..2 {
                             let (a, b) = if side == 0 { (w[0].0, w[1].0) } else { (w[0].1, w[1].1) };
@@ -616,14 +643,14 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
                     }
                     continue;
                 }
-                ribbon(acc, &l.pts, l.width, y, false, &ter, 16.0, 0.0);
+                ribbon(acc, &sm, l.width, y, false, &ter, 16.0, 0.0);
                 let r = l.width * 0.5;
-                if let (Some(a), Some(b)) = (l.pts.first(), l.pts.last()) {
+                if let (Some(a), Some(b)) = (sm.first(), sm.last()) {
                     disc(acc, *a, r, y, &ter);
                     disc(acc, *b, r, y, &ter);
                 }
                 // round the joins where the polyline bends noticeably
-                for w in l.pts.windows(3) {
+                for w in sm.windows(3) {
                     let d1 = Vec3::new(w[1][0] - w[0][0], 0.0, w[1][1] - w[0][1]).normalize_or_zero();
                     let d2 = Vec3::new(w[2][0] - w[1][0], 0.0, w[2][1] - w[1][1]).normalize_or_zero();
                     if d1.dot(d2) < 0.97 {
@@ -970,11 +997,12 @@ pub fn road_paths(icao: &str, elev_ft: i32) -> std::sync::Arc<Vec<RoadPath>> {
             if l.pts.len() < 2 || l.pts.iter().all(|q| q[0].hypot(q[1]) > 3200.0) {
                 continue;
             }
-            let seg_total: f32 = l.pts.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum();
+            let lp = smooth_path(&l.pts, 3);
+            let seg_total: f32 = lp.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum();
             let mut run = 0.0f32;
             let lift = |d: f32| if l.level > 0 { deck_lift(d, seg_total, l.level as f32 * 6.5, end_h[li].0, end_h[li].1) } else { 0.0 };
             let mut pts: Vec<[f32; 3]> = Vec::new();
-            for w in l.pts.windows(2) {
+            for w in lp.windows(2) {
                 let (a, b) = (w[0], w[1]);
                 let len = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
                 let n = ((len / 6.0).ceil() as usize).max(1);
@@ -985,7 +1013,7 @@ pub fn road_paths(icao: &str, elev_ft: i32) -> std::sync::Arc<Vec<RoadPath>> {
                 }
                 run += len;
             }
-            let e = *l.pts.last().unwrap();
+            let e = *lp.last().unwrap();
             pts.push([e[0], ter.ground(e[0], e[1]).max(0.0) + 0.18 + lift(seg_total), e[1]]);
             let mut cum = vec![0.0f32];
             for i in 1..pts.len() {

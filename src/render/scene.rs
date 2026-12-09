@@ -967,12 +967,12 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
             inst(
                 make_transform(origin + dir * 130.0, b_yaw, b_pitch, 0.0, Vec3::new(14.0, 260.0, 14.0)),
                 b_col,
-                0.34 * pulse,
+                0.8 * pulse,
                 b_col,
-                4.5 * pulse,
+                3.0 * pulse,
                 0.2,
                 0.0,
-                0.0,
+                7.0,
                 true,
             ),
             true,
@@ -4411,18 +4411,18 @@ fn push_aircraft(batches: &mut SceneBatches, ac: &Aircraft, time_s: f32, night: 
         }
         // Subtle volumetric landing light beam cone in dusk/night OR when airborne
         if night > 0.02 || ac.pos[1] > 5.0 {
-            let beam_alpha = (0.14 * night).max(0.06);
+            let beam_alpha = (0.55 * night).max(0.10);
             batches.push(
                 MeshKind::Cone,
                 inst(
-                    make_transform(nose + Vec3::new(fx * 22.0, -3.0, fz * 22.0), ac.heading_deg, 96.0, 0.0, Vec3::new(8.5, 44.0, 8.5)),
+                    make_transform(nose + Vec3::new(fx * 40.0, -4.0, fz * 40.0), ac.heading_deg, 96.0, 0.0, Vec3::new(14.0, 80.0, 14.0)),
                     [1.0, 0.96, 0.84],
                     beam_alpha,
                     [1.0, 0.95, 0.80],
-                    0.85,
+                    1.8,
                     0.3,
                     0.0,
-                    0.0,
+                    7.0,
                     true,
                 ),
                 true,

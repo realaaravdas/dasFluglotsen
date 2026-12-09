@@ -753,6 +753,19 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     let frame_T = (dp1 * duv2.y - dp2 * duv1.y) * idet;
     let frame_B = (dp2 * duv1.x - dp1 * duv2.x) * idet;
 
+    // Pattern mode 7: soft volumetric light beam (cone apex at the lamp). Fades along the axis and towards the silhouette
+    // so it reads as scattered light in haze instead of a hard solid triangle.
+    if abs(in.material_params.z - 7.0) < 0.5 {
+        if in.uv.y > 1.5 { discard; }
+        let ndv = abs(dot(base_n, v));
+        let axial = pow(clamp(1.0 - in.uv.y, 0.0, 1.0), 1.6);
+        let rim = pow(ndv, 3.0);
+        let flick = 0.96 + 0.04 * sin(u.env_params.x * 37.0);
+        let a = in.base_color_alpha.a * rim * axial * flick;
+        let col = in.emissive_rgb_str.rgb * in.emissive_rgb_str.a;
+        return vec4<f32>(col, a);
+    }
+
     // Baked real-world land cover (R forest, G water, B built-up, A farmland); none when half-extent is 0
     let lc_half = u.geo_params.x;
     let lc_uv = in.world_pos.xz / max(2.0 * lc_half, 1.0) + vec2<f32>(0.5);

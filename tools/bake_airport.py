@@ -188,9 +188,15 @@ def main():
                     w = max(w, float(lanes) * 3.6 + 1.5)
             except Exception:
                 pass
-            lines.append((kind, w, way_pts(nds), tags.get("bridge", "") if tags.get("bridge") not in (None, "no") else ""))
+            br = tags.get("bridge") not in (None, "no")
+            try:
+                lay = int(tags.get("layer", "0"))
+            except Exception:
+                lay = 0
+            lvl = min(3, max(lay, 1 if br else 0)) if (br or lay > 0) else 0
+            lines.append((kind, w, way_pts(nds), lvl))
         elif tags.get("railway") in ("rail", "light_rail", "monorail", "subway") and tags.get("tunnel") != "yes" and tags.get("service") != "yard":
-            lines.append((L_RAIL, 5.0, way_pts(nds), tags.get("bridge", "") if tags.get("bridge") not in (None, "no") else ""))
+            lines.append((L_RAIL, 5.0, way_pts(nds), 1 if tags.get("bridge") not in (None, "no") else 0))
         elif tags.get("waterway") in ("river", "stream", "canal", "drain") and tags.get("tunnel") != "yes":
             wl = {"river": 14, "canal": 10, "stream": 3, "drain": 3}[tags["waterway"]]
             lc_polys.setdefault("waterline", []).append((way_pts(nds), wl))
@@ -508,7 +514,7 @@ def main():
         all_lines.append((L_TAXIWAY if aw == "taxiway" else L_TAXILANE, w, pts))
     for kind, w, pts, extra in lines:
         if len(pts) >= 2:
-            all_lines.append((kind, w, dp_simplify(pts, 1.2)))
+            all_lines.append((kind | ((extra if isinstance(extra, int) else 0) << 4), w, dp_simplify(pts, 1.2)))
     for r in game_rw:
         all_lines.append((L_RUNWAY, r["width"], [r["pa"], r["pb"]]))
     out += struct.pack("<I", len(all_lines))

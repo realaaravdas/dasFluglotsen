@@ -42,6 +42,8 @@ pub struct GeoPoly {
 }
 pub struct GeoLine {
     pub kind: u8,
+    /// 0 = at grade, 1..3 = bridge / flyover layer
+    pub level: u8,
     pub width: f32,
     pub pts: Vec<[f32; 2]>,
 }
@@ -143,7 +145,7 @@ pub fn load_geo(icao: &str) -> Option<GeoData> {
         let kind = r.u8()?;
         let width = r.f32()?;
         let n = r.u32()?;
-        g.lines.push(GeoLine { kind, width, pts: r.pts(n)? });
+        g.lines.push(GeoLine { kind: kind & 0x0F, level: kind >> 4, width, pts: r.pts(n)? });
     }
     for _ in 0..r.u32()? {
         let kind = r.u8()?;

@@ -1564,6 +1564,8 @@ def main():
     builders.append(build_c172())
     import vehicles
     builders += vehicles.build_all()
+    import tower_models
+    builders += tower_models.build_all()
     for m in builders:
         tris = m.write_glb(os.path.join(OUT, m.name + ".glb"))
         meta[m.name] = m.meta

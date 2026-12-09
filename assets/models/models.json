@@ -223,7 +223,7 @@
   "span": 79.8,
   "beacon_top": [
    0,
-   10.55,
+   11.65,
    -5.8160000000000025
   ],
   "beacon_bottom": [
@@ -436,5 +436,22 @@
  "suitcase": {},
  "catering_truck": {},
  "gpu_cart": {},
- "water_truck": {}
+ "water_truck": {},
+ "tower_floor": {},
+ "tower_shell": {},
+ "tower_pod": {},
+ "tower_bay": {},
+ "tower_bay_wing": {},
+ "tower_chair": {},
+ "tower_core": {},
+ "tower_elev_door": {},
+ "tower_rack": {},
+ "tower_bench": {},
+ "tower_pillar": {},
+ "tower_podium": {},
+ "tower_coffee": {},
+ "tower_plant": {},
+ "tower_binoculars": {},
+ "tower_lightgun": {},
+ "tower_controller": {}
 }

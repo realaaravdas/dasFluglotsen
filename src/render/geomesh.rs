@@ -119,21 +119,42 @@ impl Acc {
 
 /// Polyline ribbon following the terrain. `y_off` lifted above ground; `flat` forces y = y_off.
 fn ribbon(acc: &mut Acc, pts: &[[f32; 2]], width: f32, y_off: f32, flat: bool, ter: &Terrain, uv_len: f32, min_y: f32) {
+    ribbon_ex(acc, pts, width, y_off, flat, ter, uv_len, min_y, None);
+}
+
+/// Height (m above ground) of a bridge deck at distance `d` along a way of length `total`:
+/// plateau at `top`, easing to `h0`/`h1` at the ends over `ramp` metres.
+fn deck_lift(d: f32, total: f32, top: f32, h0: f32, h1: f32) -> f32 {
+    let ramp = (total * 0.5).min(110.0).max(1.0);
+    let ease = |t: f32| { let t = t.clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
+    let a = h0 + (top - h0) * ease(d / ramp);
+    let b = h1 + (top - h1) * ease((total - d) / ramp);
+    a.min(b).max(h0.min(h1).min(top))
+}
+
+type Edges = Vec<([f32; 3], [f32; 3], f32)>; // left, right, ground y under the centreline
+
+fn ribbon_ex(acc: &mut Acc, pts: &[[f32; 2]], width: f32, y_off: f32, flat: bool, ter: &Terrain, uv_len: f32, min_y: f32, lift: Option<(f32, f32, f32)>) -> Edges {
     if pts.len() < 2 {
-        return;
+        return Vec::new();
     }
     // subdivide long segments so the ribbon hugs terrain
     let mut p: Vec<[f32; 2]> = Vec::new();
     for w in pts.windows(2) {
         let (a, b) = (w[0], w[1]);
         let len = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
-        let n = if flat { 1 } else { ((len / 35.0).ceil() as usize).max(1) };
+        let n = if flat { 1 } else { ((len / 8.0).ceil() as usize).max(1) };
         for k in 0..n {
             let t = k as f32 / n as f32;
             p.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
         }
     }
     p.push(*pts.last().unwrap());
+    let mut cumd = vec![0.0f32; p.len()];
+    for i in 1..p.len() {
+        cumd[i] = cumd[i - 1] + ((p[i][0] - p[i - 1][0]).powi(2) + (p[i][1] - p[i - 1][1]).powi(2)).sqrt();
+    }
+    let total_len = *cumd.last().unwrap();
     let h = |x: f32, z: f32| if flat { y_off } else { ter.ground(x, z).max(min_y) + y_off };
     let mut left: Vec<[f32; 3]> = Vec::with_capacity(p.len());
     let mut right: Vec<[f32; 3]> = Vec::with_capacity(p.len());
@@ -148,7 +169,10 @@ fn ribbon(acc: &mut Acc, pts: &[[f32; 2]], width: f32, y_off: f32, flat: bool, t
         // miter length, clamped
         let m = if d1 != Vec3::ZERO && d2 != Vec3::ZERO { (1.0 / d.dot(d1).max(0.55)).min(1.8) } else { 1.0 };
         let hw = width * 0.5 * m;
-        let y = h(p[i][0], p[i][1]);
+        let mut y = h(p[i][0], p[i][1]);
+        if let Some((top, h0, h1)) = lift {
+            y += deck_lift(cumd[i], total_len, top, h0, h1);
+        }
         left.push([p[i][0] + nrm.x * hw, y, p[i][1] + nrm.z * hw]);
         right.push([p[i][0] - nrm.x * hw, y, p[i][1] - nrm.z * hw]);
     }
@@ -159,6 +183,51 @@ fn ribbon(acc: &mut Acc, pts: &[[f32; 2]], width: f32, y_off: f32, flat: bool, t
         acc_len += seg;
         acc.quad([left[i], left[i + 1], right[i + 1], right[i]], [[0.0, u0], [0.0, u1], [1.0, u1], [1.0, u0]], Vec3::Y);
     }
+    (0..p.len()).map(|i| (left[i], right[i], h(p[i][0], p[i][1]))).collect()
+}
+
+/// Round cap / junction disc so ribbons that meet or end on other ribbons have no gaps or spikes.
+fn disc(acc: &mut Acc, c: [f32; 2], r: f32, y_off: f32, ter: &Terrain) {
+    let n = 20;
+    let y = ter.ground(c[0], c[1]) + y_off;
+    let pt = |k: usize| {
+        let a = k as f32 / n as f32 * std::f32::consts::TAU;
+        let (x, z) = (c[0] + a.cos() * r, c[1] + a.sin() * r);
+        Vertex { pos: [x, ter.ground(x, z) + y_off, z], normal: [0.0, 1.0, 0.0], uv: [0.5 + a.cos() * 0.5, 0.5 + a.sin() * 0.5] }
+    };
+    let ctr = Vertex { pos: [c[0], y, c[1]], normal: [0.0, 1.0, 0.0], uv: [0.5, 0.5] };
+    for k in 0..n {
+        acc.tri(ctr, pt(k + 1), pt(k), Vec3::Y);
+    }
+}
+
+fn road_end_heights(geo: &GeoData) -> Vec<(f32, f32)> {
+        let ends: Vec<(usize, [f32; 2], u8)> = geo.lines.iter().enumerate()
+            .filter(|(_, l)| matches!(l.kind, L_ROAD_MAJOR | L_ROAD_MINOR | L_SERVICE) && l.pts.len() >= 2)
+            .flat_map(|(i, l)| [(i, l.pts[0], l.level), (i, *l.pts.last().unwrap(), l.level)]).collect();
+        let mut grid: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+        for (k, e) in ends.iter().enumerate() {
+            grid.entry(((e.1[0] / 6.0).floor() as i32, (e.1[1] / 6.0).floor() as i32)).or_default().push(k);
+        }
+        let near = |i: usize, q: [f32; 2], own: u8| -> f32 {
+            let (cx, cz) = ((q[0] / 6.0).floor() as i32, (q[1] / 6.0).floor() as i32);
+            let mut best = 0u8;
+            for dx in -1..=1 {
+                for dz in -1..=1 {
+                    for &k in grid.get(&(cx + dx, cz + dz)).map(|v| v.as_slice()).unwrap_or(&[]) {
+                        let e = &ends[k];
+                        if e.0 != i && (e.1[0] - q[0]).hypot(e.1[1] - q[1]) < 5.0 && e.2 <= own {
+                            best = best.max(e.2);
+                        }
+                    }
+                }
+            }
+            best as f32 * 6.5
+        };
+        geo.lines.iter().enumerate().map(|(i, l)| {
+            if l.level == 0 || l.pts.len() < 2 { (0.0, 0.0) } else { (near(i, l.pts[0], l.level), near(i, *l.pts.last().unwrap(), l.level)) }
+        }).collect()
+    
 }
 
 fn poly_area(p: &[[f32; 2]]) -> f32 {
@@ -470,6 +539,11 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
     }
 
     // ---------------- Pavements ----------------
+    // bridge deck heights: each end meets a neighbouring way's level (0 = ground) so ramps blend in
+    const LEVEL_H: f32 = 6.5;
+    let end_h = road_end_heights(&geo);
+    let mut bridge_conc = Acc::default();
+    let mut bridge_rail = Acc::default();
     let mut apron = Acc::default();
     for p in geo.polys.iter().filter(|p| p.kind == P_APRON) {
         fan_flat(&mut apron, &p.pts, 0.02, 1.0 / 5.0);
@@ -482,7 +556,7 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
     let mut rail = Acc::default();
     let mut jetb = Acc::default();
     let mut jetb_roof = Acc::default();
-    for l in &geo.lines {
+    for (li, l) in geo.lines.iter().enumerate() {
         match l.kind {
             L_TAXIWAY | L_TAXILANE => {
                 ribbon(&mut taxi, &l.pts, l.width, 0.035, true, &ter, 16.0, 0.0);
@@ -490,9 +564,73 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
                     ribbon(&mut center, &l.pts, 0.30, 0.050, true, &ter, 16.0, 0.0);
                 }
             }
-            L_ROAD_MAJOR => ribbon(&mut road_major, &l.pts, l.width, 0.05, false, &ter, 16.0, 0.0),
-            L_ROAD_MINOR => ribbon(&mut road_minor, &l.pts, l.width, 0.05, false, &ter, 16.0, 0.0),
-            L_SERVICE => ribbon(&mut service, &l.pts, l.width, 0.045, false, &ter, 16.0, 0.0),
+            L_ROAD_MAJOR | L_ROAD_MINOR | L_SERVICE => {
+                // distinct heights per class so crossings never z-fight; discs close junction gaps
+                let (acc, y) = match l.kind {
+                    L_ROAD_MAJOR => (&mut road_major, 0.16),
+                    L_ROAD_MINOR => (&mut road_minor, 0.12),
+                    _ => (&mut service, 0.08),
+                };
+                if l.level > 0 {
+                    let top = l.level as f32 * LEVEL_H;
+                    let (h0, h1) = end_h[li];
+                    let edges = ribbon_ex(acc, &l.pts, l.width, y, false, &ter, 16.0, 0.0, Some((top, h0, h1)));
+                    for (i, w) in edges.windows(2).enumerate() {
+                        for side in 0..2 {
+                            let (a, b) = if side == 0 { (w[0].0, w[1].0) } else { (w[0].1, w[1].1) };
+                            let d = Vec3::new(b[0] - a[0], 0.0, b[2] - a[2]).normalize_or_zero();
+                            let nrm = Vec3::new(-d.z, 0.0, d.x);
+                            let mid = Vec3::new(w[0].0[0] + w[0].1[0], 0.0, w[0].0[2] + w[0].1[2]) * 0.5;
+                            let outv = Vec3::new(a[0] - mid.x, 0.0, a[2] - mid.z);
+                            let n = if nrm.dot(outv) >= 0.0 { nrm } else { -nrm };
+                            let dy = 1.3;
+                            // fascia (deck depth) and jersey barrier on top
+                            bridge_conc.quad([[a[0], a[1] - dy, a[2]], [b[0], b[1] - dy, b[2]], [b[0], b[1], b[2]], [a[0], a[1], a[2]]], [[0.0, 0.0], [1.0, 0.0], [1.0, 0.3], [0.0, 0.3]], n);
+                            bridge_rail.quad([[a[0], a[1], a[2]], [b[0], b[1], b[2]], [b[0], b[1] + 0.95, b[2]], [a[0], a[1] + 0.95, a[2]]], [[0.0, 0.0], [1.0, 0.0], [1.0, 0.25], [0.0, 0.25]], n);
+                            bridge_rail.quad([[a[0], a[1] + 0.95, a[2]], [b[0], b[1] + 0.95, b[2]], [b[0] - n.x * 0.35, b[1] + 0.95, b[2] - n.z * 0.35], [a[0] - n.x * 0.35, a[1] + 0.95, a[2] - n.z * 0.35]], [[0.0, 0.0], [1.0, 0.0], [1.0, 0.1], [0.0, 0.1]], Vec3::Y);
+                            let _ = i;
+                        }
+                        // underside
+                        bridge_conc.quad([[w[0].0[0], w[0].0[1] - 1.3, w[0].0[2]], [w[1].0[0], w[1].0[1] - 1.3, w[1].0[2]], [w[1].1[0], w[1].1[1] - 1.3, w[1].1[2]], [w[0].1[0], w[0].1[1] - 1.3, w[0].1[2]]], [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], -Vec3::Y);
+                    }
+                    // piers: a column with a cap beam every ~24 m where the deck is well above ground
+                    let mut next = 12.0f32;
+                    let mut acc_d = 0.0f32;
+                    for (i, w) in edges.windows(2).enumerate() {
+                        let step = ((w[1].0[0] - w[0].0[0]).powi(2) + (w[1].0[2] - w[0].0[2]).powi(2)).sqrt();
+                        acc_d += step;
+                        if acc_d < next {
+                            continue;
+                        }
+                        next += 24.0;
+                        let (a, b) = (edges[i].0, edges[i].1);
+                        let c = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5];
+                        let g = edges[i].2;
+                        let hgt = c[1] - 1.3 - g;
+                        if hgt < 2.0 {
+                            continue;
+                        }
+                        let yaw = (b[2] - a[2]).atan2(b[0] - a[0]).to_degrees();
+                        add_box(&mut bridge_conc, [c[0], g - 0.5, c[2]], 1.9, hgt - 0.6 + 0.5, 1.9, yaw + 90.0);
+                        add_box(&mut bridge_conc, [c[0], c[1] - 1.3 - 0.9, c[2]], 1.4, 0.9, l.width * 0.85, yaw + 90.0);
+                    }
+                    continue;
+                }
+                ribbon(acc, &l.pts, l.width, y, false, &ter, 16.0, 0.0);
+                let r = l.width * 0.5;
+                if let (Some(a), Some(b)) = (l.pts.first(), l.pts.last()) {
+                    disc(acc, *a, r, y, &ter);
+                    disc(acc, *b, r, y, &ter);
+                }
+                // round the joins where the polyline bends noticeably
+                for w in l.pts.windows(3) {
+                    let d1 = Vec3::new(w[1][0] - w[0][0], 0.0, w[1][1] - w[0][1]).normalize_or_zero();
+                    let d2 = Vec3::new(w[2][0] - w[1][0], 0.0, w[2][1] - w[1][1]).normalize_or_zero();
+                    if d1.dot(d2) < 0.97 {
+                        disc(acc, w[1], r, y, &ter);
+                    }
+                }
+            }
             L_RAIL => ribbon(&mut rail, &l.pts, l.width, 0.06, false, &ter, 8.0, 0.0),
             L_JETBRIDGE if false => {
                 // boxy elevated corridor
@@ -532,6 +670,8 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
     push(road_major, identity_mat([0.16, 0.16, 0.17], 0.88, 0.0, 1.0, 0, 1.0, 0.9, ([0.0; 3], 0.0)), false);
     push(road_minor, identity_mat([0.19, 0.19, 0.20], 0.90, 0.0, 1.0, 0, 1.0, 0.9, ([0.0; 3], 0.0)), false);
     push(service, identity_mat([0.26, 0.26, 0.27], 0.90, 0.0, 1.0, 0, 1.0, 0.9, ([0.0; 3], 0.0)), false);
+    push(bridge_conc, identity_mat([0.58, 0.57, 0.54], 0.9, 0.0, 1.0, 2, 0.25, 0.8, ([0.0; 3], 0.0)), true);
+    push(bridge_rail, identity_mat([0.66, 0.65, 0.62], 0.85, 0.0, 1.0, 2, 0.3, 0.8, ([0.0; 3], 0.0)), true);
     push(rail, identity_mat([0.34, 0.33, 0.31], 0.95, 0.0, 0.0, 2, 1.0, 0.8, ([0.0; 3], 0.0)), false);
     push(jetb, identity_mat([0.78, 0.80, 0.84], 0.45, 0.2, 0.0, 7, 1.0, 0.5, ([0.0; 3], 0.0)), true);
     push(jetb_roof, identity_mat([0.62, 0.64, 0.68], 0.6, 0.2, 0.0, 7, 1.0, 0.4, ([0.0; 3], 0.0)), true);
@@ -825,10 +965,14 @@ pub fn road_paths(icao: &str, elev_ft: i32) -> std::sync::Arc<Vec<RoadPath>> {
     let mut out: Vec<RoadPath> = Vec::new();
     if let Some(geo) = load_geo(icao) {
         let ter = Terrain { dem: load_dem(icao), lc: None, elev_m: elev_ft as f32 * 0.3048 };
-        for l in geo.lines.iter().filter(|l| l.kind == L_ROAD_MAJOR || l.kind == L_ROAD_MINOR) {
+        let end_h = road_end_heights(&geo);
+        for (li, l) in geo.lines.iter().enumerate().filter(|(_, l)| l.kind == L_ROAD_MAJOR || l.kind == L_ROAD_MINOR) {
             if l.pts.len() < 2 || l.pts.iter().all(|q| q[0].hypot(q[1]) > 3200.0) {
                 continue;
             }
+            let seg_total: f32 = l.pts.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum();
+            let mut run = 0.0f32;
+            let lift = |d: f32| if l.level > 0 { deck_lift(d, seg_total, l.level as f32 * 6.5, end_h[li].0, end_h[li].1) } else { 0.0 };
             let mut pts: Vec<[f32; 3]> = Vec::new();
             for w in l.pts.windows(2) {
                 let (a, b) = (w[0], w[1]);
@@ -837,11 +981,12 @@ pub fn road_paths(icao: &str, elev_ft: i32) -> std::sync::Arc<Vec<RoadPath>> {
                 for k in 0..n {
                     let t = k as f32 / n as f32;
                     let (x, z) = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t);
-                    pts.push([x, ter.ground(x, z).max(0.0) + 0.06, z]);
+                    pts.push([x, ter.ground(x, z).max(0.0) + 0.18 + lift(run + len * t), z]);
                 }
+                run += len;
             }
             let e = *l.pts.last().unwrap();
-            pts.push([e[0], ter.ground(e[0], e[1]).max(0.0) + 0.06, e[1]]);
+            pts.push([e[0], ter.ground(e[0], e[1]).max(0.0) + 0.18 + lift(seg_total), e[1]]);
             let mut cum = vec![0.0f32];
             for i in 1..pts.len() {
                 let d = ((pts[i][0] - pts[i - 1][0]).powi(2) + (pts[i][2] - pts[i - 1][2]).powi(2)).sqrt();

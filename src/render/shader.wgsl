@@ -27,6 +27,9 @@ var t_pbr: texture_2d_array<f32>;
 @group(0) @binding(6)
 var t_landcover: texture_2d<f32>;
 
+// Standing-water coverage of the current fragment (set by the pavement / ground shaders, read by the PBR stage)
+var<private> g_puddle: f32 = 0.0;
+
 // ---- Noise & Filmic Tone Mapping ----
 fn hash21(p: vec2<f32>) -> f32 {
     let h = dot(p, vec2<f32>(127.1, 311.7));
@@ -130,19 +133,201 @@ fn compute_sky_base(dir: vec3<f32>, sun_dir: vec3<f32>, night: f32) -> vec3<f32>
     return mix(day_sky, night_sky, night) + night_sky * 0.35 * (1.0 - night);
 }
 
-// ---- Cumulus layer shared by sky and ground cloud-shadows ----
-fn cloud_field(p: vec2<f32>, t: f32) -> f32 {
-    let q = p * 0.00036 + vec2<f32>(t * 0.0042, t * 0.0016);
-    let w = vec2<f32>(noise2d(q * 0.9), noise2d(q * 0.9 + vec2<f32>(7.1, 3.3))) * 0.9;
-    return fbm5(q * 1.7 + w);
+// ---- Weather decode. The renderer only uploads fog density + wet factor (distinct per weather type), so the weather
+// kind is recovered from those. (density, wet): clear 1.8e-5/0, cloudy 1.4e-4/.1, shear 3.2e-4/.6, rain 3.8e-4/1,
+// snow 5.2e-4/.2, storm 5.8e-4/1, fog 1.25e-3/.35.
+struct Wx {
+    rain: f32,
+    storm: f32,
+    snow: f32,
+    fog: f32,
+    cover: f32,   // cloud coverage 0..1
+    strat: f32,   // 0 = heaped cumulus, 1 = flat stratus deck
+    dark: f32,    // storm-cloud darkening
+    precip: f32,  // precipitation intensity 0..1
 }
 
-fn overcast_amount() -> f32 {
-    return smoothstep(0.00003, 0.00042, u.fog_color_density.w);
+fn wx() -> Wx {
+    let d = u.fog_color_density.w;
+    let wet = u.env_params.w;
+    var o: Wx;
+    let hi = step(0.85, wet);
+    o.storm = hi * step(4.8e-4, d);
+    o.rain = hi * (1.0 - o.storm);
+    o.snow = step(abs(wet - 0.2), 0.04) * step(3.5e-4, d);
+    o.fog = step(8.0e-4, d);
+    o.cover = 0.30;
+    o.strat = 0.0;
+    o.dark = 0.0;
+    if d > 1.0e-4 { o.cover = 0.64; o.strat = 0.35; o.dark = 0.10; }
+    if abs(wet - 0.6) < 0.05 { o.cover = 0.60; o.strat = 0.25; o.dark = 0.25; }
+    if o.rain > 0.5 { o.cover = 0.95; o.strat = 0.85; o.dark = 0.55; }
+    if o.snow > 0.5 { o.cover = 0.97; o.strat = 0.90; o.dark = 0.30; }
+    if o.storm > 0.5 { o.cover = 1.00; o.strat = 0.20; o.dark = 1.00; }
+    if o.fog > 0.5 { o.cover = 1.00; o.strat = 1.00; o.dark = 0.20; }
+    o.precip = o.rain * 0.78 + o.storm + o.snow * 0.85;
+    return o;
 }
 
-fn cloud_cover_threshold(overcast: f32) -> f32 {
-    return mix(0.555, 0.26, overcast);
+fn wind_vel(w: Wx) -> vec2<f32> {
+    let spd = 7.0 + w.rain * 6.0 + w.storm * 16.0 + w.snow * 3.0 - w.fog * 5.0;
+    return vec2<f32>(0.93, 0.36) * spd;
+}
+
+// Lightning: x = flash intensity (double-pulse flicker), y = bolt azimuth (radians), z = bolt strike amount
+fn lightning(t: f32) -> vec3<f32> {
+    let period = 5.5;
+    let e = floor(t / period);
+    let active_e = step(0.28, hash21(vec2<f32>(e, 3.7)));
+    let start = hash21(vec2<f32>(e, 9.1)) * 3.0;
+    let lt = t - e * period - start;
+    if lt < 0.0 || lt > 1.6 {
+        return vec3<f32>(0.0, 0.0, 0.0);
+    }
+    let p1 = exp(-lt * 8.0);
+    let p2 = 0.85 * exp(-max(lt - 0.21, 0.0) * 9.0) * step(0.21, lt);
+    let p3 = 0.5 * exp(-max(lt - 0.46, 0.0) * 12.0) * step(0.46, lt) * step(0.5, hash21(vec2<f32>(e, 1.3)));
+    let f = max(p1, max(p2, p3)) * active_e;
+    return vec3<f32>(f, hash21(vec2<f32>(e, 5.5)) * 6.2831, f * step(lt, 0.5));
+}
+
+fn lightning_now() -> f32 {
+    let w = wx();
+    if w.storm < 0.5 {
+        return 0.0;
+    }
+    return lightning(u.env_params.x).x;
+}
+
+// ---- Cloud field shared by sky, reflections and ground cloud-shadows ----
+fn cloud_map(p: vec2<f32>, t: f32) -> f32 {
+    let w = wx();
+    let q = (p + wind_vel(w) * t) * 0.00032;
+    let wp = vec2<f32>(noise2d(q * 0.9), noise2d(q * 0.9 + vec2<f32>(7.1, 3.3))) * 0.9;
+    return fbm5(q * 1.7 + wp);
+}
+
+fn cloud_thr(cover: f32) -> f32 {
+    return 0.70 - cover * 0.48;
+}
+
+fn cloud_slab(w: Wx) -> vec2<f32> {
+    var base = mix(1700.0, 650.0, w.strat);
+    var thick = mix(1800.0, 700.0, w.strat);
+    if w.storm > 0.5 {
+        base = 950.0;
+        thick = 4200.0;
+    }
+    if w.fog > 0.5 {
+        base = 220.0;
+        thick = 520.0;
+    }
+    return vec2<f32>(base, thick);
+}
+
+// Volumetric-looking density: 2D coverage map x vertical profile, eroded by 3D-ish detail noise.
+fn cloud_density(p: vec3<f32>, t: f32, w: Wx, slab: vec2<f32>, detail: bool) -> f32 {
+    let h = (p.y - slab.x) / slab.y;
+    if h <= 0.0 || h >= 1.0 {
+        return 0.0;
+    }
+    let thr = cloud_thr(w.cover);
+    let m = cloud_map(p.xz, t);
+    let cov = smoothstep(thr, thr + 0.12, m);
+    let top = mix(clamp((m - thr) * 3.2 + 0.18, 0.12, 1.0), 1.0, w.strat);
+    let prof = smoothstep(0.0, 0.10, h) * (1.0 - smoothstep(top * 0.55, top, h));
+    var d = cov * prof;
+    if detail {
+        let wv = wind_vel(w) * t;
+        let q = (p.xz + wv) * 0.0012 + vec2<f32>(p.y * 0.0007, p.y * 0.0005);
+        let n = noise2d(q) * 0.62 + noise2d(q * 2.7 + vec2<f32>(5.0, 1.0)) * 0.38;
+        d = clamp(d * 1.35 - (1.0 - n) * 0.50 * (0.35 + 0.65 * h), 0.0, 1.0);
+    }
+    return d;
+}
+
+fn hg_phase(mu: f32, g: f32) -> f32 {
+    return (1.0 - g * g) / (4.0 * PI * pow(max(1.0 + g * g - 2.0 * g * mu, 0.02), 1.5));
+}
+
+// Sun radiance reaching the atmosphere's lower layers (reddens toward the horizon)
+fn sun_radiance(sun_y: f32, night: f32) -> vec3<f32> {
+    let path = 1.0 / (max(sun_y, 0.0) + 0.04) - 1.0;
+    let hue = exp(-vec3<f32>(0.030, 0.070, 0.160) * path);
+    let day = smoothstep(-0.06, 0.12, sun_y);
+    return hue * 2.7 * day + vec3<f32>(0.20, 0.27, 0.46) * night * 0.6;
+}
+
+// Ray-march the cloud slab. Returns premultiplied radiance (rgb) and opacity (a); w component of `dist_out`
+// is the distance of the first cloud sample so callers can add aerial perspective.
+fn cloud_march(ro: vec3<f32>, rd: vec3<f32>, sun: vec3<f32>, t: f32, steps: i32, jitter: f32, detail: bool) -> vec4<f32> {
+    let w = wx();
+    let slab = cloud_slab(w);
+    let night = u.env_params.y;
+    if rd.y < 0.002 || ro.y > slab.x + slab.y {
+        return vec4<f32>(0.0);
+    }
+    var t0 = 0.0;
+    var t1 = 0.0;
+    if ro.y < slab.x {
+        t0 = (slab.x - ro.y) / rd.y;
+        t1 = (slab.x + slab.y - ro.y) / rd.y;
+    } else {
+        t0 = 0.0;
+        t1 = (slab.x + slab.y - ro.y) / rd.y;
+    }
+    t1 = min(t1, t0 + 7000.0);
+    if t0 > 70000.0 {
+        return vec4<f32>(0.0);
+    }
+    let dt = (t1 - t0) / f32(steps);
+    let mu = dot(rd, sun);
+    let phase = mix(hg_phase(mu, 0.62) * 4.0 * PI, hg_phase(mu, -0.28) * 4.0 * PI, 0.45) * 0.62;
+    let sun_l = sun_radiance(sun.y, night) * (1.0 - 0.75 * w.dark);
+    // sky-light colour: blue by day, neutral grey under overcast, warm at twilight
+    let tw = clamp(1.0 - abs(sun.y) * 3.0, 0.0, 1.0);
+    let amb_day = mix(vec3<f32>(0.60, 0.72, 0.98), vec3<f32>(0.70, 0.74, 0.82), w.cover * w.strat) * mix(1.0, 0.34, w.dark);
+    let amb = mix(amb_day * smoothstep(-0.12, 0.20, sun.y) * 1.00 + vec3<f32>(0.9, 0.5, 0.35) * tw * 0.10, vec3<f32>(0.022, 0.034, 0.078), night);
+    let lit = lightning(t);
+    let fl = lit.x * step(0.5, w.storm);
+    let sigma = 0.0042 * (1.0 + 0.7 * w.dark);
+    var col = vec3<f32>(0.0);
+    var trans = 1.0;
+    var first = -1.0;
+    let sun_step = sun * 260.0;
+    for (var i = 0; i < steps; i = i + 1) {
+        let ts = t0 + (f32(i) + jitter) * dt;
+        let p = ro + rd * ts;
+        let d = cloud_density(p, t, w, slab, detail);
+        if d > 0.003 {
+            if first < 0.0 { first = ts; }
+            let h = clamp((p.y - slab.x) / slab.y, 0.0, 1.0);
+            // optical depth toward the sun
+            let s1 = cloud_density(p + sun_step * 0.5, t, w, slab, false);
+            let s2 = cloud_density(p + sun_step * 1.6, t, w, slab, false);
+            let od = (s1 * 130.0 + s2 * 420.0 ) * sigma * 2.4;
+            let tsun = max(exp(-od), exp(-od * 0.22) * 0.30);
+            let powder = 1.0 - exp(-d * dt * sigma * 2.0);
+            let sun_term = sun_l * tsun * phase * (0.55 + 0.45 * powder);
+            let amb_term = amb * mix(0.55, 1.15, h) * (1.0 - 0.28 * d) * (mix(0.9, 0.35, w.dark * (1.0 - h)));
+            // lightning lights the inside of the cloud
+            var fl_term = vec3<f32>(0.0);
+            if fl > 0.001 {
+                let az = atan2(rd.x, rd.z);
+                let da = abs(fract((az - lit.y) / 6.2831 + 0.5) - 0.5) * 6.2831;
+                fl_term = vec3<f32>(0.62, 0.68, 1.0) * fl * (2.2 + 7.0 * exp(-da * da * 2.5)) * (0.4 + 0.6 * d);
+            }
+            let tau = d * dt * sigma;
+            let a = 1.0 - exp(-tau);
+            col += trans * (sun_term + amb_term + fl_term) * a;
+            trans *= 1.0 - a;
+            if trans < 0.02 { break; }
+        }
+    }
+    if first < 0.0 {
+        return vec4<f32>(0.0);
+    }
+    return vec4<f32>(col, 1.0 - trans);
 }
 
 fn cloud_shadow_at(wp: vec3<f32>) -> f32 {
@@ -150,12 +335,188 @@ fn cloud_shadow_at(wp: vec3<f32>) -> f32 {
     if s.y < 0.03 {
         return 1.0;
     }
-    let oc = overcast_amount();
-    let k = (2300.0 - wp.y) / max(s.y, 0.14);
+    let w = wx();
+    let slab = cloud_slab(w);
+    let ymid = slab.x + slab.y * 0.35;
+    let k = (ymid - wp.y) / max(s.y, 0.14);
     let cp = wp.xz + s.xz * k;
-    let thr = cloud_cover_threshold(oc);
-    let m = smoothstep(thr, thr + 0.16, cloud_field(cp, u.env_params.x));
-    return 1.0 - m * mix(0.52, 0.32, oc) * smoothstep(0.03, 0.2, s.y);
+    let thr = cloud_thr(w.cover);
+    let m = smoothstep(thr, thr + 0.16, cloud_map(cp, u.env_params.x));
+    return 1.0 - m * mix(0.55, 0.28, w.cover * w.strat) * smoothstep(0.03, 0.2, s.y);
+}
+
+// ---- Precipitation: depth-layered screen-space rain streaks / snow flakes. A layer at metric depth z only shows on
+// surfaces (or sky) farther than z, so near drops pass in front of far geometry and never over close objects. ----
+fn rain_layer(frag: vec2<f32>, z: f32, t: f32, slant: f32, dens: f32, seed: f32) -> f32 {
+    let f = 900.0;
+    let w = 360.0 / z;
+    let len = 1000.0 / z;
+    let h = len * 3.4;
+    var p = frag;
+    p.x -= p.y * slant;
+    p.y -= t * (9.0 * f / z);
+    let cx = floor(p.x / w);
+    let oy = hash21(vec2<f32>(cx, seed)) * h * 11.0;
+    let py = p.y + oy;
+    let cy = floor(py / h);
+    let r = hash22(vec2<f32>(cx, cy) + vec2<f32>(seed * 3.1, seed * 1.7));
+    if r.x > dens {
+        return 0.0;
+    }
+    let lx = p.x - cx * w;
+    let ly = py - cy * h;
+    let xc = (0.15 + 0.7 * r.y) * w;
+    let y0 = hash21(vec2<f32>(cx, cy) * 1.31 + seed) * max(h - len, 1.0);
+    let s = (ly - y0) / len;
+    if s < 0.0 || s > 1.0 {
+        return 0.0;
+    }
+    let th = max(0.8, 11.0 / z);
+    let across = smoothstep(th, 0.0, abs(lx - xc));
+    return across * s * s * (1.0 - 0.6 * s);
+}
+
+fn snow_layer(frag: vec2<f32>, z: f32, t: f32, drift: f32, seed: f32) -> f32 {
+    let w = 340.0 / z;
+    var p = frag;
+    p.y -= t * (1.5 * 900.0 / z);
+    p.x -= t * drift * (900.0 / z);
+    let c = floor(p / w);
+    let r = hash22(c + vec2<f32>(seed * 5.1, seed * 2.3));
+    if r.x > 0.50 {
+        return 0.0;
+    }
+    var ctr = vec2<f32>(0.2 + 0.6 * r.y, 0.2 + 0.6 * hash21(c + seed));
+    ctr.x += sin(t * 1.4 + r.y * 40.0) * 0.14;
+    ctr.y += cos(t * 1.1 + r.x * 33.0) * 0.08;
+    let d = length((fract(p / w) - ctr) * w);
+    let rad = max(1.3, 26.0 / z);
+    return smoothstep(rad, rad * 0.35, d);
+}
+
+fn flash_tint(f: f32) -> vec3<f32> {
+    return vec3<f32>(0.62, 0.68, 1.0) * f;
+}
+
+fn apply_precip(rgb_in: vec3<f32>, frag: vec2<f32>, dist: f32) -> vec3<f32> {
+    let w = wx();
+    if w.precip < 0.01 {
+        return rgb_in;
+    }
+    let t = u.env_params.x;
+    let right = normalize(vec3<f32>(u.view_proj[0].x, u.view_proj[1].x, u.view_proj[2].x));
+    let wv = wind_vel(w);
+    let lat = wv.x * right.x + wv.y * right.z;
+    let fl = lightning_now();
+    let fogc = u.fog_color_density.rgb;
+    var rgb = rgb_in;
+    if w.snow > 0.5 {
+        let drift = clamp(lat * 0.18, -2.0, 2.0);
+        var acc = 0.0;
+        var zs = array<f32, 5>(3.5, 7.0, 14.0, 28.0, 56.0);
+        for (var i = 0; i < 5; i = i + 1) {
+            let z = zs[i];
+            if dist > z {
+                acc += snow_layer(frag, z, t, drift, f32(i) + 1.0) * mix(1.0, 0.65, f32(i) / 4.0) * exp(-z * u.fog_color_density.w * 0.35);
+            }
+        }
+        let flake_col = min(fogc * 2.2 + vec3<f32>(0.10), vec3<f32>(1.25));
+        rgb = mix(rgb, flake_col, clamp(acc * 0.85, 0.0, 0.85));
+    } else {
+        let slant = clamp(lat / 9.0 * 0.9, -0.7, 0.7);
+        var acc = 0.0;
+        var zs = array<f32, 5>(4.5, 9.0, 18.0, 36.0, 72.0);
+        let dens = 0.80 * (0.55 + 0.45 * w.precip);
+        for (var i = 0; i < 5; i = i + 1) {
+            let z = zs[i];
+            if dist > z {
+                acc += rain_layer(frag, z, t, slant, dens, f32(i) + 1.0) * exp(-z * u.fog_color_density.w * 0.5) * mix(0.60, 0.34, f32(i) / 4.0);
+            }
+        }
+        let streak_col = fogc * 1.9 + vec3<f32>(0.04, 0.05, 0.07) + flash_tint(fl) * 3.0;
+        rgb = mix(rgb, streak_col, clamp(acc * w.precip, 0.0, 0.70));
+        // distant rain curtain: faint vertically-streaked sheet that grows with depth
+        if dist > 90.0 {
+            let q = vec2<f32>(frag.x - frag.y * slant, frag.y - t * 60.0) * vec2<f32>(0.9, 0.035);
+            let curtain = fbm4(q) * smoothstep(90.0, 600.0, dist);
+            rgb = mix(rgb, fogc * 1.25, clamp(curtain * 0.30 * w.precip, 0.0, 0.3));
+        }
+    }
+    return rgb;
+}
+
+// Raindrop ripples on standing water: rings expanding from random impact points + a tiny splash crown.
+// xy = normal-space gradient, z = splash brightness
+fn rain_ripples(p: vec2<f32>, t: f32, inten: f32) -> vec3<f32> {
+    let cs = 0.85;
+    let ip = floor(p / cs);
+    var g = vec2<f32>(0.0);
+    var sp = 0.0;
+    for (var j = -1; j <= 1; j = j + 1) {
+        for (var i = -1; i <= 1; i = i + 1) {
+            let c = ip + vec2<f32>(f32(i), f32(j));
+            let r = hash22(c + vec2<f32>(7.0, 2.0));
+            let x = t * (0.6 + 0.6 * r.x) + r.y * 9.0;
+            let cyc = floor(x);
+            let life = x - cyc;
+            let act = step(1.0 - inten * 0.9, hash21(c * 1.37 + cyc * 0.713));
+            let ctr = (c + 0.15 + 0.7 * hash22(c + cyc * 3.1)) * cs;
+            let dv = p - ctr;
+            let d = length(dv);
+            let rr = life * 0.34;
+            let ring = exp(-pow((d - rr) / 0.032, 2.0));
+            let amp = (1.0 - life) * (1.0 - life) * act;
+            let ph = (d - rr) * 62.0;
+            let dh = amp * ring * (-sin(ph) * 62.0 - 2.0 * (d - rr) / (0.032 * 0.032) * cos(ph));
+            g += dv / max(d, 0.001) * dh;
+            sp += act * exp(-d * d / 0.00045) * smoothstep(0.10, 0.0, life);
+        }
+    }
+    return vec3<f32>(g * 0.0035, sp);
+}
+
+// Water droplets and runnels on a vertical glass pane. uv in metres (x along the pane, y up).
+// xy = lens-like normal offset, z = water coverage (0..1)
+fn glass_drops(uv: vec2<f32>, t: f32, inten: f32) -> vec3<f32> {
+    var nrm = vec2<f32>(0.0);
+    var cover = 0.0;
+    // 1) large drops that slide with a trail
+    let cw = 0.24;
+    let ch = 0.34;
+    let id = floor(uv / vec2<f32>(cw, ch));
+    let lp = (uv / vec2<f32>(cw, ch) - id);
+    let r = hash22(id + vec2<f32>(3.0, 8.0));
+    let r2 = hash21(id * 0.77 + 4.0);
+    if r.x < inten * 0.75 {
+        let phase = fract(t * (0.010 + 0.016 * r.y) + r2);
+        let dy = 1.0 - (0.08 + 0.84 * (phase * phase * (3.0 - 2.0 * phase)));
+        let cx = 0.5 + (r.y - 0.5) * 0.45 + sin(uv.y * 40.0 + r2 * 6.0) * 0.012;
+        let rad = (0.040 + 0.045 * r2) ;
+        let dv = (lp - vec2<f32>(cx, dy)) * vec2<f32>(cw, ch);
+        let d = length(dv * vec2<f32>(1.0, 0.82));
+                let body = smoothstep(rad * 0.30, rad * 0.18, d);
+        cover = max(cover, body);
+        nrm += -dv / (rad * 0.30) * body * 0.9;
+        // trail above the drop
+        let above = lp.y - dy;
+        let tr = smoothstep(0.0, 0.03, above) * (1.0 - smoothstep(0.1, 0.9, above))
+            * smoothstep(0.0075, 0.0015, abs(lp.x - cx) * cw);
+        cover = max(cover, tr * 0.55);
+        nrm.x += (lp.x - cx) * cw * 80.0 * tr * 0.3;
+    }
+    // 2) fine beads of water everywhere
+    let fw = 0.055;
+    let fid = floor(uv / fw);
+    let fr = hash22(fid + vec2<f32>(11.0, 5.0));
+    let fd = length((fract(uv / fw) - (0.2 + 0.6 * fr)) * fw);
+    let frad = 0.0045 + 0.0075 * fr.x;
+    let live = step(fr.y, inten * 0.42) * step(0.35, hash21(fid * 1.9));
+    let bead = smoothstep(frad, frad * 0.5, fd) * live;
+    cover = max(cover, bead);
+    nrm += (fract(uv / fw) - (0.2 + 0.6 * fr)) * bead * 3.0;
+    // 3) thin sheet film
+    cover = max(cover, 0.10 * inten);
+    return vec3<f32>(nrm * 0.7, cover);
 }
 
 // ============================= SHADOW PASS =============================
@@ -212,103 +573,138 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     let day = 1.0 - night;
     let sun_dir = normalize(u.sun_dir.xyz);
     let sun_dot = max(dot(dir, sun_dir), 0.0);
-    let twilight = clamp(1.0 - abs(sun_dir.y) * 2.4, 0.0, 1.0);
+    let twilight = clamp(1.0 - abs(sun_dir.y) * 3.0, 0.0, 1.0);
+    let w = wx();
+    let t = u.env_params.x;
+    let fl = select(0.0, lightning(t).x, w.storm > 0.5);
 
     var sky = compute_sky_base(dir, sun_dir, night);
-    let oc = overcast_amount();
-    let fog_sky = u.fog_color_density.xyz;
-    sky = mix(sky, fog_sky * (0.55 + 0.45 * smoothstep(-0.1, 0.5, sun_dir.y)), clamp(u.fog_color_density.w * 280.0, 0.0, 0.76));
 
+    // Twilight: warm glow hugging the horizon toward the sun, pink Belt of Venus on the anti-solar side
+    if twilight > 0.01 {
+        let az_sun = pow(max(dot(normalize(vec3<f32>(dir.x, 0.0, dir.z) + vec3<f32>(1e-4)), normalize(vec3<f32>(sun_dir.x, 0.0, sun_dir.z) + vec3<f32>(1e-4))), 0.0), 3.0);
+        let band = exp(-max(dir.y, 0.0) * 7.0) * twilight * smoothstep(-0.15, 0.05, sun_dir.y);
+        sky += vec3<f32>(1.05, 0.42, 0.14) * band * az_sun * 0.9 * (1.0 - w.cover * 0.6);
+        let anti = pow(max(-dot(normalize(vec3<f32>(dir.x, 0.0, dir.z) + vec3<f32>(1e-4)), normalize(vec3<f32>(sun_dir.x, 0.0, sun_dir.z) + vec3<f32>(1e-4))), 0.0), 2.0);
+        sky += vec3<f32>(0.55, 0.28, 0.40) * smoothstep(0.0, 0.18, dir.y) * (1.0 - smoothstep(0.18, 0.42, dir.y)) * anti * twilight * 0.30 * (1.0 - w.cover);
+    }
+
+    // Weather haze toward the horizon (fog weather: sky dissolves completely)
+    let fog_sky = u.fog_color_density.xyz * (0.55 + 0.45 * smoothstep(-0.1, 0.5, sun_dir.y));
+    let fogw = clamp((u.fog_color_density.w - 2.5e-4) / 9.0e-4, 0.0, 1.0);
+    let haze_top = mix(0.08, 0.80, w.fog);
+    sky = mix(sky, fog_sky, clamp(w.cover * w.strat * 0.55 * (1.0 - 0.7 * w.storm) + fogw * 0.85, 0.0, 0.95) * (1.0 - smoothstep(0.0, mix(0.35, 1.3, w.fog), up) * (1.0 - haze_top)));
+
+    let cloudless = 1.0 - w.cover * 0.95;
     if sun_dir.y > -0.14 {
         // Sun disc with limb darkening, atmospheric-extinction tinted, tight glare + wide aureole
+        let sun_c = sun_radiance(sun_dir.y, night) * 0.37 + u.sun_color.xyz * 0.15;
         let sun_disc = smoothstep(0.99955, 0.99985, sun_dot);
         let sun_glare = pow(sun_dot, 180.0) * 2.2 * day;
         let sun_halo = pow(sun_dot, 38.0) * 0.85 * day;
         let sun_bloom = pow(sun_dot, 6.0) * 0.30 * day;
-        let sun_vis = (1.0 - oc * 0.92) * smoothstep(-0.05, 0.04, sun_dir.y);
-        sky += u.sun_color.xyz * (sun_disc * 14.0 + sun_glare + sun_halo + sun_bloom) * sun_vis;
+        let sun_vis = (1.0 - fogw * 0.9) * smoothstep(-0.05, 0.04, sun_dir.y);
+        sky += sun_c * (sun_disc * 14.0 + sun_glare + sun_halo + sun_bloom) * sun_vis;
     }
 
-    if night > 0.45 && up > 0.02 {
-        let star_vis = smoothstep(0.45, 0.85, night) * (1.0 - oc * 0.9);
+    if night > 0.35 && up > 0.0 {
+        let star_vis = smoothstep(0.35, 0.85, night) * (1.0 - fogw) * (1.0 - w.cover * 0.5);
         let moon_dir = normalize(vec3<f32>(-sun_dir.x, max(-sun_dir.y, 0.28), -sun_dir.z));
         let moon_dot = max(dot(dir, moon_dir), 0.0);
         let moon_disc = smoothstep(0.9995, 0.9998, moon_dot);
-        let moon_halo = pow(moon_dot, 72.0) * 0.36;
+        let moon_halo = pow(moon_dot, 72.0) * 0.36 + pow(moon_dot, 12.0) * 0.05;
         sky += vec3<f32>(0.85, 0.91, 1.0) * (moon_disc * 2.6 + moon_halo) * star_vis;
 
-        let star_uv = dir.xz / (up + 0.35) * 210.0;
-        let star_cell = floor(star_uv);
-        let star_val = hash21(star_cell);
-        if star_val > 0.9945 {
-            let sub = fract(star_uv) - vec2<f32>(0.5);
-            let sd = smoothstep(0.34, 0.0, length(sub));
-            let temp = hash21(star_cell + 9.1);
-            let star_col = mix(vec3<f32>(1.0, 0.82, 0.66), vec3<f32>(0.72, 0.84, 1.0), temp);
-            let twinkle = 0.55 + 0.45 * sin(u.env_params.x * 2.6 + star_val * 95.0);
-            sky += star_col * star_vis * twinkle * sd * smoothstep(0.03, 0.24, up) * 2.2;
+        // Two star populations (faint dense field + sparse bright magnitudes) on a rotating dome
+        let ca = cos(t * 0.004);
+        let sa = sin(t * 0.004);
+        let dr = vec3<f32>(dir.x * ca - dir.z * sa, dir.y, dir.x * sa + dir.z * ca);
+        for (var layer = 0; layer < 2; layer = layer + 1) {
+            let sc = select(340.0, 160.0, layer == 1);
+            let star_uv = dr.xz / (abs(dr.y) + 0.35) * sc + f32(layer) * 31.0;
+            let star_cell = floor(star_uv);
+            let star_val = hash21(star_cell);
+            let thr = select(0.986, 0.9955, layer == 1);
+            if star_val > thr {
+                let sub = fract(star_uv) - vec2<f32>(0.5) + (hash22(star_cell + 4.0) - 0.5) * 0.4;
+                let mag = (star_val - thr) / (1.0 - thr);
+                let sd = smoothstep(0.30 + 0.12 * mag, 0.0, length(sub));
+                let temp = hash21(star_cell + 9.1);
+                let star_col = mix(vec3<f32>(1.0, 0.78, 0.60), vec3<f32>(0.68, 0.82, 1.0), temp);
+                let twinkle = 0.65 + 0.35 * sin(t * 2.6 + star_val * 95.0);
+                sky += star_col * star_vis * twinkle * sd * (0.9 + 2.4 * mag) * smoothstep(0.0, 0.22, up) * select(0.8, 1.6, layer == 1);
+            }
         }
-        // faint Milky Way band
+        // Milky Way band with dust lanes
         let mw_c = dot(dir, normalize(vec3<f32>(0.35, 0.55, 0.75)));
-        let mw = exp(-mw_c * mw_c * 28.0) * (0.5 + 0.8 * fbm4(dir.xz * 7.0 / (up + 0.4)));
-        sky += vec3<f32>(0.10, 0.12, 0.20) * mw * star_vis * smoothstep(0.05, 0.3, up) * 0.55;
+        let mwuv = dir.xz / (up + 0.4);
+        let mw = exp(-mw_c * mw_c * 22.0) * (0.45 + 0.9 * fbm4(mwuv * 6.0)) * (1.0 - 0.5 * smoothstep(0.5, 0.75, fbm4(mwuv * 14.0 + 3.0)));
+        sky += vec3<f32>(0.11, 0.125, 0.20) * mw * star_vis * smoothstep(0.03, 0.3, up) * 0.65;
     }
 
-    // Altitude-plane cumulus: true parallax + perspective compression toward the horizon, with sun-side
-    // optical depth, powder darkening, silver lining and aerial-perspective haze fade.
-    if dir.y > 0.004 {
-        let cam_h = max(u.cam_pos.y, 0.0);
-        let t_pl = max(2300.0 - cam_h, 100.0) / dir.y;
-        let cp = u.cam_pos.xz + dir.xz * t_pl;
-        let thr = cloud_cover_threshold(oc);
-        let base_c = cloud_field(cp, u.env_params.x);
-        let sun_step = sun_dir.xz / max(sun_dir.y, 0.16) * 420.0;
-        let d1 = cloud_field(cp + sun_step * 0.35, u.env_params.x);
-        let d2 = cloud_field(cp + sun_step * 0.9, u.env_params.x);
-        let od = (max(d1 - thr, 0.0) + max(d2 - thr, 0.0)) * 3.6;
-        let beer = exp(-od * 2.4);
-        let powder = 1.0 - exp(-od * 5.0);
-        let direct_trans = clamp(beer * (0.55 + 0.7 * powder) + 0.06, 0.0, 1.0);
-
-        let dens = smoothstep(thr, thr + 0.17, base_c);
-        let thick = smoothstep(thr + 0.02, thr + 0.34, base_c);
-        let horizon_fade = smoothstep(0.004, 0.11, dir.y);
-        let hg = (1.0 - 0.58 * 0.58) / (4.0 * PI * pow(max(1.0 + 0.58 * 0.58 - 2.0 * 0.58 * sun_dot, 0.04), 1.5));
-        let silver = clamp(hg * 0.55, 0.0, 3.0) * (1.0 - thick * 0.75) * day * (1.0 - oc * 0.7);
-        let lit = u.sun_color.rgb * 0.52;
-        let shade = u.ambient_color.rgb * vec3<f32>(1.15, 1.18, 1.32) * 1.35 + lit * 0.05;
-        var cloud_col = mix(shade, lit, direct_trans) + u.sun_color.rgb * silver * 0.32;
-        cloud_col = mix(cloud_col, cloud_col * vec3<f32>(0.55, 0.58, 0.64), oc * (0.45 + 0.45 * thick));
+    // Layered volumetric-looking clouds: ray-marched slab (cumulus / stratus / cumulonimbus by weather), lit by the sun
+    // with self-shadowing, powder darkening and silver lining; drifts with the wind. Sun and stars sit behind it.
+    if dir.y > 0.003 {
+        let jit = interleaved_gradient(in.clip_pos.xy);
+        let cl = cloud_march(vec3<f32>(u.cam_pos.x, max(u.cam_pos.y, 0.0), u.cam_pos.z), dir, sun_dir, t, i32(mix(22.0, 12.0, smoothstep(0.05, 0.4, dir.y))), jit, true);
+        var ccol = cl.rgb;
+        var ca2 = cl.a;
         // aerial perspective: distant cloud decks sink into the horizon haze
-        let haze = compute_sky_base(vec3<f32>(dir.x, 0.02, dir.z), sun_dir, night);
-        cloud_col = mix(cloud_col, haze * 1.05, 1.0 - smoothstep(0.02, 0.32, dir.y));
-        sky = mix(sky, cloud_col, dens * horizon_fade * mix(0.93, 1.0, oc));
+        let haze = compute_sky_base(vec3<f32>(dir.x, 0.02, dir.z), sun_dir, night) * 0.9 + fog_sky * (w.cover * 0.4 + fogw * 0.6);
+        let far_f = 1.0 - smoothstep(0.015, 0.20, dir.y);
+        ccol = mix(ccol, haze * ca2, far_f * 0.85);
+        ca2 = ca2 * (1.0 - far_f * 0.25);
+        sky = sky * (1.0 - ca2) + ccol;
 
-        // High-altitude cirrus streaks
-        let cir_p = (u.cam_pos.xz + dir.xz * (9000.0 / max(dir.y, 0.03))) * 0.00022 + vec2<f32>(u.env_params.x * 0.0012, 0.0);
+        // High cirrus streaks (only in fair weather)
+        let cir_p = (u.cam_pos.xz + dir.xz * (9000.0 / max(dir.y, 0.03))) * 0.00022 + vec2<f32>(t * 0.0012, 0.0);
         let cirrus_n = fbm4(cir_p * vec2<f32>(0.7, 3.2) + vec2<f32>(fbm4(cir_p * 1.3) * 0.8, 0.0));
-        let cirrus_mask = smoothstep(0.52, 0.86, cirrus_n) * smoothstep(0.02, 0.2, dir.y) * 0.42 * (1.0 - oc * 0.8);
-        let cirrus_col = mix(u.sun_color.rgb * 0.46 + shade * 0.3, u.ambient_color.rgb * 0.6, night);
-        sky = mix(sky, cirrus_col, cirrus_mask * (1.0 - dens * 0.8));
+        let cirrus_mask = smoothstep(0.52, 0.86, cirrus_n) * smoothstep(0.02, 0.2, dir.y) * 0.42 * (1.0 - w.cover) * (1.0 - ca2);
+        let cirrus_col = mix(sun_radiance(sun_dir.y, night) * 0.16 + u.ambient_color.rgb * 0.5, u.ambient_color.rgb * 0.6, night);
+        sky = mix(sky, cirrus_col, cirrus_mask);
+    }
+
+    // Lightning: flash illuminates the whole sky, a jagged forked bolt hangs from the cloud deck
+    if fl > 0.001 {
+        sky += vec3<f32>(0.34, 0.38, 0.62) * fl * (0.4 + 0.6 * smoothstep(0.0, 0.5, up)) * 0.9;
+        let lg = lightning(t);
+        if lg.z > 0.01 && dir.y > 0.0 {
+            let az = atan2(dir.x, dir.z);
+            let el = dir.y;
+            let top = 0.42;
+            let k = clamp(el / top, 0.0, 1.0);
+            let wob = (noise2d(vec2<f32>(el * 22.0, lg.y * 3.0)) - 0.5) * 0.10 + (noise2d(vec2<f32>(el * 70.0, lg.y)) - 0.5) * 0.025;
+            let bx = lg.y + wob * k;
+            let da = abs(fract((az - bx) / 6.2831 + 0.5) - 0.5) * 6.2831;
+            let core = exp(-da * da * 90000.0) + 0.4 * exp(-da * 160.0);
+            let fork = exp(-pow((da - 0.02 * (1.0 - k) - (el - 0.15) * 0.15) * 700.0, 2.0)) * step(0.1, el) * step(el, 0.30);
+            sky += vec3<f32>(0.80, 0.86, 1.0) * (core + fork * 0.7) * step(el, top) * lg.z * 5.0;
+        }
     }
 
     // Multi-band Aurora Borealis
     if u.env_params.z > 0.04 && up > 0.05 {
         let auv = dir.xz / (up + 0.20);
-        let swirl = fbm4(auv * 1.8 + vec2<f32>(u.env_params.x * 0.06, 0.0));
-        let wave1 = sin(auv.x * 4.2 + u.env_params.x * 0.42 + swirl * 4.2);
-        let wave2 = sin(auv.x * 7.5 - u.env_params.x * 0.28 + swirl * 2.8);
+        let swirl = fbm4(auv * 1.8 + vec2<f32>(t * 0.06, 0.0));
+        let wave1 = sin(auv.x * 4.2 + t * 0.42 + swirl * 4.2);
+        let wave2 = sin(auv.x * 7.5 - t * 0.28 + swirl * 2.8);
         let curtain = smoothstep(0.24, 0.96, wave1 * 0.7 + wave2 * 0.3)
             * smoothstep(0.05, 0.32, up)
             * (1.0 - smoothstep(0.42, 0.92, up));
         let aur_emerald = vec3<f32>(0.10, 0.96, 0.56);
         let aur_violet = vec3<f32>(0.55, 0.22, 0.98);
         let aur_col = mix(aur_emerald, aur_violet, clamp(swirl * 1.3 - 0.2, 0.0, 1.0));
-        sky += aur_col * curtain * u.env_params.z * 1.35;
+        sky += aur_col * curtain * u.env_params.z * 1.35 * cloudless;
     }
+
+    sky = apply_precip(sky, in.clip_pos.xy, 1.0e9);
 
     // Linear HDR radiance (tone-mapped + bloomed in post.wgsl)
     return vec4<f32>(max(sky, vec3<f32>(0.0)), 1.0);
+}
+
+fn interleaved_gradient(p: vec2<f32>) -> f32 {
+    return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
 }
 
 // ============================= WORLD PASS =============================
@@ -617,9 +1013,11 @@ fn shade_ground(wp: vec3<f32>, dist: f32, base: vec3<f32>, n_in: vec3<f32>, wet:
     nn = normalize(vec3<f32>(nn.x - (gx - g0) * 1.1, nn.y, nn.z - (gz - g0) * 1.1));
 
     // Wet ground darkens and gets glossy
-    let puddle = smoothstep(0.56, 0.74, fbm4(p * 0.019 + vec2<f32>(8.0, 2.0)) + (1.0 - fine_fade) * 0.0) * wet * (1.0 - smoothstep(400.0, 2500.0, dist));
-    col *= 1.0 - 0.30 * wet - 0.25 * puddle;
-    rough = mix(rough * (1.0 - 0.25 * wet), 0.05, puddle);
+    let pnoise = fbm4(p * 0.019 + vec2<f32>(8.0, 2.0)) * 0.75 + noise2d(p * 0.13) * 0.25;
+    let puddle = smoothstep(0.66 - 0.17 * wet, 0.74 - 0.15 * wet, pnoise) * smoothstep(0.25, 0.8, wet) * (1.0 - smoothstep(600.0, 3000.0, dist));
+    col *= 1.0 - 0.34 * wet - 0.30 * puddle;
+    rough = mix(rough * (1.0 - 0.35 * wet), 0.025, puddle);
+    g_puddle = puddle;
 
     o.albedo = col * (0.94 + relief * 0.14 * fine_fade);
     o.rough = rough;
@@ -673,8 +1071,14 @@ fn shade_pavement(wp: vec3<f32>, uv: vec2<f32>, dist: f32, is_runway: bool, laye
         col *= 1.0 - rubber * 0.55;
     }
     rough = 0.80 - oil_gloss * 0.30 - rubber * 0.06;
-    rough = mix(rough, 0.12, wet * 0.8 * (1.0 - rubber * 0.5));
-    col *= 1.0 - 0.32 * wet;
+    // Rain film everywhere plus deeper standing puddles in the low spots (dark water, near-mirror finish)
+    let pn = fbm4(p * 0.05 + vec2<f32>(3.0, 9.0)) * 0.7 + fbm4(p * 0.31) * 0.3;
+    let puddle = smoothstep(0.64 - 0.17 * wet, 0.72 - 0.15 * wet, pn) * smoothstep(0.25, 0.8, wet) * (1.0 - smoothstep(900.0, 3500.0, dist));
+    rough = mix(rough, 0.22, wet * 0.85 * (1.0 - rubber * 0.5));
+    rough = mix(rough, 0.025, puddle);
+    col *= 1.0 - 0.36 * wet;
+    col *= 1.0 - 0.30 * puddle;
+    g_puddle = puddle;
     return vec4<f32>(col, rough);
 }
 
@@ -895,8 +1299,61 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         rough = wsurf.rough;
     }
 
+    // Rain on the tower-cab glazing (pattern mode 8): beads, sliding drops with trails, thin water film
+    var out_alpha = in.base_color_alpha.a;
+    var glass_m = 0.0;
+    let wxv = wx();
+    if pmode == 8 {
+        let rel = in.world_pos.xz - u.cab_light_pos.xz;
+        let uvg = vec2<f32>(atan2(rel.x, -rel.y) * length(rel), in.world_pos.y);
+        let rain_i = (wxv.rain + wxv.storm) * wxv.precip + wxv.fog * 0.25;
+        if rain_i > 0.01 {
+            let gd = glass_drops(uvg, u.env_params.x, rain_i);
+            let tg = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), base_n));
+            n = normalize(n + (tg * gd.x + vec3<f32>(0.0, gd.y, 0.0)) * 0.9);
+            glass_m = gd.z;
+            out_alpha = max(out_alpha, gd.z * 0.50);
+            rough = mix(rough, 0.05, gd.z);
+            glass_amt = max(glass_amt, gd.z * 1.2);
+        }
+    }
+
+    // Wet look on ordinary upward-facing materials (roofs, aprons, vehicles): darker, glossier
+    if pmode == 0 && u.env_params.w > 0.05 && unlit < 0.5 {
+        let wg = u.env_params.w * smoothstep(0.55, 0.9, base_n.y);
+        albedo *= 1.0 - 0.22 * wg;
+        rough = mix(rough, min(rough, 0.30), wg * 0.7);
+    }
+
     // True sRGB-to-Linear Albedo Decode so AgX Filmic Tone Mapping receives accurate physical reflectance
     albedo = pow(max(albedo, vec3<f32>(0.002)), vec3<f32>(2.15));
+
+    let in_cab_early = length(in.world_pos.xz - u.cab_light_pos.xz) < u.cab_light_pos.w * 0.95
+        && in.world_pos.y > u.cab_light_pos.y - 3.1 && in.world_pos.y < u.cab_light_pos.y + 0.85;
+
+    // Snow cover: fresh snow settles on every upward-facing outdoor surface (thinner on plowed pavement)
+    if wxv.snow > 0.5 && pmode != 2 && pmode != 4 && pmode != 8 && glass_amt < 0.1 && out_alpha > 0.9 && unlit < 0.5
+        && !in_cab_early && dot(emissive, vec3<f32>(0.33)) < 0.08 {
+        let sn = smoothstep(0.52, 0.85, base_n.y) * select(0.92, 0.55, pmode == 1) * (1.0 - metal * 0.75)
+            * (0.75 + 0.25 * smoothstep(0.2, 0.6, noise2d(in.world_pos.xz * 0.9)));
+        albedo = mix(albedo, vec3<f32>(0.78, 0.82, 0.90), sn);
+        rough = mix(rough, 0.78, sn);
+        n = normalize(mix(n, base_n, sn * 0.7));
+    }
+
+    // Standing water: flatten the surface, then rain ripples + splash crowns
+    var splash = 0.0;
+    let rip_amt = max(g_puddle, 0.35 * u.env_params.w * select(0.0, 1.0, pmode == 1 || pmode == 2));
+    if g_puddle > 0.02 {
+        n = normalize(mix(n, vec3<f32>(0.0, 1.0, 0.0), clamp(g_puddle * 0.92, 0.0, 1.0)));
+    }
+    if rip_amt > 0.02 && (wxv.rain + wxv.storm) > 0.5 && dist < 80.0 {
+        let rp = rain_ripples(in.world_pos.xz, u.env_params.x, wxv.precip);
+        let rf = rip_amt * (1.0 - smoothstep(30.0, 80.0, dist));
+        n = normalize(n + vec3<f32>(rp.x, 0.0, rp.y) * rf);
+        splash = rp.z * rf;
+    }
+    emissive += u.fog_color_density.rgb * splash * 0.9;
 
     let raw_ndotl = max(dot(n, l), 0.0);
     let shadow = sample_shadow_pcf(in.world_pos, raw_ndotl);
@@ -904,6 +1361,7 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     // Subtle world-space micro-detail modulation on macro materials so close surfaces never look plastic
     let micro = noise2d(in.world_pos.xz * 0.42);
     rough = clamp(rough + (micro - 0.5) * 0.05, 0.03, 0.98);
+    rough = mix(rough, 0.03, g_puddle);
 
     // Grounded Contact Ambient Occlusion (exterior buildings + cab floor/ceiling interior seams)
     let is_vertical_or_elevated = abs(base_n.y) < 0.78 || in.world_pos.y > 0.22;
@@ -948,13 +1406,17 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
 
         // Horizon-mapped IBL: bright atmospheric sky above horizon, rich terrain/apron bounce below
         let refl_dir = reflect(-v, n);
-        let sky_refl = compute_sky_base(refl_dir, l, u.env_params.y);
+        var sky_refl = compute_sky_base(refl_dir, l, u.env_params.y);
+        if (g_puddle > 0.1 || glass_m > 0.1) && refl_dir.y > 0.02 {
+            let cm = cloud_march(vec3<f32>(in.world_pos.x, max(in.world_pos.y, 0.0), in.world_pos.z), refl_dir, l, u.env_params.x, 5, 0.5, false);
+            sky_refl = sky_refl * (1.0 - cm.a) + cm.rgb;
+        }
         let earth_refl = mix(vec3<f32>(0.045, 0.06, 0.075), vec3<f32>(0.015, 0.025, 0.04), u.env_params.y);
         let env_refl = mix(earth_refl, sky_refl, smoothstep(-0.16, 0.08, refl_dir.y));
         let sun_refl_pow = mix(220.0, 14.0, rough);
         let sun_refl = u.sun_color.rgb * pow(max(dot(refl_dir, l), 0.0), sun_refl_pow) * mix(1.25, 0.05, rough);
         let env_vis = pow(1.0 - rough, 1.75) * mix(0.38, 1.0, shadow * 0.5 + 0.5);
-        let ibl_spec = (env_refl + sun_refl) * fresnel * env_vis * total_ao * (0.64 + metal * 0.78) * (1.0 + glass_amt * 3.6);
+        let ibl_spec = (env_refl + sun_refl) * fresnel * env_vis * total_ao * (0.64 + metal * 0.78) * (1.0 + glass_amt * 3.6) * (1.0 + g_puddle * 1.5);
 
         // 3-Layer Control Tower Cab Architectural Lighting (Warm Ceiling Specular + Cyan Console Bounce + Amber Perimeter Floor Wash)
         var cab_diff = vec3<f32>(0.0);
@@ -995,6 +1457,11 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     }
 
     lit_color += emissive;
+    let flash = lightning_now();
+    if flash > 0.001 && unlit < 0.5 && !in_cab_early {
+        lit_color += albedo * vec3<f32>(0.60, 0.66, 1.0) * flash * 2.2 * (0.45 + 0.55 * base_n.y) * ao
+            + vec3<f32>(0.45, 0.5, 0.9) * flash * 0.35 * pow(1.0 - rough, 2.0);
+    }
 
     // Aerial perspective: wavelength-dependent extinction toward the *same* atmosphere model used by the sky,
     // so distant terrain, buildings and the horizon always match. Weather fog layered on top.
@@ -1003,15 +1470,32 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     let height_atten = exp(-max(in.world_pos.y, 0.0) * 0.00055);
     let haze_dir = normalize(vec3<f32>(view_dir.x, clamp(view_dir.y, 0.0, 0.6) * 0.30 + 0.02, view_dir.z));
     let haze_col = compute_sky_base(haze_dir, l, night);
+    lit_color += haze_col * glass_m * 0.35;
     let beta = (vec3<f32>(0.000015, 0.000034, 0.000082) * 1.05 + vec3<f32>(0.000014)) * mix(0.55, 1.0, height_atten);
     let t_atm = exp(-beta * dist);
-    let t_fog = exp(-u.fog_color_density.w * dist * mix(0.45, 1.0, exp(-max(in.world_pos.y, 0.0) * 0.0020)));
+
+    // Height-dependent exponential fog, integrated analytically along the view ray (thick ground fog / rain mist,
+    // thinning with altitude) so looking down from the tower through the layer reads as volumetric.
+    let fogw = clamp((u.fog_color_density.w - 8.0e-4) / 5.0e-4, 0.0, 1.0);
+    let fk = mix(0.0020, 0.0042, fogw);
+    let y0 = max(u.cam_pos.y, 0.0);
+    let y1 = max(in.world_pos.y, 0.0);
+    let dyv = y1 - y0;
+    var havg = exp(-fk * y0);
+    if abs(dyv) > 0.5 {
+        havg = (exp(-fk * y0) - exp(-fk * y1)) / (fk * dyv);
+    }
+    let dens_eff = u.fog_color_density.w * (1.0 + wxv.snow * 1.3 + (wxv.rain + wxv.storm) * 0.35);
+    let t_fog = exp(-dens_eff * dist * mix(0.30, 0.10, fogw) - dens_eff * dist * havg * mix(0.70, 0.90, fogw));
     var lit_fogged = lit_color * t_atm + haze_col * (vec3<f32>(1.0) - t_atm);
-    var out_rgb = mix(u.fog_color_density.rgb, lit_fogged, t_fog);
-    if dist < 28.0 && in.base_color_alpha.a < 0.5 {
+    let sd = max(dot(view_dir, l), 0.0);
+    var fog_rgb = u.fog_color_density.rgb * (1.0 + 0.9 * pow(sd, 6.0) * (0.3 + wxv.fog + wxv.snow * 0.5)) + vec3<f32>(0.45, 0.5, 0.9) * flash * 0.9;
+    var out_rgb = mix(fog_rgb, lit_fogged, t_fog);
+    if dist < 28.0 && out_alpha < 0.5 {
         out_rgb = lit_color;
     }
+    out_rgb = apply_precip(out_rgb, in.clip_pos.xy, dist);
 
     // Linear HDR radiance (bloomed + ACES tone-mapped in post.wgsl)
-    return vec4<f32>(max(out_rgb, vec3<f32>(0.0)), in.base_color_alpha.a);
+    return vec4<f32>(max(out_rgb, vec3<f32>(0.0)), out_alpha);
 }

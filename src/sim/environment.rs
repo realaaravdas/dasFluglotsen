@@ -120,13 +120,20 @@ impl EnvironmentSim {
 
         // Golden sunset / sunrise HDR warmth (16:30 - 19:15)
         let sunset_band = (1.0 - ((sun_elev - 0.12).abs() / 0.26).min(1.0)).max(0.0) * day_t;
-        let weather_dim = match weather {
-            WeatherType::Clear => 1.0,
-            WeatherType::Cloudy => 0.72,
-            WeatherType::Rain | WeatherType::WindShear => 0.52,
-            WeatherType::Fog => 0.58,
-            WeatherType::Snow => 0.68,
-            WeatherType::Thunderstorm => 0.36,
+        // (direct sun dimming, sky-light dimming, desaturation toward neutral grey): under overcast the sun is mostly
+        // diffused (weak shadows, grey light) while the sky light stays comparatively bright.
+        let (sun_dim, amb_dim, grey) = match weather {
+            WeatherType::Clear => (1.0, 1.0, 0.0),
+            WeatherType::Cloudy => (0.58, 0.88, 0.30),
+            WeatherType::Rain => (0.20, 0.80, 0.62),
+            WeatherType::WindShear => (0.46, 0.84, 0.40),
+            WeatherType::Fog => (0.24, 0.84, 0.60),
+            WeatherType::Snow => (0.30, 0.95, 0.55),
+            WeatherType::Thunderstorm => (0.10, 0.58, 0.55),
+        };
+        let desat = |c: [f32; 3], k: f32| {
+            let l = c[0] * 0.30 + c[1] * 0.59 + c[2] * 0.11;
+            [c[0] + (l - c[0]) * k, c[1] + (l - c[1]) * k, c[2] + (l - c[2]) * k]
         };
 
         // True Linear HDR Sun Radiance for AgX Filmic Tone Mapping
@@ -136,17 +143,26 @@ impl EnvironmentSim {
             2.62 - 1.15 * sunset_band,
         ];
         let night_moon = [0.22, 0.30, 0.52];
-        let r = (day_sun[0] * day_t + night_moon[0] * self.night_factor) * weather_dim;
-        let g = (day_sun[1] * day_t + night_moon[1] * self.night_factor) * weather_dim;
-        let b = (day_sun[2] * day_t + night_moon[2] * self.night_factor) * weather_dim;
-        self.sun_color = [r.max(0.08), g.max(0.10), b.max(0.14)];
+        let sun_rgb = desat(
+            [
+                (day_sun[0] * day_t + night_moon[0] * self.night_factor) * sun_dim,
+                (day_sun[1] * day_t + night_moon[1] * self.night_factor) * sun_dim,
+                (day_sun[2] * day_t + night_moon[2] * self.night_factor) * sun_dim,
+            ],
+            grey * day_t,
+        );
+        self.sun_color = [sun_rgb[0].max(0.08), sun_rgb[1].max(0.10), sun_rgb[2].max(0.14)];
 
         let amb_scale = if power_outage { 0.16 } else { 1.0 };
-        self.ambient_color = [
-            (0.10 + 0.28 * day_t + 0.08 * sunset_band) * weather_dim * amb_scale,
-            (0.13 + 0.34 * day_t + 0.02 * sunset_band) * weather_dim * amb_scale,
-            (0.24 + 0.44 * day_t - 0.05 * sunset_band) * weather_dim * amb_scale,
-        ];
+        let amb_rgb = desat(
+            [
+                (0.10 + 0.28 * day_t + 0.08 * sunset_band) * amb_dim * amb_scale,
+                (0.13 + 0.34 * day_t + 0.02 * sunset_band) * amb_dim * amb_scale,
+                (0.24 + 0.44 * day_t - 0.05 * sunset_band) * amb_dim * amb_scale,
+            ],
+            grey * day_t * 0.8,
+        );
+        self.ambient_color = amb_rgb;
 
         self.aurora_strength = if latitude_deg > 60.0 {
             self.night_factor * 0.95

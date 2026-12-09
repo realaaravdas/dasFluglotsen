@@ -957,40 +957,8 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
         push_cutscene_props(batches, ap, &props, time_s, night);
     }
 
-    // 13. Weather Particles (Rain / Snowflakes)
-    if matches!(sim.state.weather, WeatherType::Rain | WeatherType::Thunderstorm | WeatherType::Snow) {
-        let (cam_pos, _, _, _) = sim.tower.camera_world_pose(ap, sim.state.current_tower_idx);
-        let is_snow = sim.state.weather == WeatherType::Snow;
-        let count = if is_snow { 120 } else { 160 };
-        for i in 0..count {
-            let fi = i as f32;
-            let px = cam_pos[0] + ((fi * 73.1).sin() * 55.0);
-            let pz = cam_pos[2] + ((fi * 137.7).cos() * 55.0);
-            let fall_spd = if is_snow { 5.5 } else { 32.0 };
-            let py = cam_pos[1] + 22.0 - ((time_s * fall_spd + fi * 3.7) % 44.0);
-            let scale = if is_snow {
-                Vec3::new(0.28, 0.28, 0.28)
-            } else {
-                Vec3::new(0.06, 1.4, 0.06)
-            };
-            let col = if is_snow { [0.95, 0.97, 1.0] } else { [0.68, 0.80, 0.95] };
-            batches.push(
-                MeshKind::Box,
-                inst(
-                    make_transform(Vec3::new(px, py, pz), 0.0, 0.0, 0.0, scale),
-                    col,
-                    0.55,
-                    col,
-                    0.25,
-                    0.3,
-                    0.0,
-                    0.0,
-                    true,
-                ),
-                true,
-            );
-        }
-    }
+    // 13. Weather particles (rain streaks, snow flakes, splashes, lightning) are rendered per pixel in shader.wgsl
+    // with true depth layering, so no particle geometry is emitted here.
 }
 
 fn push_terminal(batches: &mut SceneBatches, term: &crate::data::airports::TerminalDef, night: f32) {
@@ -3391,7 +3359,7 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
                     0.0,
                     0.02,
                     0.12,
-                    0.0,
+                    8.0, // pattern 8 = rain-beaded cab glazing (see shader.wgsl)
                     true,
                 ),
                 true,

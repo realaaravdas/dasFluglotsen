@@ -3381,7 +3381,9 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
     let origin = Vec3::new(tx, ty, tz);
     let s = r / 9.0;
     let sv = Vec3::new(s, 1.0, s);
-    let edge_r = r * 0.84;
+    let edge_r = (r * 0.84).max(4.4); // same clamp as TowerSim::sync_to_cab_radius
+    let sb = edge_r / 7.56; // bay models are authored at an arc radius of 7.56 m
+    let sbv = Vec3::new(sb, 1.0, sb);
     let pose = Pose::STATIC;
     let put = |b: &mut SceneBatches, name: &str, xf: Mat4| {
         push_model(b, name, xf, None, &pose, night);
@@ -3396,7 +3398,7 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
     };
 
     // --- static shell: floor, walls / knee wall, mullions, ceiling with troffers and the light-gun housing ---
-    put(batches, "tower_floor", make_transform(origin, 0.0, 0.0, 0.0, sv));
+    put(batches, "tower_floor", make_transform(origin + Vec3::new(0.0, 0.03, 0.0), 0.0, 0.0, 0.0, sv));
     put(batches, "tower_shell", make_transform(origin, 0.0, 0.0, 0.0, sv));
 
     // --- glazing: 20 sloped panes (alpha follows the blind tint) ---
@@ -3498,19 +3500,62 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         );
     }
 
-    // --- console bays: horseshoe of workstations from -87 to +87 degrees ---
+    // --- console bays: horseshoe of workstations from -87 to +87 degrees; each position gets its own sign / kit ---
+    const TOP_Y: f32 = 0.745;
     for &bay_deg in &[-87.0_f32, -58.0, -29.0, 0.0, 29.0, 58.0, 87.0] {
         let brad = bay_deg.to_radians();
         let bpos = origin + Vec3::new(brad.sin() * edge_r, 0.0, -brad.cos() * edge_r);
-        let bxf = make_transform(bpos, bay_deg, 0.0, 0.0, sv);
+        let bxf = make_transform(bpos, bay_deg, 0.0, 0.0, sbv);
         if bay_deg.abs() < 65.0 {
             put(batches, "tower_bay", bxf);
             // main STARS display + VCCS touch panel
             screen(batches, bxf * make_transform(Vec3::new(0.0, 1.005, -0.133), 0.0, -10.0, 0.0, Vec3::new(0.77, 0.38, 0.012)), [0.10, 0.26, 0.44], 0.42);
             screen(batches, bxf * make_transform(Vec3::new(-0.82, 0.885, -0.082), -14.0, -24.0, 0.0, Vec3::new(0.30, 0.20, 0.01)), [1.0, 0.72, 0.25], 1.0);
+            let (label, kit) = match bay_deg as i32 {
+                -58 => ("tower_lbl_clearance", 1),
+                -29 => ("tower_lbl_ground", 2),
+                0 => ("tower_lbl_local", 3),
+                29 => ("tower_lbl_tower", 4),
+                _ => ("tower_lbl_fdm", 1),
+            };
+            match kit {
+                1 => put(batches, "tower_printer", bxf * make_transform(Vec3::new(0.98, TOP_Y, -0.1), -10.0, 0.0, 0.0, Vec3::ONE)),
+                2 => {
+                    // ground: ASDE-X surface-movement display
+                    let m2 = bxf * make_transform(Vec3::new(0.98, TOP_Y, -0.08), -12.0, 0.0, 0.0, Vec3::ONE);
+                    put(batches, "tower_mon2", m2);
+                    screen(batches, m2 * make_transform(Vec3::new(0.0, 0.26, -0.013), 0.0, -10.0, 0.0, Vec3::new(0.77, 0.38, 0.012)), [0.10, 0.45, 0.22], 0.6);
+                }
+                3 => {
+                    // local: second, larger radar display
+                    let m2 = bxf * make_transform(Vec3::new(1.12, TOP_Y, -0.06), -14.0, 0.0, 0.0, Vec3::splat(1.3));
+                    put(batches, "tower_mon2", m2);
+                    screen(batches, m2 * make_transform(Vec3::new(0.0, 0.26, -0.013), 0.0, -10.0, 0.0, Vec3::new(0.77, 0.38, 0.012)), [0.08, 0.30, 0.46], 0.5);
+                }
+                _ => {
+                    let m2 = bxf * make_transform(Vec3::new(0.98, TOP_Y, -0.08), -12.0, 0.0, 0.0, Vec3::ONE);
+                    put(batches, "tower_mon2", m2);
+                    screen(batches, m2 * make_transform(Vec3::new(0.0, 0.26, -0.013), 0.0, -10.0, 0.0, Vec3::new(0.77, 0.38, 0.012)), [0.22, 0.40, 0.55], 0.45);
+                }
+            }
+            let lr = edge_r + 0.6 * s;
+            put(batches, label, make_transform(origin + Vec3::new(brad.sin() * lr, 2.72, -brad.cos() * lr), bay_deg, 0.0, 0.0, Vec3::ONE));
         } else {
             put(batches, "tower_bay_wing", bxf);
         }
+    }
+
+    // --- supervisor / flight-data desk (two seats behind it) and the strip-marking island, either side of the aisle ---
+    {
+        let dxf = make_transform(origin + Vec3::new(-3.3 * s, 0.0, -0.9 * s), 12.0, 0.0, 0.0, Vec3::ONE);
+        put(batches, "tower_supdesk", dxf);
+        for &sx in &[-0.62_f32, 0.62] {
+            screen(batches, dxf * make_transform(Vec3::new(sx, 1.108, -0.17), 0.0, -8.0, 0.0, Vec3::new(0.55, 0.31, 0.01)), [0.10, 0.26, 0.44], 0.45);
+            put(batches, "tower_chair", dxf * make_transform(Vec3::new(sx * 0.95, 0.0, 1.05), if sx < 0.0 { 14.0 } else { -20.0 }, 0.0, 0.0, Vec3::ONE));
+        }
+        let sp = origin + Vec3::new(-3.3 * s, 2.72, -0.9 * s);
+        put(batches, "tower_lbl_supv", make_transform(sp, 12.0, 0.0, 0.0, Vec3::ONE));
+        put(batches, "tower_island", make_transform(origin + Vec3::new(3.3 * s, 0.0, -0.9 * s), -12.0, 0.0, 0.0, Vec3::ONE));
     }
 
     // --- task chairs (the centre one follows the seated player's swivel) ---
@@ -3597,6 +3642,14 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
             0.85,
         );
     }
+    for &sg in &[-1.0_f32, 1.0] {
+        screen(
+            batches,
+            make_transform(origin + Vec3::new(sg * 1.955 * s, 1.95, 5.4 * s), -sg * 90.0, 0.0, 0.0, Vec3::new(0.86 * s, 0.50, 0.008)),
+            [0.30, 0.75, 0.45],
+            0.7,
+        );
+    }
     let podxf = make_transform(origin + Vec3::new(2.05, 0.0, r * 0.46 - 1.35), 168.0, 0.0, 0.0, Vec3::ONE);
     put(batches, "tower_podium", podxf);
     screen(batches, podxf * make_transform(Vec3::new(0.0, 1.19, -0.038), 0.0, -32.0, 0.0, Vec3::new(0.46, 0.31, 0.008)), [0.22, 0.72, 1.0], 0.95);
@@ -3656,7 +3709,7 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         let bw = |deg: f32, lx: f32, ly: f32, lz: f32| -> Vec3 {
             let b = deg.to_radians();
             let y = b;
-            origin + Vec3::new(b.sin() * edge_r, 0.0, -b.cos() * edge_r) + Vec3::new(lx * s * y.cos() + lz * s * -y.sin(), ly, lx * s * y.sin() + lz * s * y.cos())
+            origin + Vec3::new(b.sin() * edge_r, 0.0, -b.cos() * edge_r) + Vec3::new(lx * sb * y.cos() + lz * sb * -y.sin(), ly, lx * sb * y.sin() + lz * sb * y.cos())
         };
         put(batches, "tower_binoculars", make_transform(bw(29.0, 1.2, 0.745, 0.12), 29.0 - 12.0, 0.0, 0.0, Vec3::ONE));
         let lg_p = bw(-29.0, -1.2, 0.745, 0.12);
@@ -3683,7 +3736,7 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
             ),
             false,
         );
-        put(batches, "tower_plant", make_transform(origin + Vec3::new(-1.25 * s, 0.745, -edge_r + 0.15), 0.0, 0.0, 0.0, Vec3::ONE));
+        put(batches, "tower_plant", make_transform(origin + Vec3::new(-1.25, 0.745, -edge_r + 0.15), 0.0, 0.0, 0.0, Vec3::ONE));
     }
     batches.push(
         MeshKind::SweptWing,

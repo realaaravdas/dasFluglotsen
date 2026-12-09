@@ -678,6 +678,57 @@ fn shade_pavement(wp: vec3<f32>, uv: vec2<f32>, dist: f32, is_runway: bool, laye
     return vec4<f32>(col, rough);
 }
 
+// Interior mapping: ray-march a box "room" behind a glass pane so curtain walls show lit offices, ceilings, floors and
+// furniture instead of a flat dark mirror. `cell` = rooms per uv unit (x along wall, y per floor), world metres derived
+// from screen-space derivatives. Returns rgb radiance (before glass reflection is added by the PBR path).
+fn interior_room(wp: vec3<f32>, uvc: vec2<f32>, V: vec3<f32>, T: vec3<f32>, B: vec3<f32>, N: vec3<f32>,
+                 cell: vec2<f32>, night: f32, wall_n: vec3<f32>) -> vec3<f32> {
+    let Tn = normalize(T); let Bn = normalize(B);
+    let W = max(length(T) / cell.x, 0.5);
+    let H = max(length(B) / cell.y, 0.5);
+    let D = 7.5;
+    let rc = floor(uvc * cell);
+    let lp = fract(uvc * cell);
+    let id = hash21(rc + vec2<f32>(floor(wp.x * 0.01), floor(wp.z * 0.01)) * 7.0);
+    // ray in room space: x along wall, y downward from ceiling, z into the room
+    let rd = vec3<f32>(dot(V, Tn), dot(V, Bn), dot(V, -wall_n));
+    let ro = vec3<f32>(lp.x * W, lp.y * H, 0.0);
+    let dzc = max(rd.z, 0.02);
+    var tx = 1e9;
+    if rd.x > 1e-4 { tx = (W - ro.x) / rd.x; } else if rd.x < -1e-4 { tx = -ro.x / rd.x; }
+    var ty = 1e9;
+    if rd.y > 1e-4 { ty = (H - ro.y) / rd.y; } else if rd.y < -1e-4 { ty = -ro.y / rd.y; }
+    let tz = D / dzc;
+    let t = min(tz, min(tx, ty));
+    let hp = ro + rd * t;
+    let lit = step(0.30, id);
+    let tint = mix(vec3<f32>(0.80, 0.78, 0.72), vec3<f32>(0.62, 0.70, 0.78), hash21(rc + vec2<f32>(3.0, 9.0)));
+    var col = tint * 0.55;
+    if t == ty && rd.y > 0.0 {
+        // floor: carpet
+        let tile = (floor(hp.x * 0.5) + floor(hp.z * 0.5));
+        col = vec3<f32>(0.24, 0.25, 0.28) * (0.85 + 0.15 * fract(tile * 0.5));
+    } else if t == ty {
+        // ceiling with recessed light panels (these glow at night)
+        let px = abs(fract(hp.x / 2.4 - 0.5) - 0.5) * 2.4;
+        let pz = abs(fract(hp.z / 3.0 - 0.5) - 0.5) * 3.0;
+        let panel = step(px, 0.55) * step(pz, 0.9);
+        col = vec3<f32>(0.80) + panel * vec3<f32>(1.6, 1.5, 1.2) * (0.4 + night * 1.6) * lit;
+    } else if t == tz {
+        // back wall: partitions, a desk line and a door
+        col = tint * 0.62;
+        let yy = hp.y / H;
+        if yy > 0.68 && id > 0.45 { col = vec3<f32>(0.20, 0.16, 0.13); }
+        if hp.x > W * 0.35 && hp.x < W * 0.5 && yy > 0.28 { col = tint * 0.38; }
+    } else {
+        col = tint * 0.50;
+    }
+    let depthfade = exp(-t * 0.045);
+    let day_gain = 0.10 + 0.07 * (1.0 - night);
+    let gain = day_gain + night * 1.05 * lit;
+    return col * gain * depthfade;
+}
+
 @fragment
 fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     let base_n = normalize(in.world_normal);
@@ -692,6 +743,15 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     let tex_sample = textureSample(t_albedo, s_albedo, tiled_uv, layer_idx);
     let pbr_sample = textureSample(t_pbr, s_albedo, tiled_uv, layer_idx);
     let tex_blend = clamp(in.tex_params.w, 0.0, 1.0);
+    // screen-space tangent frame for interior mapping (computed in uniform control flow)
+    let dp1 = dpdx(in.world_pos);
+    let dp2 = dpdy(in.world_pos);
+    let duv1 = dpdx(in.uv);
+    let duv2 = dpdy(in.uv);
+    let det = duv1.x * duv2.y - duv2.x * duv1.y;
+    let idet = select(0.0, 1.0 / det, abs(det) > 1e-12);
+    let frame_T = (dp1 * duv2.y - dp2 * duv1.y) * idet;
+    let frame_B = (dp2 * duv1.x - dp1 * duv2.x) * idet;
 
     // Baked real-world land cover (R forest, G water, B built-up, A farmland); none when half-extent is 0
     let lc_half = u.geo_params.x;
@@ -712,6 +772,7 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     var metal = in.material_params.y;
     let pmode = i32(in.material_params.z + 0.5);
     let unlit = in.material_params.w;
+    var glass_amt = 0.0;
 
     // Layer 3 active windows (mirrored architectural glass by day, warm/cool illuminated offices at dusk/night)
     if layer_idx == 3 && tex_blend > 0.2 {
@@ -724,6 +785,33 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     }
 
     // Layers 11-15: airline livery masks (R primary, G secondary, B grey); emissive.rgb carries the secondary colour
+    // Real glass: reflective pane with a lit, ray-marched interior behind it (layers 3 and 10, pane texels only)
+    if (layer_idx == 3 || layer_idx == 10) && tex_blend > 0.2 && pbr_sample.b < 0.12 && dist < 650.0 && length(frame_T) > 0.01 && length(frame_B) > 0.01 {
+        let night_i = smoothstep(0.25, 0.8, u.env_params.y);
+        let cell = select(vec2<f32>(2.0, 1.0), vec2<f32>(2.0, 2.0), layer_idx == 3);
+        let uvc = in.uv * in.tex_params.yz;
+        var room = interior_room(in.world_pos, uvc, -v, frame_T, frame_B, base_n, cell, night_i, base_n);
+        room *= 1.0 - smoothstep(350.0, 650.0, dist);
+        // per-wall-section glazing type: clear (shows the interior), or tinted solar-control glass (bronze / green / grey-blue)
+        // with a fully reflective, opaque look (no interior modelled behind it)
+        let gsec = hash21(floor(in.world_pos.xz / 36.0) + vec2<f32>(17.0, 5.0));
+        albedo = vec3<f32>(0.012, 0.018, 0.024);
+        glass_amt = 1.0;
+        emissive = room;
+        rough = 0.035;
+        metal = 0.0;
+        if gsec > 0.72 {
+            var tint = vec3<f32>(0.10, 0.075, 0.045);        // bronze
+            if gsec > 0.94 { tint = vec3<f32>(0.03, 0.09, 0.06); }      // green
+            else if gsec > 0.83 { tint = vec3<f32>(0.04, 0.06, 0.09); } // blue-grey
+            albedo = tint;
+            emissive = room * 0.12 + tint * 0.2;
+            glass_amt = 1.8;
+            rough = 0.02;
+            metal = 0.18;
+        }
+    }
+
     if layer_idx >= 11 && layer_idx <= 15 && tex_blend > 0.2 {
         let m = tex_sample.rgb;
         var c = vec3<f32>(0.93, 0.94, 0.95);
@@ -853,7 +941,7 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         let sun_refl_pow = mix(220.0, 14.0, rough);
         let sun_refl = u.sun_color.rgb * pow(max(dot(refl_dir, l), 0.0), sun_refl_pow) * mix(1.25, 0.05, rough);
         let env_vis = pow(1.0 - rough, 1.75) * mix(0.38, 1.0, shadow * 0.5 + 0.5);
-        let ibl_spec = (env_refl + sun_refl) * fresnel * env_vis * total_ao * (0.64 + metal * 0.78);
+        let ibl_spec = (env_refl + sun_refl) * fresnel * env_vis * total_ao * (0.64 + metal * 0.78) * (1.0 + glass_amt * 2.2);
 
         // 3-Layer Control Tower Cab Architectural Lighting (Warm Ceiling Specular + Cyan Console Bounce + Amber Perimeter Floor Wash)
         var cab_diff = vec3<f32>(0.0);

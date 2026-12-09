@@ -453,5 +453,15 @@
  "tower_plant": {},
  "tower_binoculars": {},
  "tower_lightgun": {},
- "tower_controller": {}
+ "tower_controller": {},
+ "tower_mon2": {},
+ "tower_printer": {},
+ "tower_supdesk": {},
+ "tower_island": {},
+ "tower_lbl_ground": {},
+ "tower_lbl_local": {},
+ "tower_lbl_tower": {},
+ "tower_lbl_clearance": {},
+ "tower_lbl_fdm": {},
+ "tower_lbl_supv": {}
 }

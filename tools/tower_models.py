@@ -15,9 +15,9 @@ N_PANE = 20
 E0 = 0.84 * R0          # console arc radius  (7.56)
 
 MATS.update({
-    "carpet_a": ((0.30, 0.32, 0.36, 1), 0.97, 0.0, (0, 0, 0)),
-    "carpet_b": ((0.26, 0.28, 0.32, 1), 0.97, 0.0, (0, 0, 0)),
-    "carpet_c": ((0.34, 0.35, 0.38, 1), 0.97, 0.0, (0, 0, 0)),
+    "carpet_a": ((0.40, 0.42, 0.46, 1), 0.97, 0.0, (0, 0, 0)),
+    "carpet_b": ((0.37, 0.39, 0.43, 1), 0.97, 0.0, (0, 0, 0)),
+    "carpet_c": ((0.43, 0.44, 0.47, 1), 0.97, 0.0, (0, 0, 0)),
     "floor_dark": ((0.05, 0.055, 0.06, 1), 0.9, 0.1, (0, 0, 0)),
     "wall_paint": ((0.74, 0.75, 0.74, 1), 0.8, 0.0, (0, 0, 0)),
     "wall_panel": ((0.46, 0.49, 0.53, 1), 0.55, 0.15, (0, 0, 0)),
@@ -562,6 +562,9 @@ def build_core():
     obox(m, "ink", (1.47 + 0.05, 2.75 + 0.03, cz - 0.053), (0.01, 0.2, 0.003), rz=-70)
     # exit sign + fire alarm sounder
     obox(m, "light_green", (0, 3.12, zf - 0.04), (0.4, 0.13, 0.04))
+    # side-face status boards (screen quads drawn by the renderer at x = +-1.95, z = 5.4, y = 1.95)
+    for sg in (-1, 1):
+        obox(m, "bezel", (sg * (CORE_W / 2 + 0.02), 1.95, 5.4), (0.04, 0.62, 0.96))
     # stair-core hatch to the roof ladder (round access hatch) on the side block
     return m
 
@@ -839,7 +842,154 @@ def build_controller():
     return m
 
 
+# ===============================================================================================================
+#  9. round-3 additions: position label signs, second monitor, FDIO printer, supervisor desk, strip island
+# ===============================================================================================================
+FONT = {
+    "A": "01110 10001 10001 11111 10001 10001 10001", "C": "01110 10001 10000 10000 10000 10001 01110",
+    "D": "11110 10001 10001 10001 10001 10001 11110", "E": "11111 10000 10000 11110 10000 10000 11111",
+    "F": "11111 10000 10000 11110 10000 10000 10000", "G": "01110 10001 10000 10111 10001 10001 01111",
+    "L": "10000 10000 10000 10000 10000 10000 11111", "M": "10001 11011 10101 10101 10001 10001 10001",
+    "N": "10001 11001 10101 10011 10001 10001 10001", "O": "01110 10001 10001 10001 10001 10001 01110",
+    "P": "11110 10001 10001 11110 10000 10000 10000", "R": "11110 10001 10001 11110 10100 10010 10001",
+    "S": "01111 10000 10000 01110 00001 00001 11110", "T": "11111 00100 00100 00100 00100 00100 00100",
+    "U": "10001 10001 10001 10001 10001 10001 01110", "V": "10001 10001 10001 10001 10001 01010 00100",
+    "W": "10001 10001 10001 10101 10101 11011 10001",
+}
+
+
+def build_label(word):
+    """Hanging position sign (dark plate + amber block letters), readable from +Z, origin at the plate centre."""
+    m = Model("tower_lbl_" + word.lower())
+    p = 0.027
+    wpx = len(word) * 6 - 1
+    w = wpx * p + 0.16
+    obox(m, "trim_dark", (0, 0, 0), (w, 0.27, 0.035))
+    obox(m, "alu", (0, 0.135, 0), (w, 0.01, 0.04))
+    obox(m, "alu", (0, -0.135, 0), (w, 0.01, 0.04))
+    x0 = -wpx * p / 2
+    for li, ch in enumerate(word):
+        rows = FONT[ch].split()
+        for ry, row in enumerate(rows):
+            c = 0
+            while c < 5:
+                if row[c] == "1":
+                    c2 = c
+                    while c2 + 1 < 5 and row[c2 + 1] == "1":
+                        c2 += 1
+                    n = c2 - c + 1
+                    cx = x0 + (li * 6 + c + (n - 1) / 2 + 0.5) * p
+                    obox(m, "light_amber", (cx, (3 - ry) * p - 0.0, 0.021), (n * p * 0.94, p * 0.94, 0.008))
+                    c = c2 + 1
+                else:
+                    c += 1
+    for sg in (-1, 1):
+        tube(m, "steel", (sg * (w / 2 - 0.1), 0.14, 0), (sg * (w / 2 - 0.1), 0.62, 0), 0.008, seg=5)
+    return m
+
+
+def build_mon2():
+    """Second (or larger) display on a desk stand. Origin on the desk, face +Z. Screen quad: (0,.26,-.013) pitch -10, 0.77 x 0.38."""
+    m = Model("tower_mon2")
+    pit = -10.0
+    obox(m, "bezel", (0, 0.245, -0.04), (0.84, 0.46, 0.034), rx=pit)
+    obox(m, "monitor_shell", (0, 0.24, -0.087), (0.78, 0.40, 0.06), rx=pit)
+    obox(m, "monitor_shell", (0, 0.24, -0.13), (0.3, 0.18, 0.03), rx=pit)
+    obox(m, "alu", (0, 0.03, -0.04), (0.84, 0.025, 0.037), rx=pit) if False else None
+    obox(m, "alu", (0, 0.03, -0.045), (0.84, 0.025, 0.037), rx=pit)
+    tube(m, "alu", (0, 0.0, -0.18), (0, 0.2, -0.17), 0.02, seg=8)
+    obox(m, "alu", (0, 0.006, -0.12), (0.26, 0.012, 0.24))
+    m.box("light_green", (0.38, 0.03, -0.02), (0.012, 0.008, 0.004))
+    return m
+
+
+def build_printer():
+    """ATIS / FDIO strip printer on a desk. Origin on the desk, face +Z."""
+    m = Model("tower_printer")
+    obox(m, "cream", (0, 0.1, 0), (0.46, 0.2, 0.36))
+    obox(m, "cream", (0, 0.205, -0.02), (0.44, 0.02, 0.3))
+    obox(m, "ink", (0, 0.1, 0.182), (0.34, 0.035, 0.01))
+    obox(m, "strip_white", (0, 0.04, 0.24), (0.3, 0.012, 0.14), rx=-10)
+    obox(m, "strip_white", (0.0, 0.24, -0.1), (0.3, 0.12, 0.004), rx=-40)
+    obox(m, "strip_white", (0.0, 0.262, 0.07), (0.3, 0.004, 0.3), rx=-18)
+    obox(m, "ink", (-0.14, 0.16, 0.183), (0.1, 0.05, 0.004))
+    obox(m, "light_cyan", (-0.14, 0.16, 0.186), (0.09, 0.04, 0.002))
+    obox(m, "light_green", (0.16, 0.16, 0.184), (0.022, 0.012, 0.004))
+    return m
+
+
+def build_supdesk():
+    """Supervisor / flight-data desk 2.6 x 0.9, two displays, phones, strip tray. Operator side +Z, origin on the floor."""
+    m = Model("tower_supdesk")
+    T = 0.74
+    for sg in (-1, 1):
+        rbody(m, "console_body", sg * 1.3 - 0.4 if sg < 0 else sg * 1.3 - 0.4 + 0.0, sg * 1.3 + 0.0 if sg < 0 else sg * 1.3 + 0.4, 0.08, T - 0.02, -0.42, 0.42, e=12, ch=0.015) if False else None
+    rbody(m, "console_body", -1.28, -0.88, 0.08, T - 0.02, -0.42, 0.42, e=12, ch=0.015)
+    rbody(m, "console_body", 0.88, 1.28, 0.08, T - 0.02, -0.42, 0.42, e=12, ch=0.015)
+    rbody(m, "console_body", -0.88, 0.88, 0.3, T - 0.02, -0.4, -0.3, e=12, ch=0.01)       # modesty panel
+    obox(m, "console_kick", (-1.08, 0.04, 0.0), (0.42, 0.08, 0.8))
+    obox(m, "console_kick", (1.08, 0.04, 0.0), (0.42, 0.08, 0.8))
+    obox(m, "console_top", (0, T, 0.0), (2.62, 0.04, 0.92))
+    obox(m, "alu", (0, T, 0.466), (2.62, 0.044, 0.012))
+    for sg in (-1, 1):
+        obox(m, "console_kick", (sg * 1.08, 0.42, 0.424), (0.36, 0.6, 0.006))
+        obox(m, "alu", (sg * 0.95, 0.5, 0.43), (0.02, 0.2, 0.02))
+    for sx in (-0.62, 0.62):
+        pit = -8.0
+        obox(m, "bezel", (sx, 1.1, -0.19), (0.62, 0.38, 0.03), rx=pit)
+        obox(m, "monitor_shell", (sx, 1.1, -0.235), (0.57, 0.33, 0.05), rx=pit)
+        obox(m, "alu", (sx, 0.9, -0.19), (0.62, 0.02, 0.03), rx=pit)
+        tube(m, "alu", (sx, T + 0.02, -0.34), (sx, 1.0, -0.34), 0.02, seg=8)
+        tube(m, "alu", (sx, 1.0, -0.34), (sx, 1.04, -0.24), 0.015, seg=6)
+        obox(m, "keyboard", (sx, T + 0.02, 0.2), (0.44, 0.024, 0.16), rx=4)
+        obox(m, "keyboard", (sx + 0.34, T + 0.02, 0.2), (0.12, 0.02, 0.1))
+        obox(m, "ink", (sx + 0.34, T + 0.04, 0.2), (0.05, 0.02, 0.05))
+    # phone console, strip tray, headset, papers, lamp
+    obox(m, "console_kick", (0.0, T + 0.05, -0.05), (0.34, 0.08, 0.26), rx=-12)
+    for i in range(8):
+        obox(m, "light_green" if i % 2 else "light_amber", (-0.12 + (i % 4) * 0.08, T + 0.095, -0.1 + (i // 4) * 0.07), (0.03, 0.01, 0.03), rx=-12)
+    obox(m, "red_gloss", (0.3, T + 0.05, 0.1), (0.18, 0.07, 0.16))
+    obox(m, "red_gloss", (0.3, T + 0.1, 0.1), (0.16, 0.03, 0.05))
+    obox(m, "strip_white", (-0.3, T + 0.03, 0.05), (0.22, 0.02, 0.3))
+    obox(m, "strip_blue", (-0.3, T + 0.045, 0.04), (0.1, 0.004, 0.2))
+    obox(m, "strip_yellow", (-0.97, T + 0.03, 0.18), (0.2, 0.02, 0.28), ry=10)
+    obox(m, "strip_white", (0.95, T + 0.025, 0.12), (0.2, 0.012, 0.28), ry=-8)
+    tube(m, "steel", (1.15, T, -0.3), (1.15, T + 0.28, -0.22), 0.01, seg=6)
+    obox(m, "paint_black", (1.12, T + 0.3, -0.18), (0.16, 0.03, 0.04), ry=20)
+    for k in range(3):
+        m.cyl("ceramic", (-1.12 + k * 0.0, T + 0.02, -0.25), (-1.12, T + 0.1, -0.25), 0.035, seg=10) if k == 0 else None
+    return m
+
+
+def build_island():
+    """Strip marking / reference island, 1.9 x 0.7 x 1.0, operator side +Z (sloped strip racks both sides)."""
+    m = Model("tower_island")
+    rbody(m, "console_body", -0.92, 0.92, 0.06, 0.88, -0.32, 0.32, e=12, ch=0.015)
+    obox(m, "console_kick", (0, 0.03, 0), (1.8, 0.06, 0.6))
+    obox(m, "console_top", (0, 0.9, 0.0), (1.96, 0.04, 0.72))
+    for k in range(4):
+        obox(m, "trim_dark", (-0.66 + k * 0.44, 0.45, 0.322), (0.006, 0.72, 0.004))
+        obox(m, "alu", (-0.52 + k * 0.44, 0.7, 0.332), (0.02, 0.12, 0.02))
+    # sloped rack of flight-strip holders along the back edge + pen tray + reference binders
+    obox(m, "console_kick", (0, 1.03, -0.2), (1.8, 0.04, 0.26), rx=-35)
+    for k in range(9):
+        c = ("strip_white", "strip_blue", "strip_pink", "strip_yellow")[k % 4]
+        obox(m, c, (-0.8 + k * 0.2, 1.045, -0.185), (0.16, 0.012, 0.22), rx=-35)
+    obox(m, "alu", (0, 0.955, 0.2), (1.8, 0.012, 0.1))
+    for k in range(5):
+        obox(m, ("red_gloss", "jug_blue", "cream", "wall_panel", "strip_yellow")[k], (-0.7 + k * 0.1, 1.0, 0.26), (0.07, 0.2, 0.2) if False else (0.07, 0.16, 0.2))
+    obox(m, "ink", (0.5, 0.925, 0.14), (0.16, 0.012, 0.08))
+    for k in range(3):
+        tube(m, "ink", (0.45 + k * 0.05, 0.93, 0.14), (0.46 + k * 0.05, 0.97, 0.15), 0.004, seg=4)
+    # marking lamp bar over the island
+    obox(m, "alu", (0, 1.52, -0.28), (1.7, 0.03, 0.05))
+    obox(m, "light_panel", (0, 1.5, -0.24), (1.6, 0.012, 0.1))
+    for sx in (-0.85, 0.85):
+        tube(m, "steel", (sx, 0.9, -0.28), (sx, 1.52, -0.28), 0.012, seg=6)
+    return m
+
+
 def build_all():
     return [build_floor(), build_shell(), build_pod(), build_bay(), build_bay_wing(), build_chair(), build_core(), build_elev_door(),
             build_rack(), build_bench(), build_pillar(), build_podium(), build_coffee(), build_plant(), build_binoculars(),
-            build_lightgun(), build_controller()]
+            build_lightgun(), build_controller(), build_mon2(), build_printer(), build_supdesk(), build_island()] + [build_label(w) for w in ("GROUND", "LOCAL", "TOWER", "CLEARANCE", "FDM", "SUPV")]

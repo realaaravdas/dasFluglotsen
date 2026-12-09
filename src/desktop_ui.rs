@@ -144,8 +144,9 @@ pub fn draw_desktop_ui(
     let snap = sim.ui_snapshot_with_aspect(aspect);
 
     // 1. Top OS X Yosemite Frosted Menu Bar
+    let menubar_h = if snap.mode == GameMode::Landing { 0.0 } else { 28.0 };
     egui::Panel::top("yosemite_menubar")
-        .exact_size(28.0)
+        .exact_size(menubar_h)
         .frame(
             egui::Frame::NONE
                 .fill(Color32::from_rgba_unmultiplied(248, 251, 255, 205))
@@ -153,6 +154,9 @@ pub fn draw_desktop_ui(
                 .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(15, 23, 42, 42))),
         )
         .show(root_ui, |ui| {
+            if menubar_h == 0.0 {
+                return;
+            }
             ui.horizontal_centered(|ui| {
                 ui.label(RichText::new("✈ dasFluglotsen").strong().size(13.0));
                 ui.label(
@@ -431,35 +435,144 @@ pub fn draw_desktop_ui(
     }
 }
 
+fn tracked(s: &str) -> String {
+    s.chars().map(|c| c.to_string()).collect::<Vec<_>>().join("\u{200A}")
+}
+
+fn dark_visuals() -> egui::Visuals {
+    let mut v = egui::Visuals::dark();
+    let amber = Color32::from_rgb(255, 176, 32);
+    v.panel_fill = Color32::TRANSPARENT;
+    v.window_fill = Color32::from_rgba_unmultiplied(10, 14, 22, 215);
+    v.selection.bg_fill = Color32::from_rgba_unmultiplied(255, 176, 32, 60);
+    v.selection.stroke = Stroke::new(1.0, amber);
+    v.widgets.inactive.weak_bg_fill = Color32::from_rgba_unmultiplied(255, 255, 255, 14);
+    v.widgets.inactive.bg_fill = Color32::from_rgba_unmultiplied(255, 255, 255, 18);
+    v.widgets.hovered.weak_bg_fill = Color32::from_rgba_unmultiplied(255, 176, 32, 40);
+    v.widgets.hovered.bg_fill = Color32::from_rgba_unmultiplied(255, 176, 32, 50);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0, amber);
+    v.widgets.active.bg_fill = amber;
+    v.widgets.active.weak_bg_fill = amber;
+    v.widgets.inactive.corner_radius = CornerRadius::same(2);
+    v.widgets.hovered.corner_radius = CornerRadius::same(2);
+    v.widgets.active.corner_radius = CornerRadius::same(2);
+    v
+}
+
+fn cta_button(text: &str) -> egui::Button<'static> {
+    egui::Button::new(RichText::new(tracked(&text.to_uppercase())).color(Color32::from_rgb(14, 16, 22)).strong().size(14.0))
+        .fill(Color32::from_rgb(255, 176, 32))
+        .stroke(Stroke::NONE)
+        .corner_radius(CornerRadius::same(2))
+}
+
+fn menu_item(ui: &mut egui::Ui, title: &str, sub: &str, selected: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(330.0, 62.0), egui::Sense::click());
+    let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered() || selected, 0.12);
+    let amber = Color32::from_rgb(255, 176, 32);
+    let p = ui.painter();
+    if t > 0.0 {
+        let a = (t * 34.0) as u8;
+        p.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(255, 255, 255, a));
+        p.rect_filled(egui::Rect::from_min_size(rect.min, Vec2::new(3.0, rect.height())), 0.0, amber.gamma_multiply(t.max(if selected { 1.0 } else { 0.0 })));
+    }
+    let x = rect.min.x + 18.0 + t * 6.0;
+    let col = if selected || resp.hovered() { Color32::WHITE } else { Color32::from_rgb(190, 198, 212) };
+    p.text(egui::pos2(x, rect.min.y + 22.0), egui::Align2::LEFT_CENTER, tracked(&title.to_uppercase()), egui::FontId::proportional(20.0), col);
+    p.text(egui::pos2(x, rect.min.y + 45.0), egui::Align2::LEFT_CENTER, sub, egui::FontId::proportional(12.0), Color32::from_rgb(130, 140, 158));
+    resp
+}
+
 fn draw_landing_window(
     ctx: &egui::Context,
     sim: &mut Simulation,
     ui_state: &mut DesktopUiState,
     load_disk_fn: &mut dyn FnMut(&mut Simulation) -> Result<(), String>,
 ) {
-    egui::Window::new("dasFluglotsen — Tower Career")
-        .collapsible(false)
-        .resizable(false)
-        .fixed_size(Vec2::new(470.0, 600.0))
-        .anchor(egui::Align2::LEFT_CENTER, Vec2::new(22.0, 14.0))
-        .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.heading("dasFluglotsen");
-                    ui.label(
-                        RichText::new("Desktop GPU Edition • 28 real airports")
-                            .color(Color32::from_rgb(60, 68, 84))
-                            .size(12.0),
-                    );
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.selectable_value(&mut ui_state.landing_tab, LandingTab::Load, "Load");
-                    ui.selectable_value(&mut ui_state.landing_tab, LandingTab::Freeform, "Freeform");
-                    ui.selectable_value(&mut ui_state.landing_tab, LandingTab::Story, "Story");
-                });
-            });
-            ui.separator();
+    let screen = ctx.content_rect();
+    let amber = Color32::from_rgb(255, 176, 32);
+    // cinematic vignette: dark on the left where the menu sits, soft top/bottom bars
+    {
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("menu_vignette")));
+        let mut mesh = egui::Mesh::default();
+        let (l, r, t, b) = (screen.min.x, screen.min.x + screen.width() * 0.62, screen.min.y, screen.max.y);
+        let c0 = Color32::from_rgba_unmultiplied(4, 7, 12, 235);
+        let c1 = Color32::from_rgba_unmultiplied(4, 7, 12, 0);
+        for (x, y, c) in [(l, t, c0), (r, t, c1), (r, b, c1), (l, b, c0)] {
+            mesh.colored_vertex(egui::pos2(x, y), c);
+        }
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+        painter.add(mesh);
+        let h = 90.0;
+        for (y0, y1, a0, a1) in [(t, t + h, 200u8, 0u8), (b - h, b, 0u8, 210u8)] {
+            let mut m = egui::Mesh::default();
+            for (y, a) in [(y0, a0), (y0, a0), (y1, a1), (y1, a1)] {
+                let _ = (y, a);
+            }
+            m.colored_vertex(egui::pos2(l, y0), Color32::from_rgba_unmultiplied(3, 5, 9, a0));
+            m.colored_vertex(egui::pos2(screen.max.x, y0), Color32::from_rgba_unmultiplied(3, 5, 9, a0));
+            m.colored_vertex(egui::pos2(screen.max.x, y1), Color32::from_rgba_unmultiplied(3, 5, 9, a1));
+            m.colored_vertex(egui::pos2(l, y1), Color32::from_rgba_unmultiplied(3, 5, 9, a1));
+            m.add_triangle(0, 1, 2);
+            m.add_triangle(0, 2, 3);
+            painter.add(m);
+        }
+        painter.text(
+            egui::pos2(screen.min.x + 40.0, screen.max.y - 26.0),
+            egui::Align2::LEFT_CENTER,
+            "v0.7  \u{2022}  28 REAL AIRPORTS  \u{2022}  MAP DATA \u{00A9} OPENSTREETMAP CONTRIBUTORS",
+            egui::FontId::proportional(11.0),
+            Color32::from_rgb(120, 130, 148),
+        );
+    }
 
+    // wordmark + menu column
+    egui::Area::new(egui::Id::new("menu_column"))
+        .anchor(egui::Align2::LEFT_CENTER, Vec2::new(56.0, -30.0))
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            *ui.visuals_mut() = dark_visuals();
+            ui.set_width(340.0);
+            ui.label(RichText::new(tracked("ATC CAREER SIMULATOR")).color(amber).size(11.0).strong());
+            ui.add_space(4.0);
+            ui.label(RichText::new("DAS").color(Color32::WHITE).size(30.0).strong());
+            ui.add(egui::Label::new(RichText::new("FLUGLOTSEN").color(Color32::WHITE).size(44.0).strong()).extend());
+            let (r, _) = ui.allocate_exact_size(Vec2::new(330.0, 3.0), egui::Sense::hover());
+            ui.painter().rect_filled(egui::Rect::from_min_size(r.min, Vec2::new(96.0, 3.0)), 0.0, amber);
+            ui.add_space(22.0);
+            for (tab, title, sub) in [
+                (LandingTab::Story, "Career Story", "Seven chapters, Lapland to Atlanta"),
+                (LandingTab::Freeform, "Free Shift", "Pick any airport on the globe"),
+                (LandingTab::Load, "Load Game", "Resume a save or import a code"),
+            ] {
+                if menu_item(ui, title, sub, ui_state.landing_tab == tab).clicked() {
+                    ui_state.landing_tab = tab;
+                }
+            }
+        });
+
+    // detail panel
+    egui::Area::new(egui::Id::new("menu_detail"))
+        .anchor(egui::Align2::LEFT_CENTER, Vec2::new(430.0, -30.0))
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            *ui.visuals_mut() = dark_visuals();
+            egui::Frame::NONE
+                .fill(Color32::from_rgba_unmultiplied(8, 12, 20, 205))
+                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 28)))
+                .inner_margin(egui::Margin::same(20))
+                .corner_radius(CornerRadius::same(3))
+                .show(ui, |ui| {
+                    ui.set_width(450.0);
+                    ui.set_min_height(430.0);
+                    let heading = match ui_state.landing_tab {
+                        LandingTab::Story => "CAREER STORY",
+                        LandingTab::Freeform => "FREE SHIFT",
+                        LandingTab::Load => "LOAD GAME",
+                    };
+                    ui.label(RichText::new(tracked(heading)).color(amber).size(13.0).strong());
+                    ui.add_space(8.0);
             match ui_state.landing_tab {
                 LandingTab::Story => {
                     egui::Frame::group(ui.style()).show(ui, |ui| {
@@ -471,7 +584,7 @@ fn draw_landing_window(
                                     "Begin in Arctic Lapland (ESUP Pajala) beneath the Aurora Borealis, advance through San Diego, Geneva, San Francisco's simultaneous landings, Kai Tak's Kowloon approach, London Heathrow, and finish in Atlanta!",
                                 );
                             });
-                            if ui.add_sized([130.0, 40.0], aqua_primary_button("▶ Start Story")).clicked() {
+                            if ui.add_sized([180.0, 44.0], cta_button("Start Story")).clicked() {
                                 sim.start_story();
                             }
                         });
@@ -520,7 +633,7 @@ fn draw_landing_window(
                             ui.set_width(430.0);
                             airport_card(ui, ap);
                             ui.add_space(4.0);
-                            if ui.add_enabled(ui_state.globe.fly.is_none(), aqua_primary_button(format!("✈ Fly to {}", ap.icao))).clicked() {
+                            if ui.add_enabled(ui_state.globe.fly.is_none(), cta_button(&format!("Fly to {}", ap.icao))).clicked() {
                                 ui_state.globe_launch = Some((ap.icao.to_string(), true));
                                 ui_state.selected_freeform_icao = ap.icao.to_string();
                                 ui_state.globe.start_fly(ap.icao);
@@ -558,7 +671,7 @@ fn draw_landing_window(
                 }
                 LandingTab::Load => {
                     ui.horizontal(|ui| {
-                        if ui.add(aqua_primary_button("Resume Local Disk Save")).clicked() {
+                        if ui.add(cta_button("Resume Local Disk Save")).clicked() {
                             match load_disk_fn(sim) {
                                 Ok(()) => ui_state.status_msg = "Loaded local desktop save!".to_string(),
                                 Err(e) => ui_state.status_msg = e,
@@ -586,6 +699,7 @@ fn draw_landing_window(
                     }
                 }
             }
+                });
         });
 }
 

@@ -646,7 +646,7 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     // with self-shadowing, powder darkening and silver lining; drifts with the wind. Sun and stars sit behind it.
     if dir.y > 0.003 {
         let jit = interleaved_gradient(in.clip_pos.xy);
-        let cl = cloud_march(vec3<f32>(u.cam_pos.x, max(u.cam_pos.y, 0.0), u.cam_pos.z), dir, sun_dir, t, i32(mix(22.0, 12.0, smoothstep(0.05, 0.4, dir.y))), jit, true);
+        let cl = cloud_march(vec3<f32>(u.cam_pos.x, max(u.cam_pos.y, 0.0), u.cam_pos.z), dir, sun_dir, t, i32(mix(40.0, 24.0, smoothstep(0.05, 0.4, dir.y))), jit, true);
         var ccol = cl.rgb;
         var ca2 = cl.a;
         // aerial perspective: distant cloud decks sink into the horizon haze

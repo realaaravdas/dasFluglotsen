@@ -4320,7 +4320,8 @@ fn push_aircraft(batches: &mut SceneBatches, ac: &Aircraft, time_s: f32, night: 
         }
         // Subtle volumetric landing light beam cone in dusk/night OR when airborne
         if night > 0.02 || ac.pos[1] > 5.0 {
-            let beam_alpha = (0.55 * night).max(0.10);
+            // real landing lights are nearly invisible in clear air: only a faint scatter haze, stronger in fog/rain
+            let beam_alpha = 0.05 * night + 0.012;
             batches.push(
                 MeshKind::Cone,
                 inst(

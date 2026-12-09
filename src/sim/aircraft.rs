@@ -69,6 +69,16 @@ pub struct Aircraft {
     pub needs_deice: bool,
 
     pub turnaround_timer_s: f32,
+    #[serde(default)]
+    pub taxi_cleared: bool,
+    #[serde(default)]
+    pub pushback_cleared: bool,
+    #[serde(default)]
+    pub wait_s: f32,
+    #[serde(default)]
+    pub nag_s: f32,
+    #[serde(default)]
+    pub go_arounds: u32,
     pub turnaround_total_s: f32,
     pub emergency: EmergencyKind,
     pub squawk: u16,
@@ -283,6 +293,11 @@ pub fn spawn_aircraft<R: Rng>(
             deiced: false,
             needs_deice: false,
             turnaround_timer_s: 0.0,
+            taxi_cleared: false,
+            pushback_cleared: false,
+            wait_s: 0.0,
+            nag_s: 0.0,
+            go_arounds: 0,
             turnaround_total_s: 28.0,
             emergency: EmergencyKind::None,
             squawk,
@@ -332,6 +347,11 @@ pub fn spawn_aircraft<R: Rng>(
             deiced: false,
             needs_deice: false,
             turnaround_timer_s: rng.gen_range(8.0..18.0),
+            taxi_cleared: false,
+            pushback_cleared: false,
+            wait_s: 0.0,
+            nag_s: 0.0,
+            go_arounds: 0,
             turnaround_total_s: 24.0,
             emergency: EmergencyKind::None,
             squawk,

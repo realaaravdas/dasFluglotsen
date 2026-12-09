@@ -23,6 +23,7 @@ pub enum AtcAppTab {
     Atis,
     Upgrades,
     Comms,
+    Log,
     Save,
 }
 
@@ -880,7 +881,11 @@ fn draw_tower_hud(
                             if sel.emergency != EmergencyKind::None && ui.add(aqua_danger_button("Emergency Priority")).clicked() {
                                 let _ = sim.issue_command(AtcCommand::GrantEmergencyPriority { aircraft_id: sel.id });
                             }
-                            if ui.button("Track in 3D").clicked() {
+                            if sim.tower.tracking_ac == Some(sel.id) {
+                                if ui.button("Stop tracking").clicked() {
+                                    sim.stop_tracking();
+                                }
+                            } else if ui.button("Track in 3D").clicked() {
                                 sim.look_at_aircraft(sel.id);
                             }
                         });
@@ -888,20 +893,60 @@ fn draw_tower_hud(
             });
     }
 
-    if let Some(ref prompt) = snap.focused_prompt {
-        egui::Area::new(egui::Id::unique("interact_prompt"))
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::new(0.0, 46.0))
-            .interactable(false)
+    // "Stop tracking" control while the camera follows an aircraft
+    if sim.tower.tracking_ac.is_some() {
+        egui::Area::new(egui::Id::unique("stop_tracking"))
+            .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 44.0))
             .show(ctx, |ui| {
-                egui::Frame::NONE
-                    .fill(Color32::from_rgba_unmultiplied(18, 24, 38, 210))
-                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 80)))
-                    .corner_radius(CornerRadius::same(16))
-                    .inner_margin(egui::Margin::symmetric(14, 6))
-                    .show(ui, |ui| {
-                        ui.label(RichText::new(prompt).color(Color32::WHITE).strong());
-                    });
+                let b = egui::Button::new(RichText::new("Stop tracking  [X]").strong().color(Color32::WHITE))
+                    .fill(Color32::from_rgba_unmultiplied(20, 26, 40, 220))
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(255, 176, 32)))
+                    .corner_radius(CornerRadius::same(4));
+                if ui.add(b).clicked() {
+                    sim.stop_tracking();
+                }
             });
+    }
+
+    // "Needs your attention": aircraft waiting on the tower (the game only moves if you work)
+    if sim.state.mode != GameMode::Landing && !sim.tower.computer_open {
+        let waiting: Vec<(&str, f32)> = sim
+            .aircraft
+            .iter()
+            .filter(|a| a.wait_s > 3.0)
+            .map(|a| (a.radio_callsign.as_str(), a.wait_s))
+            .collect();
+        if !waiting.is_empty() {
+            let worst = waiting.iter().map(|w| w.1).fold(0.0_f32, f32::max);
+            let col = if worst > 120.0 { Color32::from_rgb(255, 90, 90) } else if worst > 45.0 { Color32::from_rgb(255, 176, 32) } else { Color32::from_rgb(120, 210, 255) };
+            egui::Area::new(egui::Id::unique("hud_attention"))
+                .anchor(egui::Align2::RIGHT_TOP, Vec2::new(-14.0, 38.0))
+                .show(ctx, |ui| {
+                    egui::Frame::NONE
+                        .fill(Color32::from_rgba_unmultiplied(14, 18, 30, 215))
+                        .stroke(Stroke::new(1.5, col))
+                        .corner_radius(CornerRadius::same(6))
+                        .inner_margin(egui::Margin::same(8))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(format!("{} AIRCRAFT WAITING ON YOU", waiting.len())).strong().size(13.0).color(col));
+                            for (cs, w) in waiting.iter().take(5) {
+                                ui.label(RichText::new(format!("{}  ·  {:.0}s", cs, w)).monospace().size(12.0).color(Color32::WHITE));
+                            }
+                            ui.label(RichText::new("Open the ATC computer [Tab] to answer").size(11.0).color(Color32::from_gray(170)));
+                        });
+                });
+        }
+    }
+
+    // Crosshair prompt: plain outlined text (no box) sized to the words
+    if let Some(ref prompt) = snap.focused_prompt {
+        let font = egui::FontId::proportional(17.0);
+        let pos = egui::pos2(center.x, center.y + 40.0);
+        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("interact_prompt_text")));
+        for (dx, dy) in [(-1.5, 0.0), (1.5, 0.0), (0.0, -1.5), (0.0, 1.5), (-1.1, -1.1), (1.1, 1.1), (-1.1, 1.1), (1.1, -1.1)] {
+            p.text(pos + Vec2::new(dx, dy), egui::Align2::CENTER_TOP, prompt, font.clone(), Color32::from_rgba_unmultiplied(0, 0, 0, 220));
+        }
+        p.text(pos, egui::Align2::CENTER_TOP, prompt, font, Color32::WHITE);
     }
 
     // Top-left status card
@@ -1034,6 +1079,7 @@ fn draw_atc_computer(
             ui.selectable_value(&mut ui_state.atc_app, AtcAppTab::Strips, "🎫 Flight Strips");
             ui.selectable_value(&mut ui_state.atc_app, AtcAppTab::Atis, "🌦 ATIS & Disasters");
             ui.selectable_value(&mut ui_state.atc_app, AtcAppTab::Upgrades, "🌍 Upgrades & Airports");
+            ui.selectable_value(&mut ui_state.atc_app, AtcAppTab::Log, "📋 ATC Log");
             ui.selectable_value(&mut ui_state.atc_app, AtcAppTab::Comms, "💬 Captions Log");
             ui.selectable_value(&mut ui_state.atc_app, AtcAppTab::Save, "💾 Save & Disk");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1049,6 +1095,7 @@ fn draw_atc_computer(
             AtcAppTab::Strips => draw_strips_tab(ui, ui_state, snap),
             AtcAppTab::Atis => draw_atis_tab(ui, sim, snap),
             AtcAppTab::Upgrades => draw_upgrades_tab(ui, sim, ui_state, snap),
+            AtcAppTab::Log => draw_log_tab(ui, sim),
             AtcAppTab::Comms => {
                 egui::ScrollArea::vertical().max_height(500.0).show(ui, |ui| {
                     for cap in &snap.caption_history {
@@ -1838,4 +1885,45 @@ fn draw_cutscene_fx(ctx: &egui::Context, snap: &crate::sim::UiSnapshot, screen: 
 #[inline]
 fn lerp_f(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
+}
+
+
+fn draw_log_tab(ui: &mut egui::Ui, sim: &Simulation) {
+    use crate::state::LogKind;
+    let st = &sim.state.stats;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(format!("Reputation {:.0}", sim.state.profile.reputation)).strong());
+        ui.separator();
+        ui.label(format!("Instructions issued: {}", st.clearances));
+        ui.separator();
+        ui.colored_label(Color32::from_rgb(255, 190, 90), format!("Go-arounds: {}", st.go_arounds));
+        ui.separator();
+        ui.colored_label(Color32::from_rgb(255, 110, 110), format!("Incidents: {}", st.incidents));
+        ui.separator();
+        ui.label(format!("Passenger delay: {:.0} min", st.delays_s / 60.0));
+    });
+    ui.separator();
+    if sim.state.log.is_empty() {
+        ui.label("Nothing logged yet. Aircraft will call you — answer them with clearances from the radar or flight strips.");
+    }
+    egui::ScrollArea::vertical().max_height(480.0).stick_to_bottom(true).show(ui, |ui| {
+        for e in &sim.state.log {
+            let (tag, col) = match e.kind {
+                LogKind::Info => ("INFO", Color32::from_rgb(150, 170, 190)),
+                LogKind::Instruction => ("TWR ", Color32::from_rgb(120, 210, 255)),
+                LogKind::Request => ("REQ ", Color32::from_rgb(240, 220, 120)),
+                LogKind::Warning => ("WARN", Color32::from_rgb(255, 170, 70)),
+                LogKind::Incident => ("INCD", Color32::from_rgb(255, 90, 90)),
+                LogKind::Score => ("DONE", Color32::from_rgb(120, 230, 150)),
+            };
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(&e.clock).monospace().size(11.0).color(Color32::from_gray(150)));
+                ui.label(RichText::new(tag).monospace().size(11.0).strong().color(col));
+                if !e.callsign.is_empty() {
+                    ui.label(RichText::new(&e.callsign).strong().size(12.0));
+                }
+                ui.label(RichText::new(&e.text).size(12.0).color(col));
+            });
+        }
+    });
 }

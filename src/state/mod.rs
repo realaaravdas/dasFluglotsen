@@ -100,6 +100,25 @@ pub struct SaveSnapshot {
     pub profile: PlayerProfile,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogKind { Info, Instruction, Request, Warning, Incident, Score }
+
+#[derive(Debug, Clone)]
+pub struct LogEntry {
+    pub clock: String,
+    pub kind: LogKind,
+    pub callsign: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ShiftStats {
+    pub go_arounds: u32,
+    pub incidents: u32,
+    pub delays_s: f32,
+    pub clearances: u32,
+}
+
 #[derive(Debug, Clone)]
 pub struct GameState {
     pub mode: GameMode,
@@ -124,6 +143,8 @@ pub struct GameState {
     pub profile: PlayerProfile,
     pub captions: CaptionQueue,
     pub chat_engine: ChatEngine,
+    pub log: Vec<LogEntry>,
+    pub stats: ShiftStats,
 }
 
 impl Default for GameState {
@@ -151,11 +172,23 @@ impl Default for GameState {
             profile: PlayerProfile::default(),
             captions: CaptionQueue::default(),
             chat_engine: ChatEngine::default(),
+            log: Vec::new(),
+            stats: ShiftStats::default(),
         }
     }
 }
 
 impl GameState {
+    pub fn log_event(&mut self, kind: LogKind, callsign: &str, text: impl Into<String>) {
+        let h = self.time_of_day_hours as u32 % 24;
+        let m = (self.time_of_day_hours.fract() * 60.0) as u32;
+        let sec = ((self.time_of_day_hours * 3600.0) as u32) % 60;
+        self.log.push(LogEntry { clock: format!("{:02}:{:02}:{:02}Z", h, m, sec), kind, callsign: callsign.to_string(), text: text.into() });
+        if self.log.len() > 600 {
+            self.log.drain(0..100);
+        }
+    }
+
     pub fn sim_clock_min(&self) -> f32 {
         self.time_of_day_hours * 60.0
     }

@@ -8,7 +8,7 @@ use crate::data::airports::{find_airport, AirportDef};
 use crate::state::captions::CaptionCategory;
 use crate::state::story::WeatherType;
 use crate::state::upgrades::UpgradeId;
-use crate::state::{GameMode, GameState};
+use crate::state::{GameMode, GameState, LogKind};
 use aircraft::{
     dist2d, find_taxi_path, heading_to, lerp_angle_deg, nearest_node_id, spawn_aircraft,
     taxiway_label_between, Aircraft, EmergencyKind, FlightPhase,
@@ -147,6 +147,7 @@ pub struct Simulation {
     pub tower: TowerSim,
     pub active_disaster: Option<ActiveDisaster>,
     pub next_ac_id: u32,
+    pub incursion_cd: f32,
     pub spawn_timer_s: f32,
     pub disaster_timer_s: f32,
     pub weather_cycle_s: f32,
@@ -164,6 +165,7 @@ impl Simulation {
             tower: TowerSim::default(),
             active_disaster: None,
             next_ac_id: 1,
+            incursion_cd: 0.0,
             spawn_timer_s: 2.0,
             disaster_timer_s: 55.0,
             weather_cycle_s: 95.0,
@@ -255,6 +257,8 @@ impl Simulation {
                 ac.taxi_step = 1;
                 ac.speed_kts = 16.0;
                 ac.cleared_for_takeoff = false;
+                ac.taxi_cleared = true;
+                ac.pushback_cleared = true;
                 if let Some(n1) = ap.taxi_nodes.iter().find(|n| n.id == ac.taxi_route[1]) {
                     ac.heading_deg = heading_to([ac.pos[0], ac.pos[2]], n1.pos);
                     ac.current_taxiway = taxiway_label_between(ap, &ac.taxi_route[0], n1.id).to_string();
@@ -694,6 +698,19 @@ impl Simulation {
     }
 
     pub fn issue_command(&mut self, cmd: AtcCommand) -> Result<String, String> {
+        let r = self.issue_command_inner(cmd);
+        match &r {
+            Ok(msg) => {
+                let cs = msg.split_whitespace().next().unwrap_or("").to_string();
+                self.state.stats.clearances += 1;
+                self.state.log_event(LogKind::Instruction, &cs, format!("TWR: {}", msg));
+            }
+            Err(e) => self.state.log_event(LogKind::Warning, "", format!("Command rejected: {}", e)),
+        }
+        r
+    }
+
+    fn issue_command_inner(&mut self, cmd: AtcCommand) -> Result<String, String> {
         let ap = self.current_airport();
         match cmd {
             AtcCommand::ClearLand { aircraft_id, runway_idx } => {
@@ -770,7 +787,12 @@ impl Simulation {
                 let start_node = nearest_node_id(ap, [ac.pos[0], ac.pos[2]], None);
                 ac.taxi_route = find_taxi_path(ap, &start_node, target_node);
                 ac.taxi_step = 0;
-                ac.phase = FlightPhase::TaxiToRunway;
+                ac.taxi_cleared = true;
+                ac.pushback_cleared = true;
+                ac.wait_s = 0.0;
+                if !matches!(ac.phase, FlightPhase::AtGateTurnaround | FlightPhase::Pushback) {
+                    ac.phase = FlightPhase::TaxiToRunway;
+                }
                 let rw_name = ap.runways[ac.assigned_runway].designator_a;
                 let route_str = if ac.taxi_route.is_empty() {
                     "Alpha".to_string()
@@ -793,6 +815,8 @@ impl Simulation {
                 let gate_id = ac.assigned_gate_id.clone();
                 ac.taxi_route = find_taxi_path(ap, &start_node, &gate_id);
                 ac.taxi_step = 0;
+                ac.taxi_cleared = true;
+                ac.wait_s = 0.0;
                 ac.phase = FlightPhase::TaxiToGate;
                 let twy = if ac.taxi_route.is_empty() {
                     ac.current_taxiway.clone()
@@ -891,6 +915,7 @@ impl Simulation {
 
         // Update captions
         self.state.captions.tick(dt);
+        self.aim_at_tracked();
 
         // Advance daylight cycle & shifts when not on Landing screen
         if self.state.mode != GameMode::Landing {
@@ -1167,11 +1192,72 @@ impl Simulation {
         let auto_mode = self.state.mode == GameMode::Landing;
         let has_cat3 = self.state.profile.upgrade_level(UpgradeId::CatIiiIls) > 0;
         let crew_mult = 1.0 + f32::from(self.state.profile.upgrade_level(UpgradeId::ExtraGroundCrew)) * 0.25;
+        // (kind, callsign, text) log entries, (callsign, badge, text) pilot calls, reputation change
+        let mut events: Vec<(LogKind, String, String)> = Vec::new();
+        let mut calls: Vec<(String, &'static str, String)> = Vec::new();
+        let mut rep_delta = 0.0_f32;
+        let mut delay_acc = 0.0_f32;
+        let mut new_go_arounds = 0u32;
+        // runway occupancy snapshot: (id, runway index, is rolling)
+        let occupied: Vec<(u32, usize, [f32; 2])> = self
+            .aircraft
+            .iter()
+            .filter(|a| {
+                matches!(a.phase, FlightPhase::LandingRollout | FlightPhase::TakeoffRoll | FlightPhase::LineUpAndWait)
+                    || (a.phase == FlightPhase::TaxiToGate && !a.taxi_cleared && !auto_mode)
+            })
+            .map(|a| (a.id, a.assigned_runway, [a.pos[0], a.pos[2]]))
+            .collect();
 
         for ac in &mut self.aircraft {
             ac.beacon_flash = (ac.beacon_flash + dt * 3.0) % 1.0;
             let rw = &ap.runways[ac.assigned_runway % ap.runways.len()];
             let (rw_a, rw_b) = ap.runway_endpoints(rw);
+            // a stationary aircraft that is waiting on the tower: escalate while ignored
+            let mut waiting_msg: Option<&str> = None;
+            match ac.phase {
+                FlightPhase::HoldShort | FlightPhase::LineUpAndWait if !auto_mode && !ac.cleared_for_takeoff => {
+                    waiting_msg = Some("holding for departure, request takeoff clearance");
+                }
+                FlightPhase::TaxiToGate | FlightPhase::TaxiToRunway | FlightPhase::TaxiToDeIce if !auto_mode && !ac.taxi_cleared => {
+                    waiting_msg = Some(if ac.phase == FlightPhase::TaxiToGate { "stopped clear of the runway, request taxi to the gate" } else { "request taxi" });
+                }
+                FlightPhase::AtGateTurnaround if !auto_mode && ac.turnaround_timer_s <= 0.0 && !ac.pushback_cleared => {
+                    waiting_msg = Some("ready for pushback and start, request clearance");
+                }
+                FlightPhase::InboundApproach | FlightPhase::FinalApproach if !auto_mode && !ac.cleared_to_land => {
+                    let d = dist2d([ac.pos[0], ac.pos[2]], rw_a);
+                    if d < 7000.0 {
+                        waiting_msg = Some("on approach, request landing clearance");
+                    }
+                }
+                _ => {}
+            }
+            if let Some(msg) = waiting_msg {
+                ac.wait_s += dt;
+                ac.nag_s += dt;
+                let airborne = matches!(ac.phase, FlightPhase::InboundApproach | FlightPhase::FinalApproach);
+                let period = if airborne { 14.0 } else { 28.0 };
+                if ac.nag_s >= period {
+                    ac.nag_s = 0.0;
+                    let tone = if ac.wait_s > 150.0 { "URGENT — passengers and crew are getting restless; " } else if ac.wait_s > 70.0 { "again, " } else { "" };
+                    calls.push((ac.radio_callsign.clone(), "REQUEST", format!("Tower, {} {}{}", ac.radio_callsign, tone, msg)));
+                    events.push((LogKind::Request, ac.radio_callsign.clone(), format!("{} ({:.0}s unanswered)", msg, ac.wait_s)));
+                }
+                if !airborne {
+                    delay_acc += dt;
+                    // every 45 s of neglect costs reputation
+                    if (ac.wait_s % 45.0) < dt && ac.wait_s > 45.0 {
+                        rep_delta -= 1.0;
+                        events.push((LogKind::Warning, ac.radio_callsign.clone(), format!("Delay penalty: waited {:.0}s without instruction", ac.wait_s)));
+                    }
+                }
+            } else {
+                ac.nag_s = 0.0;
+                if !matches!(ac.phase, FlightPhase::InboundApproach | FlightPhase::FinalApproach) {
+                    ac.wait_s = 0.0;
+                }
+            }
 
             match ac.phase {
                 FlightPhase::InboundApproach | FlightPhase::FinalApproach => {
@@ -1206,7 +1292,13 @@ impl Simulation {
 
                     if dist_to_thresh < 130.0 {
                         let fog_ok = self.state.weather != WeatherType::Fog || has_cat3 || auto_mode;
-                        if (ac.cleared_to_land || auto_mode) && fog_ok {
+                        let rwy_blocked = !auto_mode && occupied.iter().any(|(id, ri, _)| *id != ac.id && *ri == ac.assigned_runway);
+                        if rwy_blocked && ac.cleared_to_land {
+                            events.push((LogKind::Warning, ac.radio_callsign.clone(), format!("Runway {} occupied — forced go-around", rw.designator_a)));
+                            rep_delta -= 3.0;
+                            ac.cleared_to_land = false;
+                        }
+                        if (ac.cleared_to_land || auto_mode) && fog_ok && !rwy_blocked {
                             ac.phase = FlightPhase::LandingRollout;
                             ac.pos[1] = 0.0;
                             ac.pitch_deg = 0.0;
@@ -1216,6 +1308,17 @@ impl Simulation {
                             ac.phase = FlightPhase::GoAround;
                             ac.cleared_to_land = false;
                             auto_goarounds.push((ac.radio_callsign.clone(), rw.designator_a.to_string()));
+                            if !auto_mode {
+                                ac.go_arounds += 1;
+                                new_go_arounds += 1;
+                                rep_delta -= 2.0;
+                                events.push((LogKind::Warning, ac.radio_callsign.clone(), format!("Going around runway {} (no landing clearance) — go-around #{}", rw.designator_a, ac.go_arounds)));
+                                if ac.go_arounds >= 3 {
+                                    events.push((LogKind::Incident, ac.radio_callsign.clone(), "Minimum fuel — diverting to alternate. Airline complaint filed.".to_string()));
+                                    rep_delta -= 8.0;
+                                    ac.phase = FlightPhase::Departed;
+                                }
+                            }
                         }
                     }
                 }
@@ -1234,12 +1337,20 @@ impl Simulation {
                         ac.taxi_route = find_taxi_path(ap, &start_node, &ac.assigned_gate_id);
                         ac.taxi_step = 0;
                         ac.phase = FlightPhase::TaxiToGate;
+                        ac.taxi_cleared = false;
+                        ac.wait_s = 0.0;
+                        ac.nag_s = 0.0;
                         ac.landing_lights = false;
+                        events.push((LogKind::Info, ac.radio_callsign.clone(), format!("Landed runway {}, vacating — awaiting taxi instructions", rw.designator_a)));
                         completed_movements.push((true, ac.radio_callsign.clone(), ac.emergency));
                         ac.emergency = EmergencyKind::None;
                     }
                 }
                 FlightPhase::TaxiToGate | FlightPhase::TaxiToRunway | FlightPhase::TaxiToDeIce => {
+                    if !auto_mode && !ac.taxi_cleared {
+                        ac.speed_kts = 0.0;
+                        continue;
+                    }
                     ac.speed_kts = 18.0 * crew_mult;
                     if ac.taxi_step < ac.taxi_route.len() {
                         let target_id = &ac.taxi_route[ac.taxi_step];
@@ -1318,8 +1429,10 @@ impl Simulation {
                     }
                 }
                 FlightPhase::AtGateTurnaround => {
-                    ac.turnaround_timer_s -= dt * crew_mult;
-                    if ac.turnaround_timer_s <= 0.0 {
+                    ac.turnaround_timer_s = (ac.turnaround_timer_s - dt * crew_mult).max(0.0);
+                    if ac.turnaround_timer_s <= 0.0 && (ac.pushback_cleared || auto_mode) {
+                        events.push((LogKind::Info, ac.radio_callsign.clone(), "Pushback started".to_string()));
+                        ac.wait_s = 0.0;
                         ac.phase = FlightPhase::Pushback;
                         // fallback timeout: if no tug can reach the stand the crew eventually pushes with a spare unit
                         ac.turnaround_timer_s = 70.0;
@@ -1417,7 +1530,24 @@ impl Simulation {
                     ac.pos[2] -= rad.cos() * speed_mps * dt;
                     ac.pos[1] += 22.0 * dt;
                     if ac.pos[1] > 900.0 {
-                        ac.phase = FlightPhase::Departed;
+                        if !auto_mode && ac.go_arounds > 0 && ac.go_arounds < 3 {
+                            // rejoin the pattern: the aircraft comes around for another try, still waiting on the tower
+                            let dx = rw_a[0] - rw_b[0];
+                            let dz = rw_a[1] - rw_b[1];
+                            let l = (dx * dx + dz * dz).sqrt().max(1.0);
+                            ac.pos[0] = rw_a[0] + dx / l * 6500.0;
+                            ac.pos[2] = rw_a[1] + dz / l * 6500.0;
+                            ac.pos[1] = 6500.0 * rw.steep_approach_deg.to_radians().tan();
+                            ac.speed_kts = ac.aircraft_type.approach_speed_kts() + 20.0;
+                            ac.heading_deg = heading_to([ac.pos[0], ac.pos[2]], rw_a);
+                            ac.phase = FlightPhase::InboundApproach;
+                            ac.cleared_to_land = false;
+                            ac.wait_s = 0.0;
+                            ac.nag_s = 0.0;
+                            events.push((LogKind::Info, ac.radio_callsign.clone(), "Re-sequenced for another approach".to_string()));
+                        } else {
+                            ac.phase = FlightPhase::Departed;
+                        }
                     }
                 }
                 FlightPhase::Departed => {}
@@ -1425,6 +1555,35 @@ impl Simulation {
         }
 
         self.aircraft.retain(|a| a.phase != FlightPhase::Departed);
+
+        if !auto_mode {
+            // runway conflicts: a departure rolling while an arrival rolls out on the same strip
+            let conflict = self.aircraft.iter().any(|a| {
+                a.phase == FlightPhase::TakeoffRoll
+                    && self.aircraft.iter().any(|b| b.id != a.id && b.phase == FlightPhase::LandingRollout && b.assigned_runway == a.assigned_runway
+                        && dist2d([a.pos[0], a.pos[2]], [b.pos[0], b.pos[2]]) < 900.0)
+            });
+            self.incursion_cd = (self.incursion_cd - dt).max(0.0);
+            if conflict && self.incursion_cd <= 0.0 {
+                self.incursion_cd = 40.0;
+                self.state.stats.incidents += 1;
+                rep_delta -= 10.0;
+                events.push((LogKind::Incident, "RWY".to_string(), "RUNWAY INCURSION — departure and arrival on the same runway. Incident report filed.".to_string()));
+                calls.push(("TOWER".to_string(), "INCIDENT", "Runway incursion! Both aircraft reject / go around!".to_string()));
+            }
+            if rep_delta != 0.0 {
+                self.state.profile.reputation = (self.state.profile.reputation + rep_delta).clamp(0.0, 100.0);
+            }
+            self.state.stats.delays_s += delay_acc;
+            self.state.stats.go_arounds += new_go_arounds;
+            for (k, cs, t) in events {
+                self.state.log_event(k, &cs, t);
+            }
+            for (cs, badge, text) in calls {
+                let cat = if badge == "INCIDENT" { CaptionCategory::Emergency } else { CaptionCategory::Radio };
+                self.state.push_caption(&cs, badge, cat, text, 5.5);
+            }
+        }
 
         if self.state.mode != GameMode::Landing {
             let alt = self.state.altimeter_inhg;
@@ -1434,6 +1593,7 @@ impl Simulation {
             }
             for (is_landing, cs, emg) in completed_movements {
                 self.state.record_movement(is_landing);
+                self.state.log_event(LogKind::Score, &cs, if is_landing { "Arrival complete (+movement)" } else { "Departure airborne — handed to departure control (+movement)" });
                 if emg != EmergencyKind::None {
                     self.state.profile.total_emergencies_handled += 1;
                     self.active_disaster = None;
@@ -1456,25 +1616,43 @@ impl Simulation {
     }
 
     pub fn look_at_aircraft(&mut self, ac_id: u32) {
-        let Some(ac) = self.aircraft.iter().find(|a| a.id == ac_id) else {
+        if !self.aircraft.iter().any(|a| a.id == ac_id) {
+            return;
+        }
+        self.tower.tracking_ac = Some(ac_id);
+        self.tower.binoculars_zoom = true;
+        self.aim_at_tracked();
+    }
+
+    /// Release the tracking camera: back to free look with the normal field of view.
+    pub fn stop_tracking(&mut self) {
+        self.tower.tracking_ac = None;
+        self.tower.binoculars_zoom = false;
+    }
+
+    /// Point the cab camera at the tracked aircraft (called on start and every tick while tracking).
+    fn aim_at_tracked(&mut self) {
+        let Some(id) = self.tower.tracking_ac else { return };
+        let Some(ac) = self.aircraft.iter().find(|a| a.id == id) else {
+            self.stop_tracking();
             return;
         };
+        let (apos, _) = (ac.pos, 0);
         let ap = self.current_airport();
         let tw = &ap.towers[self.state.current_tower_idx % ap.towers.len()];
         let eye_y = if self.tower.seated_in_chair { 1.28 } else { 1.68 };
         let ex = tw.pos[0] + self.tower.player_local_pos[0];
         let ey = tw.cab_height_m + eye_y;
         let ez = tw.pos[2] + self.tower.player_local_pos[2];
-        let dx = ac.pos[0] - ex;
-        let dy = (ac.pos[1] + 5.0) - ey;
-        let dz = ac.pos[2] - ez;
+        let dx = apos[0] - ex;
+        let dy = (apos[1] + 5.0) - ey;
+        let dz = apos[2] - ez;
         let horiz = (dx * dx + dz * dz).sqrt().max(0.1);
         self.tower.yaw_deg = dx.atan2(-dz).to_degrees().rem_euclid(360.0);
         if self.tower.seated_in_chair {
             self.tower.chair_spin_deg = 0.0;
         }
         self.tower.pitch_deg = dy.atan2(horiz).to_degrees().clamp(-72.0, 68.0);
-        self.tower.binoculars_zoom = true;
     }
 
     pub fn ui_snapshot(&self) -> UiSnapshot {
@@ -1690,6 +1868,24 @@ mod tests {
         let (mut pushed, mut loaded, mut max_bags_moved) = (false, false, 0u32);
         for _ in 0..24_000 {
             sim.tick(0.1);
+            // the player must clear pushbacks: approve any aircraft waiting at the gate
+            let ready: Vec<u32> = sim
+                .aircraft
+                .iter()
+                .filter(|a| a.phase == FlightPhase::AtGateTurnaround && a.turnaround_timer_s <= 0.0 && !a.pushback_cleared)
+                .map(|a| a.id)
+                .collect();
+            for id in ready {
+                let _ = sim.issue_command(AtcCommand::TaxiToRunway { aircraft_id: id, runway_idx: 0 });
+            }
+            let landed: Vec<u32> = sim.aircraft.iter().filter(|a| a.phase == FlightPhase::TaxiToGate && !a.taxi_cleared).map(|a| a.id).collect();
+            for id in landed {
+                let _ = sim.issue_command(AtcCommand::TaxiToGate { aircraft_id: id });
+            }
+            let inbound: Vec<u32> = sim.aircraft.iter().filter(|a| matches!(a.phase, FlightPhase::FinalApproach | FlightPhase::InboundApproach) && !a.cleared_to_land).map(|a| a.id).collect();
+            for id in inbound {
+                let _ = sim.issue_command(AtcCommand::ClearLand { aircraft_id: id, runway_idx: None });
+            }
             for v in &sim.ground.vehicles {
                 if v.job == ground::VehJob::Pushing {
                     pushed = true;

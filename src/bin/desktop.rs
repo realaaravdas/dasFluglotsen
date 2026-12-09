@@ -439,12 +439,14 @@ impl ApplicationHandler for DesktopApp {
                     if pressed && !event.repeat && !self.egui_ctx.egui_wants_keyboard_input() {
                         match code {
                             KeyCode::KeyE => self.sim.interact_focused(),
+                            KeyCode::KeyX => self.sim.stop_tracking(),
                             KeyCode::Tab => {
                                 if self.sim.state.mode != GameMode::Landing {
                                     self.sim.tower.computer_open = !self.sim.tower.computer_open;
                                 }
                             }
                             KeyCode::Escape => {
+                                self.sim.stop_tracking();
                                 if self.sim.tower.computer_open {
                                     self.sim.tower.computer_open = false;
                                 }

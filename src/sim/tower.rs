@@ -1,6 +1,46 @@
 use crate::data::airports::AirportDef;
 use serde::{Deserialize, Serialize};
 
+/// Axis-aligned solid footprints in the cab (centre x, centre z, half x, half z) in cab-local metres; mirrors the
+/// layout in `push_tower_cab_interior`.
+pub fn cab_obstacles(r: f32) -> Vec<[f32; 4]> {
+    let s = r / 9.0;
+    let mut v = vec![
+        // elevator core on the back wall
+        [0.0, 5.0 * s, 2.05 * s, 1.1 * s],
+        // supervisor desk and strip island (+ their chairs' zone)
+        [-3.3 * s, -0.9 * s + 0.3, 1.4, 0.75],
+        [3.3 * s, -0.9 * s + 0.3, 1.1, 0.6],
+        // coffee island
+        [-r * 0.38 - 0.5, r * 0.34, 1.7, 0.75],
+        // briefing podium and utility pillar
+        [2.05, r * 0.46 - 1.35, 0.6, 0.5],
+        [r * 0.42, r * 0.32, 0.35, 0.35],
+    ];
+    // equipment racks
+    for a_deg in [118.0_f32, 142.0, 218.0, 242.0] {
+        let a = a_deg.to_radians();
+        v.push([a.sin() * r * 0.86, -a.cos() * r * 0.86, 0.6, 0.6]);
+    }
+    v
+}
+
+/// True when the player (radius 0.35 m) at cab-local (x, z) would overlap furniture, a console bay or a colleague.
+pub fn cab_blocked(r: f32, x: f32, z: f32, people: &[[f32; 2]]) -> bool {
+    const PR: f32 = 0.35;
+    for o in cab_obstacles(r) {
+        if (x - o[0]).abs() < o[2] + PR && (z - o[1]).abs() < o[3] + PR {
+            return true;
+        }
+    }
+    // controller consoles hug the glass on the front arc
+    let edge_r = (r * 0.84).max(4.4);
+    if z < 1.0 && (x * x + z * z).sqrt() > edge_r - 1.25 {
+        return true;
+    }
+    people.iter().any(|p| (x - p[0]).hypot(z - p[1]) < 0.55 + PR)
+}
+
 #[inline]
 fn smootherstep(t: f32) -> f32 {
     let x = t.clamp(0.0, 1.0);
@@ -193,6 +233,8 @@ pub struct TowerSim {
     pub seated_in_chair: bool,
     pub chair_spin_deg: f32,
     pub binoculars_zoom: bool,
+    /// aircraft the camera is currently following ("Track in 3D"); None = free look
+    pub tracking_ac: Option<u32>,
     pub computer_open: bool,
     pub computer_zoom: f32, // 0.0 normal cab view .. 1.0 zoomed into center iMac monitor
     pub blinds_tint: f32,   // 0.0 clear .. 0.65 tinted
@@ -283,6 +325,7 @@ impl Default for TowerSim {
             seated_in_chair: false,
             chair_spin_deg: 0.0,
             binoculars_zoom: false,
+            tracking_ac: None,
             computer_open: false,
             computer_zoom: 0.0,
             blinds_tint: 0.0,
@@ -635,6 +678,11 @@ impl TowerSim {
     }
 
     pub fn move_player(&mut self, fwd: f32, right: f32, yaw_delta: f32, pitch_delta: f32, cab_radius: f32, dt: f32) {
+        if self.tracking_ac.is_some() && (yaw_delta.abs() > 0.01 || pitch_delta.abs() > 0.01) {
+            // the player grabbed the view: release the tracking camera and its zoom
+            self.tracking_ac = None;
+            self.binoculars_zoom = false;
+        }
         self.yaw_deg = (self.yaw_deg + yaw_delta).rem_euclid(360.0);
         self.pitch_deg = (self.pitch_deg + pitch_delta).clamp(-78.0, 72.0);
 
@@ -664,6 +712,19 @@ impl TowerSim {
         if dist > max_r {
             nx = nx / dist * max_r;
             nz = nz / dist * max_r;
+        }
+        // solid furniture, the elevator core and the watch team: slide along obstacles instead of walking through
+        let (ox, oz) = (self.player_local_pos[0], self.player_local_pos[2]);
+        let people: Vec<[f32; 2]> = self.colleagues.iter().map(|c| [c.local_pos[0], c.local_pos[2]]).collect();
+        if cab_blocked(cab_radius, nx, nz, &people) {
+            if !cab_blocked(cab_radius, nx, oz, &people) {
+                nz = oz;
+            } else if !cab_blocked(cab_radius, ox, nz, &people) {
+                nx = ox;
+            } else {
+                nx = ox;
+                nz = oz;
+            }
         }
         self.player_local_pos[0] = nx;
         self.player_local_pos[2] = nz;

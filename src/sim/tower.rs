@@ -26,7 +26,7 @@ pub fn cab_obstacles(r: f32) -> Vec<[f32; 4]> {
 }
 
 /// Balcony: door bearing (degrees from north, 90 = east) and how far the catwalk extends beyond the glass line.
-pub const BALCONY_DOOR_DEG: f32 = 90.0;
+pub const BALCONY_DOOR_DEG: f32 = 105.0;
 pub const BALCONY_OUT_M: f32 = 1.9;
 
 /// Walkable area of the cab: the room, a narrow door corridor through the glass on the east side, and the outer balcony ring.
@@ -46,6 +46,12 @@ pub fn balcony_walkable(cab_radius: f32, x: f32, z: f32) -> bool {
         return along > 0.0 && across < 0.55;
     }
     r <= edge_r + BALCONY_OUT_M - 0.35
+}
+
+fn in_door_corridor(x: f32, z: f32) -> bool {
+    let d = BALCONY_DOOR_DEG.to_radians();
+    let (dx, dz) = (d.sin(), -d.cos());
+    x * dx + z * dz > 0.0 && (x * dz - z * dx).abs() < 0.62
 }
 
 /// Free-flying camera drone launched from the tower.
@@ -69,7 +75,7 @@ pub fn cab_blocked(r: f32, x: f32, z: f32, people: &[[f32; 2]]) -> bool {
     }
     // controller consoles hug the glass on the front arc
     let edge_r = (r * 0.84).max(4.4);
-    if z < 1.0 && (x * x + z * z).sqrt() > edge_r - 1.25 && !(x > 0.0 && z.abs() < 0.62) {
+    if z < 1.0 && (x * x + z * z).sqrt() > edge_r - 1.25 && !in_door_corridor(x, z) {
         return true;
     }
     people.iter().any(|p| (x - p[0]).hypot(z - p[1]) < 0.55 + PR)
@@ -423,7 +429,7 @@ impl TowerSim {
         }
 
         // Stand each colleague just behind their workstation, clear of every obstacle, facing the glass.
-        let stations = [(-0.5_f32, -0.78_f32), (0.5, -0.78), (0.24 * cab_radius / edge_r.max(0.1), 0.16 * cab_radius / edge_r.max(0.1))];
+        let stations = [(-0.5_f32, -0.78_f32), (0.5, -0.78), (-0.24 * cab_radius / edge_r.max(0.1), 0.16 * cab_radius / edge_r.max(0.1))];
         for (i, st) in stations.iter().enumerate() {
             let len = (st.0 * st.0 + st.1 * st.1).sqrt().max(0.01);
             let (dx, dz) = (st.0 / len, st.1 / len);

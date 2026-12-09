@@ -2035,7 +2035,7 @@ mod tests {
         sim.tower.cutscene = tower::CutsceneKind::None;
         let r = sim.current_airport().towers[0].cab_radius_m;
         sim.tower.player_local_pos = [0.0, 1.68, 0.0];
-        sim.tower.yaw_deg = 90.0; // face east, toward the door
+        sim.tower.yaw_deg = tower::BALCONY_DOOR_DEG; // face the door
         for _ in 0..400 {
             sim.tower.move_player(1.0, 0.0, 0.0, 0.0, r, 0.02);
         }

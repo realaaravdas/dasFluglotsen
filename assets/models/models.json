@@ -394,6 +394,30 @@
    0.0
   ]
  },
+ "car_sedan": {
+  "len": 4.72,
+  "width": 1.86,
+  "height": 1.47
+ },
+ "car_suv": {
+  "len": 4.62,
+  "width": 1.92,
+  "height": 1.73
+ },
+ "car_hatch": {
+  "len": 4.05,
+  "width": 1.8,
+  "height": 1.46
+ },
+ "car_taxi": {
+  "len": 4.72,
+  "width": 1.86,
+  "height": 1.47
+ },
+ "van_delivery": {},
+ "truck_box": {},
+ "bus_city": {},
+ "airport_shuttle_coach": {},
  "tug": {},
  "stair_truck": {},
  "pax_bus": {},
@@ -409,5 +433,8 @@
  "shuttle_van": {},
  "crew_buggy": {},
  "person": {},
- "suitcase": {}
+ "suitcase": {},
+ "catering_truck": {},
+ "gpu_cart": {},
+ "water_truck": {}
 }

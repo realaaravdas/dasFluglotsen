@@ -184,3 +184,12 @@ The web/WASM build is no longer a target; work focuses on the native desktop app
 - Terminals: landside ground floors are shopfronts (new texture layer 16, lit at night) under canopies with columns, pilaster fins on the bay lines, single-ply roof membrane texture (layer 17).
 - Stands: `gate_fit` checks each aircraft's fuselage, wings and tailplane against building footprints and neighbouring stands; spawning downsizes the type to what fits and avoids occupied/adjacent stands.
 - Still open: taxiing widebodies on tight real taxiways is not wing-checked; no moving wheels on vehicles; buildings remain extruded footprints.
+
+## Update: jetbridges, road traffic, artist vehicles, tower cab, airfield detail
+- Jetbridges are now authored GLB parts (`tools/make_jetbridge.py`: rotunda, column, telescoping sections, cab) docked to the aircraft door.
+- Ambient road traffic: ~260 cars/vans/buses/taxis driving looped OSM road centrelines (time-based, wrap-around; not simulated).
+- `tools/vehicles.py`: rebuilt road and ground-support vehicle models (procedurally generated, not hand-modelled).
+- Tower cab interior rebuilt (consoles, screens, furniture).
+- Airfield detail: taxiway centreline lights, runway centreline lights, hold-short signs, stand lead-in lines, stop bars and stand boards.
+- Engine decision: staying on wgpu (PBR, shadows, instancing already in place).
+- Known gaps: models are procedural, buildings are extruded footprints, vehicle wheels do not rotate, no real logos.

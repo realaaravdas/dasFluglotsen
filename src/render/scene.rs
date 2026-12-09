@@ -909,6 +909,11 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
         }
     }
 
+    // 12b. Ambient road traffic: cars loop along the baked road centrelines at plausible speeds
+    if real {
+        push_road_traffic(batches, ap, time_s, night);
+    }
+
     // Debug: DFL_SHOWCASE=1 lines up every authored aircraft / vehicle model near the airport origin.
     if std::env::var("DFL_SHOWCASE").is_ok() {
         let types = ["A320", "B737", "B777", "B787", "A350", "A380", "B747F", "MD11F", "E190", "C172"];
@@ -923,9 +928,14 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
             let lv = Livery { primary: pal[i % 4][0], secondary: pal[i % 4][1], tail: pal[i % 4][2], pattern: i as u32 };
             push_model(batches, t, make_transform(Vec3::new(x, 0.0, -200.0), 90.0, 0.0, 0.0, Vec3::ONE), Some(&lv), &pose, night);
         }
-        let vehs = ["tug", "stair_truck", "pax_bus", "bag_tractor", "bag_cart", "fuel_truck", "cargo_loader", "toilet_truck", "deice_truck", "fire_truck", "ambulance", "shuttle_van", "crew_buggy", "person", "suitcase"];
+        let vehs = ["tug", "stair_truck", "pax_bus", "bag_tractor", "bag_cart", "fuel_truck", "cargo_loader", "toilet_truck", "deice_truck", "fire_truck", "ambulance", "shuttle_van", "crew_buggy", "person", "suitcase", "catering_truck", "gpu_cart", "water_truck"];
         for (i, n) in vehs.iter().enumerate() {
             push_veh_model(batches, n, Vec3::new(-300.0 + i as f32 * 14.0, 0.0, -150.0), 0.0);
+        }
+        // Second row (z=-120, x=-300+9*i): ambient road traffic.
+        let road = ["car_sedan", "car_suv", "car_hatch", "car_taxi", "van_delivery", "truck_box", "bus_city", "airport_shuttle_coach"];
+        for (i, n) in road.iter().enumerate() {
+            push_veh_model(batches, n, Vec3::new(-300.0 + i as f32 * 9.0, 0.0, -120.0), 0.0);
         }
     }
 
@@ -6116,12 +6126,30 @@ fn push_dock_bridge(batches: &mut SceneBatches, ap: &AirportDef, pos: [f32; 3], 
     let hdg = dx.atan2(-dz).to_degrees();
     let sill = (diam * 0.62 + 0.9).clamp(2.6, 5.4);
     let cy = sill + 1.0;
+    let dir = Vec3::new(dx / d, 0.0, dz / d);
+    if crate::render::models::get("jb_section").is_some() {
+        // authored bridge: rotunda on the wall, two telescoping tunnels, operator cab with bellows on the door
+        let rot_c = Vec3::new(w[0], cy, w[1]) + dir * 1.9;
+        let cab_c = Vec3::new(door[0], cy, door[1]) - dir * 2.75;
+        let t0 = rot_c;
+        let t1 = cab_c - dir * 1.55;
+        let lt = (t1 - t0).dot(dir).max(4.0);
+        let st = Pose::STATIC;
+        push_model(batches, "jb_rotunda", make_transform(rot_c, hdg, 0.0, 0.0, Vec3::ONE), None, &st, night);
+        let la = lt * 0.58;
+        let lb = lt - la + 1.2;
+        push_model(batches, "jb_section", make_transform(t0 + dir * (la * 0.5), hdg, 0.0, 0.0, Vec3::new(1.0, 1.0, la / 8.0)), None, &st, night);
+        push_model(batches, "jb_section", make_transform(t1 - dir * (lb * 0.5), hdg, 0.0, 0.0, Vec3::new(0.92, 0.95, lb / 8.0)), None, &st, night);
+        push_model(batches, "jb_cab", make_transform(cab_c, hdg, 0.0, 0.0, Vec3::ONE), None, &st, night);
+        let top = cy - 1.4;
+        push_model(batches, "jb_column", make_transform(cab_c - dir * 0.3 + Vec3::new(0.0, top, 0.0) - Vec3::new(0.0, 0.0, 0.0), hdg, 0.0, 0.0, Vec3::new(1.0, top / 4.25, 1.0)), None, &st, night);
+        return;
+    }
     let mid = Vec3::new((w[0] + door[0]) * 0.5, cy, (w[1] + door[1]) * 0.5);
     let tunnel = |len: f32, wdt: f32, c: Vec3, col: [f32; 3]| {
         inst_tex(make_transform(c, hdg, 0.0, 0.0, Vec3::new(wdt, 2.5, len)), col, 1.0, [1.0, 0.9, 0.7], night * 0.35 + 0.05, 0.16, 0.55, 0.0, false, TEX_WINDOWS, [(len / 4.0).max(1.0), 1.0], 0.8)
     };
     // two telescoping sections
-    let dir = Vec3::new(dx / d, 0.0, dz / d);
     let a = d * 0.56;
     let b = d - a + 2.0;
     let c1 = Vec3::new(w[0], cy, w[1]) + dir * (a * 0.5);
@@ -6266,6 +6294,9 @@ fn push_model(batches: &mut SceneBatches, name: &str, xf: Mat4, livery: Option<&
                 "livery_trim" => {
                     base = l.secondary;
                 }
+                "car_paint" => {
+                    base = l.primary;
+                }
                 _ => {}
             }
         }
@@ -6291,4 +6322,75 @@ fn push_veh_model(batches: &mut SceneBatches, name: &str, pos: Vec3, heading_deg
 
 fn livery_for(ac: &Aircraft) -> Livery {
     Livery { primary: ac.primary_rgb, secondary: ac.secondary_rgb, tail: ac.tail_rgb, pattern: hash_str(&ac.airline_icao) }
+}
+
+
+/// Ambient traffic on the surrounding roads. Cars never leave their road loop, but move continuously, keep to
+/// their lane (left-hand traffic in the UK, India and Hong Kong) and wrap at the road ends.
+fn push_road_traffic(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, night: f32) {
+    const KINDS: [&str; 10] = ["car_sedan", "car_suv", "car_hatch", "car_sedan", "car_taxi", "van_delivery", "car_suv", "truck_box", "car_hatch", "bus_city"];
+    const PAINT: [[f32; 3]; 10] = [
+        [0.92, 0.92, 0.93], [0.08, 0.08, 0.09], [0.55, 0.56, 0.58], [0.70, 0.10, 0.10], [0.12, 0.25, 0.55],
+        [0.78, 0.76, 0.70], [0.14, 0.32, 0.22], [0.30, 0.30, 0.32], [0.85, 0.55, 0.12], [0.35, 0.10, 0.12],
+    ];
+    let avail: Vec<&str> = KINDS.iter().copied().filter(|k| crate::render::models::get(k).is_some()).collect();
+    let fallback = ["shuttle_van"];
+    let kinds: &[&str] = if avail.is_empty() { &fallback } else { &avail };
+    if crate::render::models::get(kinds[0]).is_none() {
+        return;
+    }
+    let left_hand = ap.icao.starts_with("EG") || ap.icao.starts_with("VI") || ap.icao.starts_with("VA") || ap.icao.starts_with("VH");
+    let roads = crate::render::geomesh::road_paths(ap.icao, ap.elevation_ft);
+    let mut budget = 260usize;
+    if std::env::var("DFL_DBG").is_ok() { eprintln!("traffic: {} roads, kinds {:?}", roads.len(), kinds); }
+    for (ri, rd) in roads.iter().enumerate() {
+        if budget == 0 {
+            break;
+        }
+        let n = ((rd.total / if rd.major { 38.0 } else { 70.0 }) as usize).clamp(1, if rd.major { 14 } else { 6 });
+        for k in 0..n.min(budget) {
+            let h = hash_u32(ri as u32 * 977 + k as u32 * 131 + 17);
+            let dir = if k % 2 == 0 { 1.0f32 } else { -1.0 };
+            let speed = if rd.major { 9.0 + (h % 700) as f32 / 100.0 } else { 4.5 + (h % 350) as f32 / 100.0 };
+            let off = (h >> 8) as f32 / 16_777_216.0 * rd.total;
+            let s = (off + dir * speed * time_s).rem_euclid(rd.total);
+            // locate the segment
+            let i = match rd.cum.binary_search_by(|c| c.partial_cmp(&s).unwrap_or(std::cmp::Ordering::Equal)) {
+                Ok(i) => i.min(rd.pts.len() - 2),
+                Err(i) => i.saturating_sub(1).min(rd.pts.len() - 2),
+            };
+            let (a, b) = (rd.pts[i], rd.pts[i + 1]);
+            let sl = (rd.cum[i + 1] - rd.cum[i]).max(1e-3);
+            let t = ((s - rd.cum[i]) / sl).clamp(0.0, 1.0);
+            let fwd = Vec3::new(b[0] - a[0], 0.0, b[2] - a[2]).normalize_or_zero() * dir;
+            if fwd == Vec3::ZERO {
+                continue;
+            }
+            // lane offset: driving side relative to the direction of travel
+            let side = if left_hand { -1.0 } else { 1.0 };
+            let rgt = Vec3::new(-fwd.z, 0.0, fwd.x) * -1.0;
+            let lane = rd.width * 0.25;
+            let pos = Vec3::new(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t) + rgt * (side * lane);
+            let heading = fwd.x.atan2(-fwd.z).to_degrees();
+            // gentle body motion: suspension heave and a touch of pitch on bumps
+            let bob = ((time_s * 7.0 + h as f32).sin() * 0.012).abs();
+            let kind = kinds[(h as usize >> 4) % kinds.len()];
+            let paint = if kind == "car_taxi" { [0.95, 0.74, 0.08] } else if kind == "bus_city" { [0.12, 0.38, 0.74] } else { PAINT[(h as usize >> 12) % PAINT.len()] };
+            let lv = Livery { primary: paint, secondary: paint, tail: paint, pattern: 0 };
+            let xf = make_transform(pos + Vec3::new(0.0, bob, 0.0), heading, 0.0, 0.0, Vec3::ONE);
+            push_model(batches, kind, xf, Some(&lv), &Pose::STATIC, night);
+            budget -= 1;
+            if budget == 0 {
+                break;
+            }
+        }
+    }
+}
+
+fn hash_u32(mut x: u32) -> u32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846ca68b);
+    x ^ (x >> 16)
 }

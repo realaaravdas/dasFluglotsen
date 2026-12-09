@@ -621,6 +621,11 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
         let mut edge = Acc::default();
         let mut rw_lights = Acc::default();
         let mut holds = Acc::default();
+        let mut cl_green = Acc::default();
+        let mut rw_center = Acc::default();
+        let mut sign_face = Acc::default();
+        let mut sign_body = Acc::default();
+        let mut stand_paint = Acc::default();
         let mut taxi_segs: Vec<([f32; 2], [f32; 2], f32)> = Vec::new();
         let mut edge_count = 0usize;
         for l in &geo.lines {
@@ -631,7 +636,10 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
                     }
                     if l.kind == L_TAXIWAY && edge_count < 9000 {
                         let hw = l.width * 0.5 + 0.7;
-                        walk(&l.pts, 30.0, |p, d| {
+                        walk(&l.pts, 14.0, |p, _d| {
+                            add_box(&mut cl_green, [p[0], 0.02, p[1]], 0.26, 0.05, 0.26, 0.0);
+                        });
+                        walk(&l.pts, 22.0, |p, d| {
                             for sg in [-1.0f32, 1.0] {
                                 edge_count += 1;
                                 add_box(&mut edge, [p[0] - d[1] * hw * sg, 0.03, p[1] + d[0] * hw * sg], 0.22, 0.26, 0.22, 0.0);
@@ -641,7 +649,10 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
                 }
                 L_RUNWAY => {
                     let hw = l.width * 0.5 + 1.6;
-                    walk(&l.pts, 60.0, |p, d| {
+                    walk(&l.pts, 30.0, |p, _d| {
+                        add_box(&mut rw_center, [p[0], 0.02, p[1]], 0.3, 0.05, 0.3, 0.0);
+                    });
+                    walk(&l.pts, 45.0, |p, d| {
                         for sg in [-1.0f32, 1.0] {
                             add_box(&mut rw_lights, [p[0] - d[1] * hw * sg, 0.03, p[1] + d[0] * hw * sg], 0.26, 0.3, 0.26, 0.0);
                         }
@@ -667,6 +678,15 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
                 let wide = w.clamp(14.0, 40.0);
                 for (off, thick) in [(-0.45f32, 0.16f32), (0.45, 0.16), (1.1, 0.16), (1.75, 0.16)] {
                     add_box(&mut holds, [pt.x + dir[0] * off, 0.06, pt.z + dir[1] * off], thick, 0.008, wide, yaw);
+                }
+                // mandatory-instruction sign (red face is approximated as a lit black-on-yellow location sign) on both sides
+                for sg in [-1.0f32, 1.0] {
+                    let lat = (w * 0.5 + 4.0) * sg;
+                    let (sx, sz) = (pt.x - dir[1] * lat, pt.z + dir[0] * lat);
+                    let g = 0.0;
+                    add_box(&mut sign_body, [sx, g + 0.35, sz], 2.0, 0.95, 0.14, yaw);
+                    add_box(&mut sign_face, [sx, g + 0.42, sz], 1.8, 0.78, 0.16, yaw);
+                    add_box(&mut sign_body, [sx, g, sz], 0.12, 0.4, 0.12, 0.0);
                 }
             }
         }
@@ -739,10 +759,37 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
                 ix += step;
             }
         }
+        // stand markings: yellow lead-in line, stop bar and number box from the (clearance-adjusted) stand nodes
+        if let Some(apd) = crate::data::airports::find_airport(icao) {
+            for n in apd.taxi_nodes.iter().filter(|n| matches!(n.kind, crate::data::airports::TaxiNodeKind::Gate | crate::data::airports::TaxiNodeKind::RemoteStand)) {
+                let r = n.heading_deg.to_radians();
+                let f = [r.sin(), -r.cos()];
+                let yaw = f[1].atan2(f[0]).to_degrees();
+                // lead-in centreline running 42 m back from the nose-wheel stop
+                for k in 0..21 {
+                    let s_ = 1.0 + k as f32 * 2.0;
+                    add_box(&mut stand_paint, [n.pos[0] - f[0] * s_, 0.075, n.pos[1] - f[1] * s_], 1.2, 0.01, 0.22, yaw);
+                }
+                // stop bar across the line, and a short taxi-in arrow head
+                add_box(&mut stand_paint, [n.pos[0] + f[0] * 0.3, 0.075, n.pos[1] + f[1] * 0.3], 0.3, 0.01, 3.2, yaw);
+                add_box(&mut stand_paint, [n.pos[0] - f[0] * 10.5, 0.076, n.pos[1] - f[1] * 10.5], 0.3, 0.01, 2.4, yaw + 25.0);
+                add_box(&mut stand_paint, [n.pos[0] - f[0] * 10.5, 0.076, n.pos[1] - f[1] * 10.5], 0.3, 0.01, 2.4, yaw - 25.0);
+                // stand identification board on a short post beside the stop bar
+                let (rx, rz) = (-f[1], f[0]);
+                add_box(&mut sign_body, [n.pos[0] + rx * 7.0, 0.0, n.pos[1] + rz * 7.0], 0.12, 1.6, 0.12, 0.0);
+                add_box(&mut sign_body, [n.pos[0] + rx * 7.0, 1.4, n.pos[1] + rz * 7.0], 0.1, 0.55, 0.9, yaw);
+                add_box(&mut sign_face, [n.pos[0] + rx * 7.0, 1.45, n.pos[1] + rz * 7.0], 0.14, 0.4, 0.75, yaw);
+            }
+        }
         let _ = lamps.verts.len();
         push(edge, identity_mat([0.1, 0.2, 0.7], 0.4, 0.0, 0.0, 0, 1.0, 0.0, lit_blue), false);
         push(rw_lights, identity_mat([0.9, 0.9, 0.85], 0.4, 0.0, 0.0, 0, 1.0, 0.0, lit_white), false);
         push(holds, identity_mat([0.95, 0.78, 0.1], 0.6, 0.0, 0.0, 0, 1.0, 0.0, ([0.0; 3], 0.0)), false);
+        push(cl_green, identity_mat([0.1, 0.8, 0.25], 0.4, 0.0, 0.0, 0, 1.0, 0.0, ([0.15, 1.0, 0.35], 3.5)), false);
+        push(rw_center, identity_mat([0.95, 0.95, 0.9], 0.4, 0.0, 0.0, 0, 1.0, 0.0, lit_white), false);
+        push(sign_body, identity_mat([0.04, 0.04, 0.05], 0.7, 0.2, 0.0, 0, 1.0, 0.0, ([0.0; 3], 0.0)), true);
+        push(sign_face, identity_mat([0.95, 0.78, 0.05], 0.5, 0.0, 0.0, 0, 1.0, 0.0, ([1.0, 0.8, 0.1], 0.9)), true);
+        push(stand_paint, identity_mat([0.95, 0.78, 0.1], 0.6, 0.0, 0.0, 0, 1.0, 0.0, ([0.0; 3], 0.0)), false);
         push(poles, identity_mat([0.40, 0.42, 0.45], 0.5, 0.6, 0.0, 7, 1.0, 0.3, ([0.0; 3], 0.0)), true);
         push(lamp_heads, identity_mat([0.9, 0.85, 0.7], 0.4, 0.0, 0.0, 0, 1.0, 0.0, lit_warm), false);
         push(sock_pole, identity_mat([0.85, 0.85, 0.88], 0.5, 0.3, 0.0, 7, 1.0, 0.2, ([0.0; 3], 0.0)), false);
@@ -755,4 +802,62 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
 
     let sea_y = ter.sea_y();
     Some(GeoWorld { batches, landcover: ter.lc, sea_y })
+}
+
+
+/// A drivable road centreline sampled at ~6 m with terrain heights, used for ambient traffic.
+pub struct RoadPath {
+    pub pts: Vec<[f32; 3]>,
+    pub cum: Vec<f32>,
+    pub total: f32,
+    pub width: f32,
+    pub major: bool,
+}
+
+/// Cached road centrelines of an airport's baked data (roads within ~3.2 km of the field).
+pub fn road_paths(icao: &str, elev_ft: i32) -> std::sync::Arc<Vec<RoadPath>> {
+    use std::sync::{Arc, Mutex, OnceLock};
+    static C: OnceLock<Mutex<HashMap<String, Arc<Vec<RoadPath>>>>> = OnceLock::new();
+    let m = C.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(v) = m.lock().unwrap().get(icao) {
+        return v.clone();
+    }
+    let mut out: Vec<RoadPath> = Vec::new();
+    if let Some(geo) = load_geo(icao) {
+        let ter = Terrain { dem: load_dem(icao), lc: None, elev_m: elev_ft as f32 * 0.3048 };
+        for l in geo.lines.iter().filter(|l| l.kind == L_ROAD_MAJOR || l.kind == L_ROAD_MINOR) {
+            if l.pts.len() < 2 || l.pts.iter().all(|q| q[0].hypot(q[1]) > 3200.0) {
+                continue;
+            }
+            let mut pts: Vec<[f32; 3]> = Vec::new();
+            for w in l.pts.windows(2) {
+                let (a, b) = (w[0], w[1]);
+                let len = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+                let n = ((len / 6.0).ceil() as usize).max(1);
+                for k in 0..n {
+                    let t = k as f32 / n as f32;
+                    let (x, z) = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t);
+                    pts.push([x, ter.ground(x, z).max(0.0) + 0.06, z]);
+                }
+            }
+            let e = *l.pts.last().unwrap();
+            pts.push([e[0], ter.ground(e[0], e[1]).max(0.0) + 0.06, e[1]]);
+            let mut cum = vec![0.0f32];
+            for i in 1..pts.len() {
+                let d = ((pts[i][0] - pts[i - 1][0]).powi(2) + (pts[i][2] - pts[i - 1][2]).powi(2)).sqrt();
+                cum.push(cum[i - 1] + d);
+            }
+            let total = *cum.last().unwrap();
+            if total > 40.0 {
+                out.push(RoadPath { pts, cum, total, width: l.width.max(5.0), major: l.kind == L_ROAD_MAJOR });
+            }
+        }
+    }
+    // nearest roads first so the traffic budget goes to the airport precinct
+    let d0 = |r: &RoadPath| r.pts.iter().map(|p| p[0].hypot(p[2])).fold(f32::MAX, f32::min);
+    out.sort_by(|a, b| d0(a).partial_cmp(&d0(b)).unwrap_or(std::cmp::Ordering::Equal));
+    out.truncate(500);
+    let a = Arc::new(out);
+    m.lock().unwrap().insert(icao.to_string(), a.clone());
+    a
 }

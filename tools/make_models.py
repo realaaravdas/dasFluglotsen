@@ -57,6 +57,29 @@ MATS = {
     "suitcase_a": ((0.08, 0.09, 0.11, 1), 0.6, 0.05, (0, 0, 0)),
     "suitcase_b": ((0.60, 0.10, 0.09, 1), 0.6, 0.05, (0, 0, 0)),
     "suitcase_c": ((0.15, 0.25, 0.48, 1), 0.6, 0.05, (0, 0, 0)),
+    # road vehicles: several body colours so ambient traffic can vary (game may tint paint_car_*)
+    "panel_line": ((0.30, 0.32, 0.36, 1), 0.7, 0.2, (0, 0, 0)),
+    "car_paint": ((0.9, 0.9, 0.9, 1), 0.28, 0.45, (0, 0, 0)),   # tinted per vehicle at runtime (livery path)
+    "paint_car_a": ((0.72, 0.74, 0.78, 1), 0.28, 0.45, (0, 0, 0)),   # silver
+    "paint_car_b": ((0.07, 0.08, 0.10, 1), 0.25, 0.40, (0, 0, 0)),   # black
+    "paint_car_c": ((0.62, 0.07, 0.08, 1), 0.28, 0.35, (0, 0, 0)),   # red
+    "paint_car_d": ((0.10, 0.20, 0.45, 1), 0.28, 0.35, (0, 0, 0)),   # blue
+    "paint_car_e": ((0.90, 0.91, 0.90, 1), 0.30, 0.25, (0, 0, 0)),   # white
+    "paint_car_f": ((0.22, 0.34, 0.26, 1), 0.30, 0.30, (0, 0, 0)),   # green
+    "paint_black": ((0.03, 0.03, 0.035, 1), 0.45, 0.20, (0, 0, 0)),
+    "chrome": ((0.85, 0.86, 0.88, 1), 0.12, 1.0, (0, 0, 0)),
+    "plate": ((0.92, 0.92, 0.88, 1), 0.5, 0.0, (0, 0, 0)),
+    "light_head": ((1, 1, 0.92, 1), 0.1, 0.0, (0.85, 0.85, 0.75)),
+    "light_tail": ((0.75, 0.03, 0.03, 1), 0.15, 0.0, (0.55, 0.02, 0.02)),
+    "light_amber": ((1.0, 0.6, 0.1, 1), 0.2, 0.0, (0.7, 0.3, 0.02)),
+    "reflective": ((0.78, 0.80, 0.82, 1), 0.25, 0.7, (0.0, 0.0, 0.0)),
+    "helmet": ((0.96, 0.96, 0.94, 1), 0.4, 0.05, (0, 0, 0)),
+    "boots": ((0.04, 0.04, 0.045, 1), 0.8, 0.0, (0, 0, 0)),
+    "hivis_orange": ((0.98, 0.42, 0.05, 1), 0.7, 0.0, (0, 0, 0)),
+    "paint_navy": ((0.06, 0.10, 0.22, 1), 0.34, 0.25, (0, 0, 0)),
+    "paint_lime": ((0.62, 0.78, 0.10, 1), 0.34, 0.25, (0, 0, 0)),
+    "alu": ((0.80, 0.82, 0.85, 1), 0.38, 0.85, (0, 0, 0)),
+    "mesh_dark": ((0.10, 0.10, 0.11, 1), 0.8, 0.3, (0, 0, 0)),
 }
 
 
@@ -627,6 +650,13 @@ def add_windows(model, fus, z0, z1, row_y_frac, pitch=0.508, size=(0.23, 0.34), 
             if nrm @ outward < 0:
                 q = q[::-1]
             model.quad(mat, *q, n=outward)
+            # dark rubber frame behind the glass
+            cf = fus.point(t, ang if side > 0 else 2 * math.pi - ang, off - 0.004)
+            fw, fh = hw + 0.03, hh + 0.03
+            qf = [cf - zh * fw - up * fh, cf + zh * fw - up * fh, cf + zh * fw + up * fh, cf - zh * fw + up * fh]
+            if norm(np.cross(qf[1] - qf[0], qf[2] - qf[0])) @ outward < 0:
+                qf = qf[::-1]
+            model.quad("panel_line", *qf, n=outward)
 
 
 def add_panel(model, fus, t0, t1, a0, a1, mat="glass", off=0.02, nx=4, ny=4):
@@ -681,6 +711,81 @@ def add_engine(model, c, length, diam, mat="nacelle", spin=True, tail_cone=0.0):
     model.revolve("engine_dark", [(0.88 * length, 0.62 * R), (0.99 * length, 0.62 * R), (1.0 * length, 0.47 * R)], "z", c, seg=20)
 
 
+
+def add_panel_lines(m, fus, S):
+    """Fuselage skin joints: circumferential frames + longitudinal lap lines as thin dark strips."""
+    L = fus.L
+    ne, te = S["nose"] / L, 1 - S["tail"] / L
+    d = 0.0055 / L
+    nseg = 30
+    angs = np.linspace(0, 2 * math.pi, nseg + 1)
+    pitch = 3.4 if L < 50 else 4.2
+    ts = np.arange(ne * 0.55, te + 0.01, pitch / L)
+    for t in ts:
+        P = np.array([[fus.point(t + dd, a, 0.004) for a in angs] for dd in (-d, d)])
+        m.grid("panel_line", P, closed=True, ref=np.array([[0, fus.cy(t), -L / 2 + t * L]] * 2))
+    ws = S.get("win_y", 0.3)
+    wang = math.acos(ws)
+    for deg in (22, 108, 138):
+        a_ = math.radians(deg)
+        for sg in (1, -1):
+            tt = np.linspace(ne * 0.8, te + 0.02, 26)
+            aa = a_ if sg > 0 else 2 * math.pi - a_
+            da = 0.003 / (fus.W / 2) * 1.6
+            P = np.array([[fus.point(t, aa + k * da, 0.004) for k in (-1, 1)] for t in tt])
+            m.grid("panel_line", P, closed=False, ref=np.array([[0, fus.cy(t), -L / 2 + t * L] for t in tt]))
+    # crown + belly seams
+    for aa in (0.0, math.pi):
+        tt = np.linspace(ne * 0.8, te, 26)
+        P = np.array([[fus.point(t, aa + k * 0.003, 0.004) for k in (-1, 1)] for t in tt])
+        m.grid("panel_line", P, closed=False, ref=np.array([[0, fus.cy(t), -L / 2 + t * L] for t in tt]))
+
+
+def add_cockpit_frames(m, fus, S):
+    ne = S["nose"] / fus.L
+    if S.get("mask"):   # A350 / 787 style dark wrap-around mask
+        add_panel(m, fus, ne * 0.60, ne * 0.99, math.radians(6), math.radians(74), mat="panel_line", off=0.012, nx=4, ny=8)
+    t0, t1 = ne * 0.70, ne * 0.97
+    for a in (14, 31, 45.5, 66):
+        add_panel(m, fus, t0, t1, math.radians(a - 0.7), math.radians(a + 0.7), mat="engine_dark", off=0.026, nx=3, ny=1)
+    for t, w in ((t0, 0.004), (t1, 0.004), ((t0 + t1) / 2, 0.0025)):
+        add_panel(m, fus, t - w, t + w, math.radians(14), math.radians(66), mat="engine_dark", off=0.026, nx=1, ny=6)
+    # radome at the nose tip
+    P = np.array([[fus.point(t, a, 0.012) for a in np.linspace(0, 2 * math.pi, 25)] for t in np.linspace(0.0005, ne * 0.34, 7)])
+    m.grid("panel_line", P, closed=True, ref=np.array([[0, fus.cy(t), -fus.L / 2 + t * fus.L] for t in np.linspace(0.0005, ne * 0.34, 7)]))
+
+
+def add_nacelle_details(m, c, length, diam, chevrons=False, flat=0.0):
+    R = diam / 2
+    prof_r = lambda f: float(np.interp(f, [0, 0.012, 0.06, 0.28, 0.62, 0.88, 1.0], [0.89, 0.97, 1.0, 0.995, 0.93, 0.80, 0.68])) * R
+    # inlet lip highlight ring
+    m.revolve("engine_metal", [(0.0, 0.885 * R), (0.006 * length, 0.925 * R), (0.016 * length, 0.975 * R)], "z", c, seg=32)
+    # cowl / reverser seams
+    for f in (0.30, 0.58, 0.64, 0.84):
+        m.revolve("panel_line", [((f - 0.004) * length, prof_r(f) + 0.004), ((f + 0.004) * length, prof_r(f) + 0.004)], "z", c, seg=32)
+    # access-panel latches along the lower cowl
+    for k in range(3):
+        a = math.radians(150 + k * 30)
+        m.box("panel_line", (c[0] + math.sin(a) * prof_r(0.4), c[1] + math.cos(a) * prof_r(0.4), c[2] + 0.4 * length), (0.18, 0.18, 0.5))
+    # exhaust nozzle ring + centre-body
+    m.revolve("engine_metal", [(0.96 * length, 0.585 * R), (1.0 * length, 0.575 * R), (1.012 * length, 0.55 * R)], "z", c, seg=24)
+    m.revolve("engine_dark", [(1.0 * length, 0.555 * R), (1.0 * length - 0.02, 0.45 * R)], "z", c, seg=24)
+    if chevrons:
+        n = 16
+        r0 = 0.68 * R
+        for k in range(n):
+            a0, a1 = 2 * math.pi * k / n, 2 * math.pi * (k + 1) / n
+            am = (a0 + a1) / 2
+            p0 = (c[0] + r0 * math.sin(a0), c[1] + r0 * math.cos(a0), c[2] + length - 0.01)
+            p1 = (c[0] + r0 * math.sin(a1), c[1] + r0 * math.cos(a1), c[2] + length - 0.01)
+            p2 = (c[0] + (r0 * 0.95) * math.sin(am), c[1] + (r0 * 0.95) * math.cos(am), c[2] + length + 0.32 * R * 0.35)
+            nrm = (math.sin(am), math.cos(am), 0.15)
+            m.poly_flat("nacelle", [p0, p1, p2], nrm)
+            m.poly_flat("nacelle", [p0, p2, p1], (-nrm[0], -nrm[1], -nrm[2]))
+    else:
+        pass
+
+
 def build_airliner(name, S):
     m = Model(name)
     L, W = S["L"], S["W"]
@@ -701,6 +806,23 @@ def build_airliner(name, S):
         if S.get("win2"):
             add_windows(m, fus, -L / 2 + L * 0.13, -L / 2 + L * 0.62, S["win2"], pitch=0.62, size=(0.22, 0.30))
     add_doors(m, fus, S["doors"], y_frac=S.get("door_y", 0.10), size=S.get("door_size", (1.0, 1.9)))
+    add_panel_lines(m, fus, S)
+    add_cockpit_frames(m, fus, S)
+    # door windows + handles on the passenger doors, static ports, blade antennas, SATCOM blister
+    if not S.get("cargo"):
+        for fr in S["doors"]:
+            for side in (1, -1):
+                ang = math.acos(max(-1, min(1, S.get("door_y", 0.10))))
+                c = fus.point(fr, ang if side > 0 else 2 * math.pi - ang, 0.017)
+                nrm = np.array([side * math.sin(ang), math.cos(ang), 0])
+                m.box("glass", c + nrm * 0.004 + np.array([0, 0.45, -0.18]), (0.015 if True else 0, 0.3, 0.2)) if False else None
+                m.box("engine_metal", c + np.array([side * 0.012, -0.05, 0.33]), (0.02, 0.05, 0.16))
+    for side in (1, -1):
+        pp = fus.point(0.10, math.radians(78) if side > 0 else 2 * math.pi - math.radians(78), 0.01)
+        m.box("panel_line", pp, (0.02, 0.08, 0.08))
+        pp = fus.point(0.065, math.radians(98) if side > 0 else 2 * math.pi - math.radians(98), 0.01)
+        m.box("engine_dark", pp, (0.02, 0.07, 0.07))
+    m.rbox("door", (0, ah + fus.H / 2 + fus.hump + 0.1, -L / 2 + L * 0.30), (0.5, 0.16, 1.2), 0.07)
     # belly fairing (wing-body)
     wz = -L / 2 + S["wing_x"] * L  # LE root z
     fair_len = S["root_chord"] * 0.95
@@ -792,6 +914,13 @@ def build_airliner(name, S):
             r_ = 0.05 + 0.011 * ch_
             m.revolve("flap_track", [(0, 0.0), (0.18 * ln, r_ * 0.9), (0.55 * ln, r_), (0.85 * ln, r_ * 0.6), (ln, 0.0)], "z",
                       (sg * x, y - 0.10 - 0.015 * ch_, z + 0.72 * ch_), seg=12)
+        if S.get("fence"):
+            for u_ in S["fence"]:
+                st_ = interp_stations(wing_st, u_, u_)[0]
+                x_, y_, z_ = st_["p"]
+                m.box("wing", (sg * x_, y_ + 0.05, z_ + st_["c"] * 0.25), (0.03, 0.42, st_["c"] * 0.5))
+        # wing-tip strobe (white) at the trailing edge
+        m.box("light_white", (sg * tip_x, tip_y + 0.02, tip_z + 1.1), (0.1, 0.1, 0.16))
         # wing-tip navigation light + strobe, landing light at the root
         m.box("light_red" if mir else "light_green", (sg * tip_x, tip_y + 0.02, tip_z + 0.55), (0.14, 0.14, 0.28))
         m.box("light_white", (sg * (root_x + 3.2), yr - 0.28, wz + 0.4), (0.4, 0.1, 0.5))
@@ -809,6 +938,9 @@ def build_airliner(name, S):
         cy = wy - drop
         for sgn in (1, -1):
             add_engine(m, (sgn * xe, cy, cz), le, de)
+            add_nacelle_details(m, (sgn * xe, cy, cz), le, de, chevrons=S.get("chevrons", False))
+            if S.get("nac_flat"):   # 737-style flattened nacelle belly: scoop + anti-ice lip bump
+                m.box("nacelle", (sgn * xe, cy - de * 0.43, cz + le * 0.28), (de * 0.46, 0.06, le * 0.52))
             with m.group("fan%d_%s" % (ei, "l" if sgn < 0 else "r"), "spin", (sgn * xe, cy, cz), (0, 0, 1), 1.0):
                 fan_blades(m, (sgn * xe, cy, cz + 0.10 * le), de / 2, nb=18)
             pz0, pz1 = cz + le * 0.18, cz + le * 0.92
@@ -949,7 +1081,7 @@ SPECS = {
                  hs_span=12.45, hs_root=3.6, hs_tip=1.2, hs_sweep=29, nose_gear_t=0.115, nose_tyre=0.38,
                  main_gear=dict(x=3.8, z=3.1, tyre=0.58, axles=1), doors=[0.115, 0.46, 0.60, 0.885], win_y=0.30),
     "B737": dict(L=38.5, W=3.76, H=4.0, axis_h=3.4, nose=4.9, tail=9.2, droop=0.35, upsweep=0.95, wing_x=0.385, root_chord=7.0, mid_chord=4.2,
-                 tip_chord=1.7, span=35.8, sweep=25.5, dihedral=6.0, tip="blended", tip_h=2.4, wing_low=0.55,
+                 tip_chord=1.7, span=35.8, sweep=25.5, dihedral=6.0, tip="blended", tip_h=2.4, wing_low=0.55, nac_flat=1,
                  engines=[dict(x=5.15, d=2.3, len=4.2, fwd=2.5, drop=1.15)], fin_h=6.3, fin_root=6.0, fin_tip=2.1, fin_sweep=36,
                  hs_span=14.3, hs_root=3.5, hs_tip=1.3, hs_sweep=32, nose_gear_t=0.12, nose_tyre=0.36,
                  main_gear=dict(x=3.5, z=3.0, tyre=0.55, axles=1), doors=[0.11, 0.42, 0.58, 0.86], win_y=0.30),
@@ -959,30 +1091,30 @@ SPECS = {
                  hs_span=21.8, hs_root=7.0, hs_tip=2.3, hs_sweep=36, nose_gear_t=0.105, nose_tyre=0.55,
                  main_gear=dict(x=5.5, z=9.5, tyre=0.65, axles=3), doors=[0.10, 0.27, 0.46, 0.64, 0.86], win_y=0.30),
     "B787": dict(L=62.8, W=5.77, H=5.97, axis_h=4.9, nose=7.6, tail=14.0, droop=0.5, upsweep=1.4, wing_x=0.40, root_chord=11.0, mid_chord=6.2,
-                 tip_chord=2.0, span=60.1, sweep=32.2, dihedral=5.0, tip="raked", tip_h=2.4, wing_low=0.50, flex=2.2,
+                 tip_chord=2.0, span=60.1, sweep=32.2, dihedral=5.0, tip="raked", tip_h=2.4, wing_low=0.50, flex=2.2, chevrons=True, mask=True,
                  engines=[dict(x=9.0, d=3.55, len=6.2, fwd=3.6, drop=2.5)], fin_h=8.2, fin_root=8.8, fin_tip=3.2, fin_sweep=38,
                  hs_span=19.0, hs_root=5.6, hs_tip=1.9, hs_sweep=34, nose_gear_t=0.105, nose_tyre=0.5,
                  main_gear=dict(x=5.1, z=8.0, tyre=0.6, axles=2), doors=[0.10, 0.28, 0.50, 0.70, 0.88], win_y=0.30),
     "A350": dict(L=66.8, W=5.96, H=6.09, axis_h=5.0, nose=8.4, tail=15.0, droop=0.5, upsweep=1.5, wing_x=0.40, root_chord=11.5, mid_chord=6.4,
-                 tip_chord=2.1, span=64.8, sweep=31.9, dihedral=5.0, tip="blended", tip_h=3.2, cant=72, wing_low=0.50, flex=1.6,
+                 tip_chord=2.1, span=64.8, sweep=31.9, dihedral=5.0, tip="blended", tip_h=3.2, cant=72, wing_low=0.50, flex=1.6, chevrons=True, mask=True,
                  engines=[dict(x=9.6, d=3.75, len=6.5, fwd=3.8, drop=2.7)], fin_h=8.6, fin_root=9.0, fin_tip=3.4, fin_sweep=38,
                  hs_span=20.0, hs_root=5.8, hs_tip=2.0, hs_sweep=35, nose_gear_t=0.105, nose_tyre=0.52,
                  main_gear=dict(x=5.2, z=8.4, tyre=0.62, axles=3), doors=[0.10, 0.28, 0.50, 0.70, 0.88], win_y=0.30),
     "A380": dict(L=72.7, W=7.14, H=8.4, axis_h=6.2, nose=9.0, tail=19.0, droop=0.6, upsweep=1.9, wing_x=0.385, root_chord=17.0, mid_chord=9.0,
-                 tip_chord=2.8, span=79.8, sweep=33.5, dihedral=5.5, tip="blended", tip_h=3.3, cant=82, wing_low=0.52, flex=1.4,
+                 tip_chord=2.8, span=79.8, sweep=33.5, dihedral=5.5, tip="blended", tip_h=3.3, cant=82, wing_low=0.52, flex=1.4, hump=1.1, hump_t=(0.075, 0.80), fence=[0.45],
                  engines=[dict(x=12.0, d=3.7, len=6.8, fwd=4.0, drop=2.6), dict(x=25.0, d=3.7, len=6.8, fwd=3.6, drop=2.9)],
                  fin_h=10.8, fin_root=11.0, fin_tip=4.8, fin_sweep=42, hs_span=30.4, hs_root=9.0, hs_tip=3.0, hs_sweep=38,
                  nose_gear_t=0.10, nose_tyre=0.58, main_gear=dict(x=6.0, z=11.5, tyre=0.65, axles=2),
                  body_gear=[dict(x=2.2, z=14.0, axles=3)], doors=[0.095, 0.25, 0.46, 0.62, 0.85], win_y=0.22, win2=0.74,
                  door_y=0.0, door_size=(1.1, 2.0)),
     "B747F": dict(L=76.3, W=6.5, H=7.0, axis_h=5.6, nose=9.0, tail=17.0, droop=0.5, upsweep=1.7, wing_x=0.385, root_chord=15.5, mid_chord=8.4,
-                  tip_chord=2.8, span=68.4, sweep=37.5, dihedral=6.5, tip="blended", tip_h=3.6, cant=80, wing_low=0.50, flex=1.2,
+                  tip_chord=2.8, span=68.4, sweep=37.5, dihedral=6.5, tip="blended", tip_h=3.6, cant=80, wing_low=0.50, flex=1.2, fence=[0.5],
                   engines=[dict(x=11.4, d=3.0, len=6.0, fwd=3.6, drop=2.4), dict(x=23.5, d=3.0, len=6.0, fwd=3.2, drop=2.6)],
                   fin_h=11.0, fin_root=10.2, fin_tip=4.3, fin_sweep=40, hs_span=22.0, hs_root=8.0, hs_tip=2.6, hs_sweep=37,
                   nose_gear_t=0.115, nose_tyre=0.58, main_gear=dict(x=5.3, z=9.0, tyre=0.62, axles=2),
                   body_gear=[dict(x=2.3, z=12.0, axles=2)], doors=[0.12, 0.7], hump=1.9, cargo=True),
     "MD11F": dict(L=61.2, W=6.0, H=6.1, axis_h=5.0, nose=7.5, tail=14.0, droop=0.45, upsweep=1.6, wing_x=0.40, root_chord=12.0, mid_chord=6.6,
-                  tip_chord=2.3, span=51.7, sweep=35, dihedral=6.0, tip="blended", tip_h=2.8, cant=80, wing_low=0.52,
+                  tip_chord=2.3, span=51.7, sweep=35, dihedral=6.0, tip="blended", tip_h=2.8, cant=80, wing_low=0.52, fence=[0.55],
                   engines=[dict(x=10.0, d=2.95, len=5.8, fwd=3.4, drop=2.1)], fin_h=7.2, fin_root=8.5, fin_tip=3.4, fin_sweep=44,
                   hs_span=17.0, hs_root=6.5, hs_tip=2.2, hs_sweep=36, nose_gear_t=0.10, nose_tyre=0.5,
                   main_gear=dict(x=5.0, z=8.0, tyre=0.58, axles=2), body_gear=[dict(x=0.0, z=9.5, axles=2)],
@@ -1430,10 +1562,8 @@ def main():
     for name, S in SPECS.items():
         builders.append(build_airliner(name, S))
     builders.append(build_c172())
-    for f in (vehicle_tug, vehicle_stair, vehicle_pax_bus, vehicle_bag_tractor, vehicle_bag_cart, vehicle_fuel, vehicle_loader,
-              vehicle_loader_belt, vehicle_toilet, vehicle_deice, vehicle_fire, vehicle_ambulance, vehicle_shuttle, vehicle_buggy,
-              person, suitcases):
-        builders.append(f())
+    import vehicles
+    builders += vehicles.build_all()
     for m in builders:
         tris = m.write_glb(os.path.join(OUT, m.name + ".glb"))
         meta[m.name] = m.meta

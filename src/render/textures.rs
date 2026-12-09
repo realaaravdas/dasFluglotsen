@@ -404,14 +404,14 @@ fn sample_layer_pbr(layer: u32, u: f32, v: f32) -> TexelPbr {
             let n = value_noise_tile(u, v, 16, 1201);
             let n2 = value_noise_tile(u, v, 64, 1213);
             let stain = value_noise_tile(u, v, 6, 1217);
-            let patch = hash2((u * 3.0).floor() as i32, (v * 3.0).floor() as i32, 1223) > 0.88
+            let patch = hash2((u * 3.0).floor() as i32, (v * 3.0).floor() as i32, 1223) > 0.955
                 && ((u * 3.0).fract() > 0.2 && (u * 3.0).fract() < 0.7 && (v * 3.0).fract() > 0.3 && (v * 3.0).fract() < 0.6);
             let mut g = 0.66 + n * 0.08 + n2 * 0.04 - stain * 0.10;
             if line {
                 g -= 0.12;
             }
             if patch {
-                g = 0.16 + n2 * 0.05;
+                g = 0.42 + n2 * 0.05;
             }
             return_texel([g, g * 0.99, g * 0.96, 1.0], if patch { 0.95 } else { 0.72 }, 0.5 + if line { -0.2 } else { 0.0 }, if line { 0.7 } else { 1.0 }, 1.6)
         }

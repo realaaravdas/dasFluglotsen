@@ -162,6 +162,35 @@ def ring_surface(m, mat, profile, seg=40, flip=False):
     m.grid(mat, P, closed=True, ref=ref, flip=flip)
 
 
+DOOR_DEG = 105.0          # balcony door bearing (matches sim::tower::BALCONY_DOOR_DEG)
+DOOR_HALF = 4.4           # half opening angle (deg) cut out of the knee wall / sill at the door (about 0.64 m at r 8.4)
+
+
+def ring_surface_cut(m, mat, profile, flip=False):
+    """Like ring_surface (seg = N_PANE) but leaves the balcony-door opening free of wall."""
+    ni = len(profile)
+    for k in range(N_PANE):
+        e0 = WIN_OFF + k * 360.0 / N_PANE
+        e1 = e0 + 360.0 / N_PANE
+        mid = 0.5 * (e0 + e1)
+        half = 180.0 / N_PANE
+        lo, hi = DOOR_DEG - DOOR_HALF, DOOR_DEG + DOOR_HALF
+        spans = [(e0, e1)]
+        if e0 < hi and e1 > lo:
+            spans = [(a, b) for a, b in ((e0, min(e1, lo)), (max(e0, hi), e1)) if b - a > 0.2]
+        for a, b in spans:
+            angs = np.radians([a, b])
+            P = []
+            for (y, rho) in profile:
+                row = []
+                for t in angs:
+                    r = rho * math.cos(math.radians(half)) / math.cos(t - math.radians(mid))
+                    row.append((r * math.sin(t), y, -r * math.cos(t)))
+                P.append(row)
+            ref = np.array([(0, y, 0) for (y, rho) in profile])
+            m.grid(mat, np.array(P), closed=False, ref=ref, flip=flip)
+
+
 # ===============================================================================================================
 #  1. floor: carpet tiles with seams, perimeter nosing, cable-trench gratings
 # ===============================================================================================================
@@ -210,16 +239,17 @@ def rv(y):
 def build_shell():
     m = Model("tower_shell")
     # knee wall, inside face (kick plate, panel, grille band, top rail) -- normals point inward
-    ring_surface(m, "floor_dark", [(0.0, 8.34), (0.11, 8.34)], seg=N_PANE, flip=True)
-    ring_surface(m, "wall_panel", [(0.11, 8.34), (0.74, 8.40)], seg=N_PANE, flip=True)
-    ring_surface(m, "trim_dark", [(0.74, 8.40), (0.82, 8.42)], seg=N_PANE, flip=True)
-    ring_surface(m, "alu", [(0.30, 8.335), (0.305, 8.335)], seg=N_PANE, flip=True)
-    # panel seams and louvres on the knee wall (per facet)
+    ring_surface_cut(m, "floor_dark", [(0.0, 8.34), (0.11, 8.34)], flip=True)
+    ring_surface_cut(m, "wall_panel", [(0.11, 8.34), (0.74, 8.40)], flip=True)
+    ring_surface_cut(m, "trim_dark", [(0.74, 8.40), (0.82, 8.42)], flip=True)
+    ring_surface_cut(m, "alu", [(0.30, 8.335), (0.305, 8.335)], flip=True)
+    # panel seams and louvres on the knee wall (per facet); the facet holding the balcony door stays bare
     for k in range(N_PANE):
         a = math.radians(k * 360 / N_PANE)
         dirn = np.array([math.sin(a), 0, -math.cos(a)])
-        tang = np.array([math.cos(a), 0, math.sin(a)])
         yaw = k * 360 / N_PANE
+        if abs((yaw - DOOR_DEG + 180) % 360 - 180) < 12.0:
+            continue
         base = dirn * 8.30
         obox(m, "trim_dark", base + (0, 0.42, 0), (0.014, 0.62, 0.014), ry=-yaw)
         w = 2 * 8.34 * math.tan(math.pi / N_PANE)
@@ -229,9 +259,11 @@ def build_shell():
         else:           # perforated acoustic panel
             for q in range(3):
                 obox(m, "console_kick", dirn * 8.29 + (0, 0.2 + q * 0.2, 0), (w * 0.8, 0.07, 0.01), ry=-yaw + 90)
-    # window sill (aluminium, sloping outward)
-    annulus(m, "alu", Y_SILL, 8.42, rv(Y_SILL) + 0.12, seg=N_PANE, a0=WIN_OFF, a1=360 + WIN_OFF)
-    ring_surface(m, "alu", [(0.82, 8.42), (Y_SILL, 8.42)], seg=N_PANE, flip=True)
+    # window sill (aluminium, sloping outward), interrupted by the door
+    gap_lo, gap_hi = DOOR_DEG - DOOR_HALF, DOOR_DEG + DOOR_HALF
+    annulus(m, "alu", Y_SILL, 8.42, rv(Y_SILL) + 0.12, seg=N_PANE * 2, a0=WIN_OFF, a1=gap_lo)
+    annulus(m, "alu", Y_SILL, 8.42, rv(Y_SILL) + 0.12, seg=N_PANE * 2, a0=gap_hi, a1=360 + WIN_OFF)
+    ring_surface_cut(m, "alu", [(0.82, 8.42), (Y_SILL, 8.42)], flip=True)
     # slim canted mullions (every facet corner) + glazing bead rings
     for k in range(N_PANE):
         a = math.radians(k * 360 / N_PANE + WIN_OFF)

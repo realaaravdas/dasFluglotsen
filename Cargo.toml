@@ -50,6 +50,7 @@ jpeg-decoder = "0.3"
 egui = { version = "0.38.0", features = ["default_fonts"] }
 egui-wgpu = { version = "0.38.0", default-features = false, features = ["winit"] }
 egui-winit = { version = "0.38.0", default-features = false, features = ["clipboard"] }
+rodio = { version = "0.21", default-features = false, features = ["playback"] }
 
 [profile.release]
 opt-level = 3

@@ -12,6 +12,10 @@ use glam::{Mat4, Vec3};
 pub mod airlights;
 #[path = "dress.rs"]
 pub mod dress;
+#[path = "interior.rs"]
+pub mod interior;
+#[path = "walkmap.rs"]
+pub mod walkmap;
 
 pub use crate::sim::tower::{BALCONY_DOOR_DEG, BALCONY_OUT_M};
 /// Height of the balcony railing above the grating.
@@ -879,7 +883,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
         if real && matches!(ac.phase, crate::sim::aircraft::FlightPhase::AtGateTurnaround) && ac.pos[1] < 1.0 {
             let sv = batches.suppress;
             batches.suppress = false;
-            push_dock_bridge(batches, ap, ac.pos, ac.heading_deg, ac.aircraft_type.length_m(), night);
+            push_dock_bridge(batches, ap, ac.pos, ac.heading_deg, ac.aircraft_type.length_m(), night, time_s);
             batches.suppress = sv;
         }
     }
@@ -971,6 +975,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
     batches.suppress = false;
     airlights::push_airfield_lights(batches, sim, night, time_s);
     dress::push_ksfo_dressing(batches, ap, night, crate::render::crew::cam_pos());
+    interior::push_ksfo_interiors(batches, ap, night, crate::render::crew::cam_pos(), time_s);
 
     // 13. Weather particles (rain streaks, snow flakes, splashes, lightning) are rendered per pixel in shader.wgsl
     // with true depth layering, so no particle geometry is emitted here.
@@ -3088,13 +3093,16 @@ fn push_pine_forests(batches: &mut SceneBatches, ap: &AirportDef, snow: bool) {
 fn push_tower_balcony(batches: &mut SceneBatches, tw: &crate::data::airports::TowerDef, night: f32) {
     let edge_r = (tw.cab_radius_m * 0.84).max(4.4);
     let out_r = edge_r + BALCONY_OUT_M;
-    let floor_y = tw.cab_height_m + 0.03;
+    // grating top is flush with the cab floor (no step at the door)
+    let floor_y = tw.cab_height_m - 0.03;
     let o = Vec3::new(tw.pos[0], 0.0, tw.pos[2]);
     let n = 48usize;
     let steel = [0.30, 0.32, 0.35];
     let rail_col = [0.88, 0.89, 0.91];
-    let mid_r = (edge_r - 0.15 + out_r) * 0.5;
-    let wdt = out_r - edge_r + 0.15;
+    // the grating starts at the glazing line (the cab carpet / console zone is inside it)
+    let in_r = 8.38 * tw.cab_radius_m / 9.0;
+    let mid_r = (in_r + out_r) * 0.5;
+    let wdt = out_r - in_r;
     for i in 0..n {
         let ang = i as f32 / n as f32 * std::f32::consts::TAU;
         let (sa, ca) = (ang.sin(), -ang.cos());
@@ -3155,11 +3163,12 @@ fn push_tower_balcony(batches: &mut SceneBatches, tw: &crate::data::airports::To
         batches.push(MeshKind::Box, inst(make_transform(dp(sg * 0.575, fy + 1.15, rg), dyaw, 0.0, 0.0, Vec3::new(0.07, 2.3, 0.14)), frame, 1.0, [0.0; 3], 0.0, 0.4, 0.6, 0.0, false), false);
     }
     batches.push(MeshKind::Box, inst(make_transform(dp(0.0, fy + 2.3, rg), dyaw, 0.0, 0.0, Vec3::new(1.22, 0.09, 0.14)), frame, 1.0, [0.0; 3], 0.0, 0.4, 0.6, 0.0, false), false);
-    batches.push(MeshKind::Box, inst(make_transform(dp(0.0, fy + 0.04, rg), dyaw, 0.0, 0.0, Vec3::new(1.12, 0.07, 0.3)), frame, 1.0, [0.0; 3], 0.0, 0.4, 0.6, 0.0, false), false);
-    // open leaf (hinged on the +tangent jamb, swung 90 degrees outwards), dark glass with a push bar
-    let leaf_c = dp(0.55, fy + 1.1, rg + 0.53);
-    batches.push(MeshKind::Box, inst(make_transform(leaf_c, dyaw + 90.0, 0.0, 0.0, Vec3::new(1.04, 2.14, 0.04)), [0.05, 0.08, 0.11], 0.5, [0.0; 3], 0.0, 0.05, 0.6, 0.0, false), true);
-    batches.push(MeshKind::Box, inst(make_transform(leaf_c + Vec3::new(sb * 0.0, 0.0, 0.0), dyaw + 90.0, 0.0, 0.0, Vec3::new(0.7, 0.04, 0.06)), [0.7, 0.72, 0.75], 1.0, [0.0; 3], 0.0, 0.3, 0.8, 0.0, false), false);
+    batches.push(MeshKind::Box, inst(make_transform(dp(0.0, fy + 0.005, rg - 0.05), dyaw, 0.0, 0.0, Vec3::new(1.12, 0.02, 0.5)), frame, 1.0, [0.0; 3], 0.0, 0.4, 0.6, 0.0, false), false);
+    // open leaf: hinged on the +tangent jamb and swung through 180 degrees so it lies flat against the outside of the glazing
+    let leaf_c = dp(0.55 + 0.52, fy + 1.1, rg + 0.14);
+    batches.push(MeshKind::Box, inst(make_transform(leaf_c, dyaw, 0.0, 0.0, Vec3::new(1.04, 2.14, 0.04)), [0.05, 0.08, 0.11], 0.5, [0.0; 3], 0.0, 0.05, 0.6, 0.0, false), true);
+    batches.push(MeshKind::Box, inst(make_transform(dp(0.55 + 0.52, fy + 1.05, rg + 0.19), dyaw, 0.0, 0.0, Vec3::new(1.08, 2.18, 0.03)), frame, 1.0, [0.0; 3], 0.0, 0.4, 0.6, 0.0, false), false);
+    batches.push(MeshKind::Box, inst(make_transform(dp(0.55 + 0.95, fy + 1.0, rg + 0.22), dyaw, 0.0, 0.0, Vec3::new(0.05, 0.04, 0.5)), [0.7, 0.72, 0.75], 1.0, [0.0; 3], 0.0, 0.3, 0.8, 0.0, false), false);
     // lit exit sign above the opening + a lamp lighting the landing
     batches.push(MeshKind::Box, inst(make_transform(dp(0.0, fy + 2.5, rg + 0.1), dyaw, 0.0, 0.0, Vec3::new(0.46, 0.17, 0.05)), [0.05, 0.6, 0.2], 1.0, [0.1, 1.0, 0.3], 1.6 + night * 1.6, 0.4, 0.0, 0.0, true), false);
     // wall lamps under the visor
@@ -4885,7 +4894,7 @@ fn push_gate_fleet(batches: &mut SceneBatches, ap: &AirportDef, sim: &Simulation
         ac.pos = [g.pos[0] - f[0] * l * 0.34, 0.0, g.pos[1] - f[1] * l * 0.34];
         ac.landing_lights = false;
         push_aircraft(batches, &ac, time_s, night);
-        push_dock_bridge(batches, ap, ac.pos, g.heading_deg, l, night);
+        push_dock_bridge(batches, ap, ac.pos, g.heading_deg, l, night, time_s);
         count += 1;
 
         // --- ground crew around the parked aircraft: chocks, marshaller, loader belt + handlers, fuelling, drivers ---
@@ -4898,7 +4907,7 @@ fn push_gate_fleet(batches: &mut SceneBatches, ap: &AirportDef, sim: &Simulation
 
 /// Passenger boarding bridge from the nearest terminal wall to the forward-left door of a parked aircraft:
 /// rotunda at the wall, telescoping tunnel, support column on wheels, canopy docked at the door.
-fn push_dock_bridge(batches: &mut SceneBatches, ap: &AirportDef, pos: [f32; 3], heading: f32, l: f32, night: f32) {
+fn push_dock_bridge(batches: &mut SceneBatches, ap: &AirportDef, pos: [f32; 3], heading: f32, l: f32, night: f32, time_s: f32) {
     let diam = (l * 0.095).clamp(1.6, 7.2);
     if l < 30.0 {
         return;
@@ -4909,6 +4918,8 @@ fn push_dock_bridge(batches: &mut SceneBatches, ap: &AirportDef, pos: [f32; 3], 
     // aim at the wall just ahead and to the left of the nose so the tunnel passes beside the nose, not through it
     let aim = [door[0] + f[0] * (l * 0.23 + 6.0) - r[0] * 6.0, door[1] + f[1] * (l * 0.23 + 6.0) - r[1] * 6.0];
     let Some(w) = crate::data::airports::nearest_wall(ap.icao, aim, 80.0) else { return };
+    // the hold-room glass is the real wall the bridge docks onto
+    let w = interior::dock_point(ap, w).unwrap_or(w);
     let (dx, dz) = (door[0] - w[0], door[1] - w[1]);
     let d = (dx * dx + dz * dz).sqrt();
     if d < 5.0 {
@@ -4926,6 +4937,8 @@ fn push_dock_bridge(batches: &mut SceneBatches, ap: &AirportDef, pos: [f32; 3], 
         let t1 = cab_c - dir * 1.55;
         let lt = (t1 - t0).dot(dir).max(4.0);
         let st = Pose::STATIC;
+        // near the camera the tunnel windows go clear and the corridor shows boarding passengers walking to the door
+        crate::render::crew::set_glass_clear(true);
         push_model(batches, "jb_rotunda", make_transform(rot_c, hdg, 0.0, 0.0, Vec3::ONE), None, &st, night);
         let la = lt * 0.58;
         let lb = lt - la + 1.2;
@@ -4934,6 +4947,8 @@ fn push_dock_bridge(batches: &mut SceneBatches, ap: &AirportDef, pos: [f32; 3], 
         push_model(batches, "jb_cab", make_transform(cab_c, hdg, 0.0, 0.0, Vec3::ONE), None, &st, night);
         let top = cy - 1.4;
         push_model(batches, "jb_column", make_transform(cab_c - dir * 0.3 + Vec3::new(0.0, top, 0.0) - Vec3::new(0.0, 0.0, 0.0), hdg, 0.0, 0.0, Vec3::new(1.0, top / 4.25, 1.0)), None, &st, night);
+        crate::render::crew::set_glass_clear(false);
+        interior::jetbridge_interior(batches, t0, t1, cy - 1.19, hdg, time_s, night, (door[0] * 31.0 + door[1] * 17.0) as i32 as u32);
         return;
     }
     let mid = Vec3::new((w[0] + door[0]) * 0.5, cy, (w[1] + door[1]) * 0.5);

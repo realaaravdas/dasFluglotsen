@@ -1,4 +1,6 @@
 pub mod aircraft;
+pub mod cctv;
+pub mod colleague;
 pub mod disasters;
 pub mod environment;
 pub mod ground;
@@ -7,6 +9,7 @@ pub mod tower;
 
 use crate::data::airports::{find_airport, AirportDef};
 use crate::state::captions::CaptionCategory;
+use crate::state::chat_engine::{ExchangeCtx, HoldShort, Instr};
 use crate::state::story::WeatherType;
 use crate::state::upgrades::UpgradeId;
 use crate::state::{GameMode, GameState, LogKind};
@@ -155,6 +158,7 @@ pub struct Simulation {
     pub incursion_cd: f32,
     pub drone_cd: f32,
     pub taxinet: taxinet::TaxiNet,
+    pub relief: colleague::ReliefState,
     pub ground_conflict_cd: f32,
     pub spawn_timer_s: f32,
     pub disaster_timer_s: f32,
@@ -176,6 +180,7 @@ impl Simulation {
             incursion_cd: 0.0,
             drone_cd: 0.0,
             taxinet: taxinet::TaxiNet::default(),
+            relief: colleague::ReliefState::default(),
             ground_conflict_cd: 0.0,
             spawn_timer_s: 2.0,
             disaster_timer_s: 55.0,
@@ -751,6 +756,27 @@ impl Simulation {
         r
     }
 
+    /// Controller call (player's voice) followed by the pilot's readback, back to back on the radio.
+    fn radio_exchange(&mut self, cs: &str, instr: Instr, ambient: bool) {
+        let ap = self.current_airport();
+        let ctx = ExchangeCtx {
+            ap,
+            callsign: cs,
+            wind_dir_deg: self.state.wind_dir_deg,
+            wind_kts: self.state.wind_speed_kts,
+            altimeter: self.state.altimeter_inhg,
+            atis: self.state.atis_letter,
+            difficulty: self.state.difficulty.level,
+        };
+        let ex = self.state.chat_engine.gen_exchange(&mut self.rng, &ctx, &instr);
+        let clock = self.state.sim_clock_min();
+        let (prio, ttl) = if ambient { (crate::state::captions::TxPriority::Routine, 20.0) } else { (crate::state::captions::TxPriority::Instruction, 60.0) };
+        self.state.captions.push_exchange_with(prio, ttl, ex.speaker, "ATC", ex.call, cs, &ex.badge, ex.readback, clock);
+        if ex.wrong {
+            self.state.log_event(LogKind::Warning, cs, "Check the readback: it did not match your instruction. Repeat the instruction to correct it.");
+        }
+    }
+
     fn issue_command_inner(&mut self, cmd: AtcCommand) -> Result<String, String> {
         let ap = self.current_airport();
         match cmd {
@@ -766,9 +792,7 @@ impl Simulation {
                 ac.cleared_to_land = true;
                 let rw_name = ap.runways[ac.assigned_runway].designator_a;
                 let cs = ac.radio_callsign.clone();
-                let alt = self.state.altimeter_inhg;
-                let msg = self.state.chat_engine.gen_clearance_readback(&mut self.rng, "LAND", &cs, rw_name, "", alt);
-                self.state.push_paced_caption(&cs, "CLEARANCE", CaptionCategory::Radio, msg, 5.0, true, false);
+                self.radio_exchange(&cs, Instr::ClearLand { rwy: rw_name.to_string() }, false);
                 Ok(format!("{} cleared to land {}", cs, rw_name))
             }
             AtcCommand::ClearTakeoff { aircraft_id } => {
@@ -781,9 +805,7 @@ impl Simulation {
                 ac.hold_short = false;
                 let rw_name = ap.runways[ac.assigned_runway].designator_a;
                 let cs = ac.radio_callsign.clone();
-                let alt = self.state.altimeter_inhg;
-                let msg = self.state.chat_engine.gen_clearance_readback(&mut self.rng, "TAKEOFF", &cs, rw_name, "", alt);
-                self.state.push_paced_caption(&cs, "TAKEOFF", CaptionCategory::Radio, msg, 5.0, true, false);
+                self.radio_exchange(&cs, Instr::ClearTakeoff { rwy: rw_name.to_string() }, false);
                 Ok(format!("{} cleared for takeoff", cs))
             }
             AtcCommand::LineUpAndWait { aircraft_id } => {
@@ -796,9 +818,7 @@ impl Simulation {
                 ac.hold_short = false;
                 let rw_name = ap.runways[ac.assigned_runway].designator_a;
                 let cs = ac.radio_callsign.clone();
-                let alt = self.state.altimeter_inhg;
-                let msg = self.state.chat_engine.gen_clearance_readback(&mut self.rng, "LINEUP", &cs, rw_name, "", alt);
-                self.state.push_paced_caption(&cs, "LINE UP", CaptionCategory::Radio, msg, 4.5, true, false);
+                self.radio_exchange(&cs, Instr::LineUp { rwy: rw_name.to_string() }, false);
                 Ok(format!("{} lining up", cs))
             }
             AtcCommand::HoldShort { aircraft_id } => {
@@ -812,9 +832,7 @@ impl Simulation {
                 ac.cleared_line_up = false;
                 let rw_name = ap.runways[ac.assigned_runway].designator_a;
                 let cs = ac.radio_callsign.clone();
-                let alt = self.state.altimeter_inhg;
-                let msg = self.state.chat_engine.gen_clearance_readback(&mut self.rng, "HOLD", &cs, rw_name, "", alt);
-                self.state.push_paced_caption(&cs, "HOLD", CaptionCategory::Radio, msg, 4.5, true, false);
+                self.radio_exchange(&cs, Instr::HoldShort { rwy: rw_name.to_string() }, false);
                 Ok(format!("{} holding short", cs))
             }
             AtcCommand::TaxiToRunway { .. } | AtcCommand::TaxiToGate { .. } if self.state.mode != GameMode::Landing && !self.state.difficulty.auto_taxi() => {
@@ -862,8 +880,11 @@ impl Simulation {
                 if ac.route_final {
                     text.push_str(if arrival { " to the gate" } else { " to the runway" });
                 }
-                let rb = format!("{} cleared taxi via {}", cs, net.taxiways_along(&nodes).join(", "));
-                self.state.push_paced_caption(&cs, "GROUND", CaptionCategory::Radio, rb, 5.0, true, false);
+                let via_l: Vec<String> = net.taxiways_along(&nodes).into_iter().filter(|l| !net.runway_labels.contains(l)).collect();
+                let hs = ac.hold_short_node.clone().map(|n| HoldShort { rwy: net.hold_short.get(&n).cloned(), node: n });
+                let dest_rwy = if !arrival && ac.route_final { Some(ap.runways[ac.assigned_runway % ap.runways.len()].designator_a.to_string()) } else { None };
+                let to_gate = if arrival && ac.route_final { Some(crate::sim::taxinet::TaxiNet::gate_name(&ac.assigned_gate_id).to_string()) } else { None };
+                self.radio_exchange(&cs, Instr::Taxi { dest_rwy, to_gate, via: via_l, hold_short: hs }, false);
                 Ok(text)
             }
             AtcCommand::CrossRunway { aircraft_id } => {
@@ -872,7 +893,9 @@ impl Simulation {
                 ac.wait_s = 0.0;
                 ac.hold_msg.clear();
                 let cs = ac.radio_callsign.clone();
-                self.state.push_paced_caption(&cs, "GROUND", CaptionCategory::Radio, format!("Cross runway, {}.", cs), 4.0, true, false);
+                let net = &self.taxinet;
+                let rwy = ac.taxi_route.windows(2).skip(ac.taxi_step.saturating_sub(1)).find(|w| net.is_runway_edge(&w[0], &w[1])).and_then(|w| net.label(&w[0], &w[1]).map(|l| l.to_string()));
+                self.radio_exchange(&cs, Instr::CrossRunway { rwy }, false);
                 Ok(format!("{} cleared to cross the runway", cs))
             }
             AtcCommand::ContinueTaxi { aircraft_id } => {
@@ -881,7 +904,7 @@ impl Simulation {
                 ac.wait_s = 0.0;
                 ac.hold_msg.clear();
                 let cs = ac.radio_callsign.clone();
-                self.state.push_paced_caption(&cs, "GROUND", CaptionCategory::Radio, format!("Continue taxi, {}.", cs), 4.0, true, false);
+                self.radio_exchange(&cs, Instr::ContinueTaxi, false);
                 Ok(format!("{} continuing taxi", cs))
             }
             AtcCommand::TaxiToRunway { aircraft_id, runway_idx } => {
@@ -911,9 +934,9 @@ impl Simulation {
                     ac.taxi_route.join(" ")
                 };
                 let cs = ac.radio_callsign.clone();
-                let alt = self.state.altimeter_inhg;
-                let msg = self.state.chat_engine.gen_clearance_readback(&mut self.rng, "TAXIRWY", &cs, rw_name, &route_str, alt);
-                self.state.push_paced_caption(&cs, "GROUND", CaptionCategory::Radio, msg, 5.0, true, false);
+                let _ = route_str;
+                let via_l: Vec<String> = { let net = &self.taxinet; net.taxiways_along(&ac.taxi_route).into_iter().filter(|l| !net.runway_labels.contains(l)).collect() };
+                self.radio_exchange(&cs, Instr::Taxi { dest_rwy: Some(rw_name.to_string()), to_gate: None, via: via_l, hold_short: None }, false);
                 Ok(format!("{} taxiing to {}", cs, rw_name))
             }
             AtcCommand::TaxiToGate { aircraft_id } => {
@@ -938,9 +961,10 @@ impl Simulation {
                     ac.taxi_route.join(" ")
                 };
                 let cs = ac.radio_callsign.clone();
-                let alt = self.state.altimeter_inhg;
-                let msg = self.state.chat_engine.gen_clearance_readback(&mut self.rng, "TAXIGATE", &cs, &twy, &gate_id, alt);
-                self.state.push_paced_caption(&cs, "GROUND", CaptionCategory::Radio, msg, 4.5, true, false);
+                let _ = twy;
+                let via_l: Vec<String> = { let net = &self.taxinet; net.taxiways_along(&ac.taxi_route).into_iter().filter(|l| !net.runway_labels.contains(l)).collect() };
+                let gate_nm = crate::sim::taxinet::TaxiNet::gate_name(&gate_id).to_string();
+                self.radio_exchange(&cs, Instr::Taxi { dest_rwy: None, to_gate: Some(gate_nm), via: via_l, hold_short: None }, false);
                 Ok(format!("{} taxiing to gate {}", cs, gate_id))
             }
             AtcCommand::GoAround { aircraft_id } => {
@@ -953,9 +977,7 @@ impl Simulation {
                 ac.cleared_to_land = false;
                 let rw_name = ap.runways[ac.assigned_runway].designator_a;
                 let cs = ac.radio_callsign.clone();
-                let alt = self.state.altimeter_inhg;
-                let msg = self.state.chat_engine.gen_clearance_readback(&mut self.rng, "GOAROUND", &cs, rw_name, "", alt);
-                self.state.push_paced_caption(&cs, "GO AROUND", CaptionCategory::Radio, msg, 5.0, true, false);
+                self.radio_exchange(&cs, Instr::GoAround { rwy: rw_name.to_string() }, false);
                 Ok(format!("{} executing go-around", cs))
             }
             AtcCommand::SendToDeIce { aircraft_id } => {
@@ -976,7 +998,7 @@ impl Simulation {
                         ac.taxi_route = find_taxi_path(ap, &start_node, &did);
                         ac.taxi_step = 0;
                         ac.phase = FlightPhase::TaxiToDeIce;
-                        self.state.push_caption(&cs, "DE-ICE", CaptionCategory::Radio, format!("Taxiing to De-Icing Pad {}, {}.", did, cs), 5.0);
+                        self.radio_exchange(&cs, Instr::DeIce { pad: crate::sim::taxinet::TaxiNet::gate_name(&did).to_string() }, false);
                     }
                     Err(_) => {
                         ac.phase = FlightPhase::DeIcing;
@@ -996,13 +1018,10 @@ impl Simulation {
                 ac.cleared_for_takeoff = true;
                 let cs = ac.radio_callsign.clone();
                 self.tower.alarm_flash_s = 6.0;
-                self.state.push_caption(
-                    &cs,
-                    "PRIORITY",
-                    CaptionCategory::Emergency,
-                    format!("Emergency priority granted for {} — ARFF fire & medical crews rolling!", cs),
-                    6.0,
-                );
+                let prio_rwy = ap.runways[ac.assigned_runway % ap.runways.len()].designator_a.to_string();
+                self.radio_exchange(&cs, Instr::EmergencyPriority { rwy: prio_rwy }, false);
+                let narr = format!("Emergency priority granted for {} — ARFF fire & medical crews rolling!", cs);
+                self.state.captions.submit(crate::state::captions::TxRequest::new(&cs, "PRIORITY", CaptionCategory::Emergency, narr).min_duration(5.0).clock(self.state.sim_clock_min()).silent());
                 Ok(format!("Priority granted to {}", cs))
             }
             AtcCommand::ShooRunwayPark {} => {
@@ -1029,7 +1048,12 @@ impl Simulation {
 
         // Update captions
         self.state.captions.tick(dt);
+        for cs in self.state.chat_engine.tick_corrections(dt) {
+            self.state.profile.reputation = (self.state.profile.reputation - 0.5).max(0.0);
+            self.state.log_event(LogKind::Warning, &cs, "Readback error never corrected (-0.5 reputation)");
+        }
         self.aim_at_tracked();
+        self.step_relief(dt);
 
         // Advance daylight cycle & shifts when not on Landing screen
         if self.state.mode != GameMode::Landing {
@@ -1263,18 +1287,13 @@ impl Simulation {
             let needs_deice = ac.needs_deice;
             let gate_id = ac.assigned_gate_id.clone();
             if self.state.mode != GameMode::Landing {
-                let has_active_radio = self.state.captions.active.iter().any(|c| c.category == CaptionCategory::Radio);
-                let do_interrupt = has_active_radio && self.rng.gen_bool(0.08);
+                let do_interrupt = false;
                 if inbound {
                     let msg = self.state.chat_engine.gen_inbound_checkin(&mut self.rng, ap, &cs, rw_name, atis, alt, weather, sqk);
                     self.state.push_paced_caption(&cs, "APPROACH", CaptionCategory::Radio, msg, 5.5, false, do_interrupt);
                 } else {
                     let msg = self.state.chat_engine.gen_ramp_ready(&mut self.rng, ap, &cs, &gate_id, atis, needs_deice);
                     self.state.push_paced_caption(&cs, "RAMP", CaptionCategory::Radio, msg, 5.0, false, do_interrupt);
-                }
-                if do_interrupt {
-                    let say_again = self.state.chat_engine.gen_interruption_callout(&mut self.rng, &cs);
-                    self.state.push_paced_caption(&cs, "SAY AGAIN", CaptionCategory::Radio, say_again, 4.5, false, false);
                 }
             }
             self.aircraft.push(ac);
@@ -1852,19 +1871,11 @@ impl Simulation {
                 if emg != EmergencyKind::None {
                     self.state.profile.total_emergencies_handled += 1;
                     self.active_disaster = None;
-                    self.state.push_caption(&cs, "SAFE", CaptionCategory::Emergency, format!("{} safely handled emergency!", cs), 6.0);
+                    let clk = self.state.sim_clock_min();
+                    self.state.captions.submit(crate::state::captions::TxRequest::new(&cs, "SAFE", CaptionCategory::Emergency, format!("{} safely handled emergency!", cs)).min_duration(5.0).clock(clk).silent());
                 } else {
-                    let msg = self.state.chat_engine.gen_handoff_or_landed(&mut self.rng, is_landing, &cs, ap.runways[0].designator_a);
-                    let do_interrupt = self.state.captions.active.iter().any(|c| c.category == CaptionCategory::Radio) && self.rng.gen_bool(0.05);
-                    self.state.push_paced_caption(
-                        &cs,
-                        if is_landing { "LANDED" } else { "HANDOFF" },
-                        CaptionCategory::Radio,
-                        msg,
-                        4.5,
-                        false,
-                        do_interrupt,
-                    );
+                    let facility = if is_landing { "ground" } else { "departure" };
+                    self.radio_exchange(&cs, Instr::Handoff { facility: facility.to_string() }, true);
                 }
             }
         }
@@ -2276,6 +2287,26 @@ mod tests {
             nh = nh.max(hard.aircraft.len());
         }
         assert!(nh > ne, "hard {nh} should exceed easy {ne}");
+    }
+
+    #[test]
+    fn relief_colleague_works_traffic_and_can_blow_up() {
+        let mut sim = Simulation::new();
+        sim.start_freeform("KSFO", Some(14.0), Some(WeatherType::Clear));
+        sim.tower.cutscene = tower::CutsceneKind::None;
+        assert!(sim.take_back().is_err());
+        sim.hand_over(1).expect("handover");
+        assert!(sim.relief.active);
+        assert!(sim.hand_over(0).is_err());
+        for _ in 0..30_000 {
+            sim.tick(0.1);
+        }
+        assert!(sim.relief.handled > 0, "colleague never issued a clearance");
+        // the player never came back: any crisis must have resolved into a recorded blunder or still be pending
+        let log_has_trouble = sim.state.log.iter().any(|e| e.text.contains("in trouble") || e.text.contains("on YOUR record"));
+        assert!(log_has_trouble || sim.relief.skill > 0.8, "no trouble ever recorded for skill {}", sim.relief.skill);
+        sim.take_back().expect("take back");
+        assert!(!sim.relief.active);
     }
 
     #[test]

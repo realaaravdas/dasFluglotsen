@@ -70,6 +70,7 @@ pub fn begin_frame(sim: &Simulation) {
     LOOK.with(|c| c.set((look_at - cam).normalize_or_zero()));
     BUDGET.with(|b| b.set(1500)); // animated figures per frame
     CLEAR.with(|c| c.set(false));
+    pax_begin_frame(260, 1800);
 }
 
 fn cam_dist(p: Vec3) -> f32 {
@@ -1472,4 +1473,159 @@ pub fn showcase(b: &mut SceneBatches, t: f32, night: f32) {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+//  terminal passengers: the same articulated `civ` rig, dressed per person (shirt / trousers / skin / hair / shoes), seated
+//  or standing or walking.  Near passengers use the full rig; further away they collapse into four boxes.
+// ---------------------------------------------------------------------------------------------------------------
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PaxPose {
+    Stand,
+    Phone,
+    Sit,
+    Walk,
+}
+
+const PAX_SHIRT: [[f32; 3]; 14] = [
+    [0.86, 0.86, 0.88],
+    [0.14, 0.22, 0.46],
+    [0.62, 0.14, 0.13],
+    [0.18, 0.40, 0.28],
+    [0.78, 0.70, 0.52],
+    [0.10, 0.10, 0.13],
+    [0.82, 0.44, 0.10],
+    [0.45, 0.46, 0.52],
+    [0.30, 0.52, 0.74],
+    [0.70, 0.62, 0.78],
+    [0.92, 0.80, 0.22],
+    [0.34, 0.22, 0.16],
+    [0.55, 0.12, 0.34],
+    [0.95, 0.92, 0.88],
+];
+const PAX_TROUSERS: [[f32; 3]; 7] = [
+    [0.10, 0.11, 0.16],
+    [0.20, 0.26, 0.40],
+    [0.30, 0.27, 0.22],
+    [0.12, 0.12, 0.12],
+    [0.52, 0.46, 0.36],
+    [0.38, 0.40, 0.44],
+    [0.16, 0.20, 0.30],
+];
+const PAX_SKIN: [[f32; 3]; 6] = [[0.86, 0.66, 0.54], [0.72, 0.52, 0.40], [0.52, 0.36, 0.27], [0.36, 0.24, 0.18], [0.92, 0.74, 0.62], [0.78, 0.58, 0.44]];
+const PAX_HAIR: [[f32; 3]; 6] = [[0.07, 0.06, 0.05], [0.24, 0.15, 0.08], [0.50, 0.38, 0.20], [0.62, 0.60, 0.58], [0.12, 0.08, 0.05], [0.34, 0.12, 0.06]];
+
+thread_local! {
+    static PAX_FULL: Cell<i32> = const { Cell::new(0) };
+    static PAX_LOW: Cell<i32> = const { Cell::new(0) };
+}
+
+/// Reset the per-frame passenger budgets (full-rig figures / low-poly figures).
+pub fn pax_begin_frame(full: i32, low: i32) {
+    PAX_FULL.with(|c| c.set(full));
+    PAX_LOW.with(|c| c.set(low));
+}
+
+fn pax_rig(pose: PaxPose, t: f32, seed: f32, phase: f32) -> Rig {
+    match pose {
+        PaxPose::Stand => Rig::stand(t, seed),
+        PaxPose::Phone => {
+            let mut r = Rig::stand(t, seed);
+            r.reach(1, Vec3::new(0.10, 1.34, -0.30));
+            r.j[J_HEAD] = 0.0;
+            r
+        }
+        PaxPose::Walk => Rig::walk(phase, 0.9),
+        PaxPose::Sit => {
+            let mut r = Rig::blank();
+            r.sit();
+            r.dy = -0.46;
+            r.j[J_TORSO] = 0.04;
+            r.j[J_HEAD] = 0.30 * (t * 0.31 + seed).sin() * (t * 0.13 + seed * 1.7).sin();
+            if (seed as u32) % 3 == 0 {
+                r.reach(1, Vec3::new(0.10, 1.05, -0.30));
+                r.reach(-1, Vec3::new(-0.12, 0.66, -0.30));
+            } else {
+                r.reach(-1, Vec3::new(-0.13, 0.66, -0.32));
+                r.reach(1, Vec3::new(0.13, 0.66, -0.32));
+            }
+            r
+        }
+    }
+}
+
+/// One terminal passenger at `pos` (floor level) facing `hdg` (degrees, 0 = north / -z).  Returns false when over budget.
+pub fn pax(b: &mut SceneBatches, pos: Vec3, hdg: f32, pose: PaxPose, seed: u32, t: f32, phase: f32, night: f32) -> bool {
+    let d = cam_dist(pos);
+    let h = hash_u(seed.wrapping_mul(2654435761).wrapping_add(11));
+    let sc = 0.90 + (h & 0xff) as f32 / 255.0 * 0.17;
+    let shirt = PAX_SHIRT[(h >> 8) as usize % PAX_SHIRT.len()];
+    let trou = PAX_TROUSERS[(h >> 12) as usize % PAX_TROUSERS.len()];
+    let skin = PAX_SKIN[(h >> 16) as usize % PAX_SKIN.len()];
+    let hair = PAX_HAIR[(h >> 20) as usize % PAX_HAIR.len()];
+    let sneaker = if (h >> 24) & 3 == 0 { [0.88, 0.88, 0.90] } else { [0.08, 0.08, 0.09] };
+    let full = d < 55.0 && PAX_FULL.with(|c| {
+        let v = c.get();
+        c.set(v - 1);
+        v > 0
+    });
+    if full {
+        let rig = pax_rig(pose, t, (h & 0xffff) as f32 * 0.01, phase);
+        let xf = fig_xf(pos, hdg, sc, &rig);
+        if let Some(md) = models::get("civ") {
+            for part in &md.parts {
+                let m = if part.chain.is_empty() { xf } else { xf * chain_xf(&part.chain, &rig.j) };
+                let base = match part.slot.as_str() {
+                    "vest" => shirt,
+                    "trousers" => trou,
+                    "skin" | "glove" => skin,
+                    "hair" => hair,
+                    "boots" => sneaker,
+                    _ => continue,
+                };
+                b.push_idx(
+                    part.kind,
+                    InstanceRaw {
+                        model: m.to_cols_array_2d(),
+                        base_color_alpha: [base[0], base[1], base[2], 1.0],
+                        emissive_rgb_str: [0.0, 0.0, 0.0, 0.0],
+                        material_params: [0.78, 0.0, 0.0, 0.0],
+                        tex_params: [0.0, 1.0, 1.0, 0.0],
+                    },
+                    false,
+                );
+            }
+        }
+        let _ = night;
+        return true;
+    }
+    if d > 420.0 {
+        return false;
+    }
+    let ok = PAX_LOW.with(|c| {
+        let v = c.get();
+        c.set(v - 1);
+        v > 0
+    });
+    if !ok {
+        return false;
+    }
+    // low-poly: trousers / shirt / head boxes (seated: thighs forward)
+    let sit = pose == PaxPose::Sit;
+    let f = Vec3::new(hdg.to_radians().sin(), 0.0, -hdg.to_radians().cos());
+    let leg_h = if sit { 0.46 } else { 0.90 } * sc;
+    let torso_y = if sit { 0.46 } else { 0.90 } * sc;
+    let mut put = |kind: MeshKind, c: Vec3, size: Vec3, rgb: [f32; 3]| {
+        b.push(kind, inst(make_transform(c, hdg, 0.0, 0.0, size), rgb, 1.0, [0.0; 3], 0.0, 0.8, 0.0, 0.0, false), false);
+    };
+    if sit {
+        put(MeshKind::Box, pos + Vec3::new(0.0, 0.52 * sc, 0.0) + f * 0.20 * sc, Vec3::new(0.34, 0.16, 0.50) * sc, trou);
+        put(MeshKind::Box, pos + Vec3::new(0.0, 0.24 * sc, 0.0) + f * 0.40 * sc, Vec3::new(0.30, 0.46, 0.15) * sc, trou);
+    } else {
+        put(MeshKind::Box, pos + Vec3::new(0.0, leg_h * 0.5, 0.0), Vec3::new(0.34, leg_h, 0.20) * sc, trou);
+    }
+    put(MeshKind::Box, pos + Vec3::new(0.0, torso_y + 0.30 * sc, 0.0), Vec3::new(0.44, 0.62, 0.24) * sc, shirt);
+    put(MeshKind::Cylinder, pos + Vec3::new(0.0, torso_y + 0.72 * sc, 0.0), Vec3::new(0.20, 0.24, 0.20) * sc, skin);
+    put(MeshKind::Cylinder, pos + Vec3::new(0.0, torso_y + 0.79 * sc, 0.0), Vec3::new(0.215, 0.14, 0.215) * sc, hair);
+    true
 }

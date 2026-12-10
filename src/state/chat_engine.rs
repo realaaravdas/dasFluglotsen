@@ -1,7 +1,7 @@
 use crate::data::airports::{AirportDef, SpecialFeature};
 use crate::state::story::{ShiftPeriod, WeatherType};
 use rand::Rng;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 const NATO_PHONETIC: &[&str] = &[
     "Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "India", "Juliett",
@@ -18,6 +18,10 @@ pub fn atis_word(letter: char) -> &'static str {
 pub struct ChatEngine {
     recent_templates: VecDeque<u32>,
     pub swearing_enabled: bool,
+    /// Callsigns that already had first contact (later calls use the abbreviated form where allowed).
+    contacted: HashSet<String>,
+    /// Wrong readbacks the player has not corrected yet: (callsign, instruction key, age s).
+    corrections: Vec<(String, String, f32)>,
 }
 
 impl Default for ChatEngine {
@@ -25,6 +29,8 @@ impl Default for ChatEngine {
         Self {
             recent_templates: VecDeque::new(),
             swearing_enabled: true,
+            contacted: HashSet::new(),
+            corrections: Vec::new(),
         }
     }
 }
@@ -74,29 +80,30 @@ impl ChatEngine {
         };
 
         let t = self.pick_unique(rng, 1, 6);
+        let miles = rng.gen_range(4..=12);
         match t {
             0 => format!(
-                "{} Tower, {} established {} Runway {}, with Information {}, {}.",
-                ap.city, callsign, app_kind, rwy, atis_name, wx_remark
+                "{} Tower, {}, {} runway {}, {} miles out, with information {}. {}.",
+                ap.city, callsign, app_kind, rwy, miles, atis_name, wx_remark
             ),
             1 => format!(
-                "Tower, good day, {} 6 miles out on the {} for {}, altimeter {}, have {}.",
-                callsign, app_kind, rwy, alt_str, atis_name
+                "Tower, {}, {} miles from the airport on the {} for runway {}, information {}, altimeter {}.",
+                callsign, miles, app_kind, rwy, atis_name, alt_str
             ),
             2 => format!(
-                "{} Tower, {} squawking {:04}, descending on {} Runway {} — request landing clearance.",
+                "{} Tower, {}, squawking {:04}, established {} runway {}, request landing clearance.",
                 ap.city, callsign, squawk, app_kind, rwy
             ),
             3 => format!(
-                "{} inbound Runway {}, {}, Information {} current, {}.",
-                callsign, rwy, app_kind, atis_name, wx_remark
+                "{} Tower, good day, {} inbound runway {}, {}, information {} current, {}.",
+                ap.city, callsign, rwy, app_kind, atis_name, wx_remark
             ),
             4 => format!(
-                "Checking in on Tower, {} on {} final for {}, {} — ready for landing clearance.",
+                "Tower, {}, {} final runway {}, {}, request landing clearance.",
                 callsign, app_kind, rwy, wx_remark
             ),
             _ => format!(
-                "{} Tower, {} crossing outer marker Runway {}, we've got {} and {} on the box.",
+                "{} Tower, {}, outer marker runway {}, we have information {} and altimeter {}.",
                 ap.city, callsign, rwy, atis_name, alt_str
             ),
         }
@@ -132,23 +139,23 @@ impl ChatEngine {
         let t = self.pick_unique(rng, 3, 5);
         match t {
             0 => format!(
-                "{} Ground, {} at {}, doors closed, Information {} copied, ready to push.",
+                "{} Ground, {}, gate {}, information {}, ready for pushback.",
                 ap.city, callsign, gate, atis_name
             ),
             1 => format!(
-                "Ground, {} at Gate {}, tug is hooked up — request pushback and taxi.",
-                callsign, gate
+                "Ground, {} at gate {}, request pushback and taxi, we have {}.",
+                callsign, gate, atis_name
             ),
             2 => format!(
-                "{} Ground, {} ready for engine start at {}, we have {}.",
+                "{} Ground, {} ready for pushback and engine start, gate {}, information {}.",
                 ap.city, callsign, gate, atis_name
             ),
             3 => format!(
-                "{} requesting push and clearance to the active from Stand {}.",
-                callsign, gate
+                "{}, gate {}, information {}, request pushback and taxi clearance.",
+                callsign, gate, atis_name
             ),
             _ => format!(
-                "Ramp to Ground, {} at {}, transponder set, ready to roll with {}.",
+                "Ground, {}, stand {}, doors closed, ready to push, information {}.",
                 callsign, gate, atis_name
             ),
         }
@@ -208,9 +215,9 @@ impl ChatEngine {
                     }
                 } else {
                     match t {
-                        0 => format!("Going around! TOGA power set, climbing 3,000, {}!", callsign),
-                        1 => format!("Roger, executing missed approach Runway {}, gear coming up, {}.", rwy, callsign),
-                        _ => format!("Climbing out on the go-around, say heading for vectors, {}.", callsign),
+                        0 => format!("Going around, {}.", callsign),
+                        1 => format!("Going around runway {}, {}.", rwy, callsign),
+                        _ => format!("{}, going around, runway heading, 3,000.", callsign),
                     }
                 }
             }
@@ -229,9 +236,9 @@ impl ChatEngine {
         if self.swearing_enabled {
             match kind {
                 "ENGINE_FIRE" => match t {
-                    0 => format!("MAYDAY MAYDAY! Oh shit, {} squawking 7700 — #2 engine's on fire, clear Runway {} now!", callsign, rwy),
+                    0 => format!("MAYDAY, MAYDAY, MAYDAY! Oh shit, {} squawking 7700, number 2 engine is on fire, clear runway {} now!", callsign, rwy),
                     1 => format!("Holy shit, {} lost #2 engine in a bird strike — compressor stall and fire! Priority landing {}!", callsign, rwy),
-                    _ => format!("MAYDAY! Goddamn bird strike took out our right engine, {} squawking 7700 — need trucks at Runway {}!", callsign, rwy),
+                    _ => format!("MAYDAY, MAYDAY, MAYDAY! Goddamn bird strike took out our right engine, {} squawking 7700, need trucks at runway {}!", callsign, rwy),
                 },
                 "GEAR" => match t {
                     0 => format!("PAN-PAN! Damn nose gear won't lock green on {} — squawking 7700, roll ARFF to Runway {}!", callsign, rwy),
@@ -266,8 +273,8 @@ impl ChatEngine {
             }
         } else {
             match kind {
-                "ENGINE_FIRE" => format!("MAYDAY MAYDAY! {} squawking 7700 — #2 engine fire / bird strike, requesting immediate priority landing Runway {}!", callsign, rwy),
-                "GEAR" => format!("PAN-PAN! {} squawking 7700 — unsafe nose gear indication, requesting emergency Runway {} & ARFF standing by!", callsign, rwy),
+                "ENGINE_FIRE" => format!("MAYDAY, MAYDAY, MAYDAY, {} squawking 7700, number 2 engine fire after a bird strike, requesting immediate priority landing runway {}!", callsign, rwy),
+                "GEAR" => format!("PAN-PAN, PAN-PAN, PAN-PAN, {} squawking 7700, unsafe nose gear indication, requesting runway {} and fire trucks standing by!", callsign, rwy),
                 "MEDICAL" => format!("MEDEVAC PRIORITY! {} squawking 7700 — ill passenger aboard, requesting direct clearance to {}!", callsign, rwy),
                 "NORDO" => format!("NORDO ALERT: {} squawking 7600 — lost VHF radio! Look at them and flash GREEN Light Gun to clear!", callsign),
                 "FOD" => format!("FOD ALERT on Runway {}: A rogue suitcase fell off a baggage tug! Ops truck dispatching!", rwy),
@@ -393,22 +400,305 @@ impl ChatEngine {
             }
         }
     }
+}
 
-    pub fn gen_interruption_callout<R: Rng>(&mut self, rng: &mut R, callsign: &str) -> String {
-        let t = self.pick_unique(rng, 8, 3);
-        if self.swearing_enabled {
-            match t {
-                0 => format!("Break, break! Damn frequency is jammed — {} stepping in, say again Tower?", callsign),
-                1 => format!("Two at once! Hell, blocked transmission — {} standing by, go ahead!", callsign),
-                _ => format!("Shit, stepped on again — {} checking in, did you copy our last?", callsign),
-            }
-        } else {
-            match t {
-                0 => format!("Break, break! {} stepping on frequency — say again, Tower?", callsign),
-                1 => format!("Two at once! {} — sorry, go ahead after that last station!", callsign),
-                _ => format!("Blocked transmission — {} checking in, did you copy our last?", callsign),
-            }
+// ---------------------------------------------------------------------------------------------
+// Controller calls + pilot readbacks (FAA/ICAO style phraseology)
+// ---------------------------------------------------------------------------------------------
+
+/// Where a taxi route must stop.
+#[derive(Debug, Clone)]
+pub struct HoldShort {
+    /// Runway label the hold-short point protects, when known.
+    pub rwy: Option<String>,
+    /// Taxi node id (spoken only when the runway is unknown).
+    pub node: String,
+}
+
+/// What the player (controller) tells an aircraft.
+#[derive(Debug, Clone)]
+pub enum Instr {
+    ClearLand { rwy: String },
+    ClearTakeoff { rwy: String },
+    LineUp { rwy: String },
+    HoldShort { rwy: String },
+    Taxi { dest_rwy: Option<String>, to_gate: Option<String>, via: Vec<String>, hold_short: Option<HoldShort> },
+    CrossRunway { rwy: Option<String> },
+    ContinueTaxi,
+    GoAround { rwy: String },
+    /// "contact tower 118.3" (facility: "tower" | "ground" | "departure" | "approach")
+    Handoff { facility: String },
+    DeIce { pad: String },
+    EmergencyPriority { rwy: String },
+}
+
+impl Instr {
+    fn key(&self) -> &'static str {
+        match self {
+            Instr::ClearLand { .. } => "land",
+            Instr::ClearTakeoff { .. } => "takeoff",
+            Instr::LineUp { .. } => "lineup",
+            Instr::HoldShort { .. } => "hold",
+            Instr::Taxi { .. } => "taxi",
+            Instr::CrossRunway { .. } => "cross",
+            Instr::ContinueTaxi => "continue",
+            Instr::GoAround { .. } => "goaround",
+            Instr::Handoff { .. } => "handoff",
+            Instr::DeIce { .. } => "deice",
+            Instr::EmergencyPriority { .. } => "priority",
         }
+    }
+    fn is_ground(&self) -> bool {
+        match self {
+            Instr::Taxi { .. } | Instr::CrossRunway { .. } | Instr::ContinueTaxi | Instr::DeIce { .. } => true,
+            Instr::Handoff { facility } => facility == "tower",
+            _ => false,
+        }
+    }
+    fn badge(&self) -> &'static str {
+        match self {
+            Instr::ClearLand { .. } | Instr::EmergencyPriority { .. } => "CLEARANCE",
+            Instr::ClearTakeoff { .. } => "TAKEOFF",
+            Instr::LineUp { .. } => "LINE UP",
+            Instr::HoldShort { .. } => "HOLD",
+            Instr::GoAround { .. } => "GO AROUND",
+            Instr::Handoff { .. } => "HANDOFF",
+            Instr::DeIce { .. } => "DE-ICE",
+            _ => "GROUND",
+        }
+    }
+}
+
+pub struct ExchangeCtx<'a> {
+    pub ap: &'a AirportDef,
+    /// Radio callsign as the aircraft carries it, e.g. "UNITED 456 Heavy".
+    pub callsign: &'a str,
+    pub wind_dir_deg: f32,
+    pub wind_kts: f32,
+    pub altimeter: f32,
+    pub atis: char,
+    /// `state.difficulty.level` (>= 0.7 allows wrong readbacks).
+    pub difficulty: f32,
+}
+
+/// A controller call and the pilot's readback, to be pushed in this order.
+#[derive(Debug, Clone)]
+pub struct Exchange {
+    /// "Tower" or "Ground".
+    pub speaker: &'static str,
+    pub badge: String,
+    pub call: String,
+    pub readback: String,
+    /// The pilot read something back wrongly (the player has to repeat the instruction to correct it).
+    pub wrong: bool,
+    /// This exchange corrected an earlier wrong readback.
+    pub corrected: bool,
+}
+
+/// "UNITED 456 Heavy" -> "United 456 Heavy"; short words (KLM) and registrations stay upper case.
+pub fn fmt_callsign(cs: &str) -> String {
+    cs.split_whitespace()
+        .map(|w| {
+            let has_digit = w.chars().any(|c| c.is_ascii_digit());
+            if has_digit || w.len() <= 3 {
+                w.to_string()
+            } else {
+                let mut c = w.chars();
+                let f = c.next().unwrap().to_uppercase().to_string();
+                f + &c.as_str().to_lowercase()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn is_registration(cs: &str) -> bool {
+    !cs.contains(' ') && cs.len() >= 4 && cs.chars().next().map(|c| c.is_ascii_alphabetic()).unwrap_or(false) && cs.chars().any(|c| c.is_ascii_digit())
+}
+
+fn cap_first(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
+
+fn wind_phrase(dir: f32, kts: f32) -> String {
+    if kts < 3.0 {
+        "wind calm".to_string()
+    } else {
+        let mut d = ((dir / 10.0).round() as i32 * 10).rem_euclid(360);
+        if d == 0 {
+            d = 360;
+        }
+        format!("wind {:03} at {}", d, kts.round() as i32)
+    }
+}
+
+/// Deterministic, plausible frequency per airport and facility, e.g. 118.3 / 121.9.
+pub fn airport_freq(ap: &AirportDef, facility: &str) -> String {
+    let h = ap.icao.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
+    let f = match facility {
+        "tower" => 118.0 + (h % 99) as f32 * 0.1,
+        "ground" => 121.6 + ((h / 7) % 4) as f32 * 0.1,
+        "approach" => 119.0 + ((h / 11) % 90) as f32 * 0.1,
+        _ => 124.0 + ((h / 13) % 110) as f32 * 0.1,
+    };
+    format!("{:.1}", f)
+}
+
+impl ChatEngine {
+    /// Advance the "uncorrected wrong readback" timers; returns callsigns whose error was never corrected.
+    pub fn tick_corrections(&mut self, dt: f32) -> Vec<String> {
+        let mut expired = Vec::new();
+        for c in &mut self.corrections {
+            c.2 += dt;
+        }
+        self.corrections.retain(|c| {
+            if c.2 > 25.0 {
+                expired.push(c.0.clone());
+                false
+            } else {
+                true
+            }
+        });
+        expired
+    }
+
+    fn wrong_runway<R: Rng>(rng: &mut R, ap: &AirportDef, rwy: &str) -> String {
+        let mut all: Vec<&str> = Vec::new();
+        for r in ap.runways {
+            all.push(r.designator_a);
+            all.push(r.designator_b);
+        }
+        all.retain(|d| *d != rwy && !d.is_empty());
+        if all.is_empty() {
+            return rwy.to_string();
+        }
+        all[rng.gen_range(0..all.len())].to_string()
+    }
+
+    /// Generate the controller's call and the pilot's readback for one player instruction.
+    pub fn gen_exchange<R: Rng>(&mut self, rng: &mut R, ctx: &ExchangeCtx, instr: &Instr) -> Exchange {
+        let full = fmt_callsign(ctx.callsign);
+        let first = !self.contacted.contains(ctx.callsign);
+        self.contacted.insert(ctx.callsign.to_string());
+        if self.contacted.len() > 200 {
+            self.contacted.clear();
+        }
+        let cs = if !first && is_registration(&full) { full[full.len() - 3..].to_string() } else { full.clone() };
+        let key = instr.key();
+        let was_wrong = self.corrections.iter().any(|c| c.0 == ctx.callsign && c.1 == key);
+        self.corrections.retain(|c| c.0 != ctx.callsign);
+
+        let wind = wind_phrase(ctx.wind_dir_deg, ctx.wind_kts);
+        let v = self.pick_unique(rng, 10, 3);
+        let ap = ctx.ap;
+        let hold_text = |h: &HoldShort| match &h.rwy {
+            Some(r) => format!("hold short of runway {}", r),
+            None => format!("hold short at {}", h.node),
+        };
+        let taxi_text = |dest_rwy: &Option<String>, to_gate: &Option<String>, via: &[String], hs: &Option<HoldShort>| {
+            let prefix = dest_rwy.as_ref().map(|r| format!("runway {}, ", r)).unwrap_or_default();
+            let via_s = via.join(", ");
+            let body = match (to_gate, via.is_empty()) {
+                (Some(g), true) => format!("taxi to gate {}", g),
+                (Some(g), false) => format!("taxi to gate {} via {}", g, via_s),
+                (None, true) => "taxi via the ramp".to_string(),
+                (None, false) => format!("taxi via {}", via_s),
+            };
+            let hold = hs.as_ref().map(|h| format!(", {}", hold_text(h))).unwrap_or_default();
+            (prefix, body, hold)
+        };
+
+        // possibly wrong readback at high difficulty (never when correcting a previous error)
+        let can_err = ctx.difficulty >= 0.7 && !was_wrong && rng.gen_bool(0.25);
+        let mut wrong = false;
+        let (call, readback): (String, String) = match instr {
+            Instr::ClearLand { rwy } => {
+                let call = match v {
+                    0 => format!("{cs}, {wind}, runway {rwy}, cleared to land."),
+                    1 => format!("{cs}, runway {rwy}, cleared to land, {wind}."),
+                    _ => format!("{cs}, {wind}, runway {rwy} cleared to land."),
+                };
+                let rb_rwy = if can_err { wrong = true; Self::wrong_runway(rng, ap, rwy) } else { rwy.clone() };
+                let rb = if rng.gen_bool(0.5) { format!("Cleared to land runway {rb_rwy}, {cs}.") } else { format!("Runway {rb_rwy}, cleared to land, {cs}.") };
+                (call, rb)
+            }
+            Instr::ClearTakeoff { rwy } => {
+                let call = if v == 0 { format!("{cs}, {wind}, runway {rwy}, cleared for takeoff.") } else { format!("{cs}, runway {rwy}, {wind}, cleared for takeoff.") };
+                let rb_rwy = if can_err { wrong = true; Self::wrong_runway(rng, ap, rwy) } else { rwy.clone() };
+                (call, format!("Runway {rb_rwy}, cleared for takeoff, {cs}."))
+            }
+            Instr::LineUp { rwy } => {
+                let rb_rwy = if can_err { wrong = true; Self::wrong_runway(rng, ap, rwy) } else { rwy.clone() };
+                (format!("{cs}, runway {rwy}, line up and wait."), format!("Runway {rb_rwy}, line up and wait, {cs}."))
+            }
+            Instr::HoldShort { rwy } => {
+                let rb_rwy = if can_err { wrong = true; Self::wrong_runway(rng, ap, rwy) } else { rwy.clone() };
+                (format!("{cs}, hold short of runway {rwy}."), format!("Hold short of runway {rb_rwy}, {cs}."))
+            }
+            Instr::Taxi { dest_rwy, to_gate, via, hold_short } => {
+                let (p, b, h) = taxi_text(dest_rwy, to_gate, via, hold_short);
+                let call = format!("{cs}, {p}{b}{h}.");
+                let (mut rdest, mut rvia) = (dest_rwy.clone(), via.to_vec());
+                if can_err {
+                    if let Some(r) = dest_rwy {
+                        rdest = Some(Self::wrong_runway(rng, ap, r));
+                        wrong = true;
+                    } else if let Some(l) = rvia.iter_mut().find(|t| t.len() == 1 && t.chars().all(|c| c.is_ascii_uppercase() && c != 'Z')) {
+                        let c = l.chars().next().unwrap();
+                        *l = ((c as u8 + 1) as char).to_string();
+                        wrong = true;
+                    }
+                }
+                let (p2, b2, h2) = taxi_text(&rdest, to_gate, &rvia, hold_short);
+                (call, format!("{}{}{}, {cs}.", cap_first(&p2), if p2.is_empty() { cap_first(&b2) } else { b2 }, h2))
+            }
+            Instr::CrossRunway { rwy } => {
+                let r = rwy.clone().map(|r| format!("runway {r}")).unwrap_or_else(|| "the runway".to_string());
+                let rb_r = if can_err && rwy.is_some() {
+                    wrong = true;
+                    format!("runway {}", Self::wrong_runway(rng, ap, rwy.as_deref().unwrap_or("")))
+                } else {
+                    r.clone()
+                };
+                (format!("{cs}, cross {r}."), format!("Cross {rb_r}, {cs}."))
+            }
+            Instr::ContinueTaxi => (format!("{cs}, continue taxi."), if v == 0 { format!("Continue taxi, {cs}.") } else { format!("Continuing, {cs}.") }),
+            Instr::GoAround { rwy } => {
+                let rb = if self.swearing_enabled && rng.gen_bool(0.3) {
+                    format!("Going around — damn, runway {rwy} isn't clear! Runway heading, 3,000, {cs}.")
+                } else {
+                    format!("Going around, runway heading, 3,000, {cs}.")
+                };
+                (format!("{cs}, go around, fly runway heading, climb and maintain 3,000."), rb)
+            }
+            Instr::Handoff { facility } => {
+                let f = airport_freq(ap, facility);
+                (format!("{cs}, contact {facility} {f}, good day."), format!("Contact {facility} {f}, good day, {cs}."))
+            }
+            Instr::DeIce { pad } => (format!("{cs}, taxi to de-icing pad {pad}."), format!("Taxi to de-icing pad {pad}, {cs}.")),
+            Instr::EmergencyPriority { rwy } => (
+                format!("{cs}, roger, emergency priority granted, runway {rwy}, cleared to land, emergency services standing by."),
+                format!("Cleared to land runway {rwy}, {cs}."),
+            ),
+        };
+
+        let (call, readback) = if was_wrong {
+            (format!("{cs}, negative. {}", call.strip_prefix(&format!("{cs}, ")).map(|r| cap_first(r)).unwrap_or(call.clone())), format!("Sorry, {}", {
+                let r = readback.clone();
+                let mut c = r.chars();
+                match c.next() { Some(f) => f.to_lowercase().collect::<String>() + c.as_str(), None => r }
+            }))
+        } else {
+            (call, readback)
+        };
+        if wrong {
+            self.corrections.push((ctx.callsign.to_string(), key.to_string(), 0.0));
+        }
+        Exchange { speaker: if instr.is_ground() { "Ground" } else { "Tower" }, badge: instr.badge().to_string(), call, readback, wrong, corrected: was_wrong }
     }
 }
 
@@ -462,20 +752,84 @@ mod tests {
     }
 
     #[test]
-    fn caption_queue_paces_and_supports_interruptions() {
+    fn caption_queue_is_half_duplex() {
         use crate::state::captions::{CaptionCategory, CaptionQueue};
         let mut q = CaptionQueue::default();
         q.push_paced("UAL889", "APP", CaptionCategory::Radio, "First long radio transmission on approach", 6.0, 1020.0, false, false);
-        q.push_paced("DAL104", "APP", CaptionCategory::Radio, "Second queued radio call", 6.0, 1020.0, false, false);
+        q.push_paced("DAL104", "APP", CaptionCategory::Radio, "Second queued radio call", 6.0, 1020.0, false, true);
         q.tick(0.1);
         assert_eq!(q.active.len(), 1);
         assert_eq!(q.pending.len(), 1);
+        q.push_paced("SWA412", "BREAK", CaptionCategory::Radio, "Southwest 412 ready", 5.0, 1020.0, true, true);
+        q.tick(0.1);
+        assert_eq!(q.active.len(), 1, "nobody steps on anybody");
+        assert!(!q.active[0].text.contains("STEPPED"));
+        assert!(!q.active[0].interrupted);
+    }
 
-        // Rare interruption truncates active radio call with [STEPPED ON]
-        q.push_paced("SWA412", "BREAK", CaptionCategory::Radio, "Break break! Southwest 412 stepped on!", 5.0, 1020.0, true, true);
-        assert_eq!(q.active.len(), 2);
-        assert!(q.active[0].interrupted);
-        assert!(q.active[0].text.contains("[STEPPED ON]"));
-        assert_eq!(q.active[1].sfx_kind, "stepped_on");
+    fn ctx<'a>(ap: &'a AirportDef, cs: &'a str, diff: f32) -> ExchangeCtx<'a> {
+        ExchangeCtx { ap, callsign: cs, wind_dir_deg: 272.0, wind_kts: 11.0, altimeter: 29.98, atis: 'C', difficulty: diff }
+    }
+
+    #[test]
+    fn controller_calls_use_proper_phraseology() {
+        let mut eng = ChatEngine::default();
+        let mut rng = StdRng::seed_from_u64(5);
+        let ap = find_airport("KSFO").unwrap();
+        let rwy = ap.runways[0].designator_a.to_string();
+        let x = eng.gen_exchange(&mut rng, &ctx(ap, "UNITED 456 Heavy", 0.2), &Instr::ClearLand { rwy: rwy.clone() });
+        assert!(x.call.starts_with("United 456 Heavy") || x.call.contains("cleared to land"), "{}", x.call);
+        assert!(x.call.contains("cleared to land") && x.call.contains(&rwy) && x.call.contains("wind 270 at 11"), "{}", x.call);
+        assert!(x.readback.to_lowercase().contains("cleared to land") && x.readback.contains(&rwy) && x.readback.contains("Heavy"), "{}", x.readback);
+        assert!(!x.wrong);
+        let t = eng.gen_exchange(
+            &mut rng,
+            &ctx(ap, "DELTA 12", 0.2),
+            &Instr::Taxi { dest_rwy: Some(rwy.clone()), to_gate: None, via: vec!["A".into(), "B".into()], hold_short: Some(HoldShort { rwy: Some("28L".into()), node: "T4".into() }) },
+        );
+        assert!(t.call.contains("taxi via A, B") && t.call.contains("hold short of runway 28L"), "{}", t.call);
+        assert!(t.readback.contains("taxi via A, B") && t.readback.contains("hold short of runway 28L"), "{}", t.readback);
+        assert_eq!(t.speaker, "Ground");
+        let calm = eng.gen_exchange(&mut rng, &ExchangeCtx { wind_kts: 1.0, ..ctx(ap, "DELTA 12", 0.2) }, &Instr::ClearTakeoff { rwy: rwy.clone() });
+        assert!(calm.call.contains("wind calm") && calm.call.contains("cleared for takeoff"), "{}", calm.call);
+        let h = eng.gen_exchange(&mut rng, &ctx(ap, "DELTA 12", 0.2), &Instr::Handoff { facility: "tower".into() });
+        assert!(h.call.contains("contact tower 1") && h.readback.to_lowercase().contains("contact tower"), "{}", h.call);
+    }
+
+    #[test]
+    fn high_difficulty_produces_correctable_wrong_readbacks() {
+        let mut eng = ChatEngine::default();
+        let mut rng = StdRng::seed_from_u64(11);
+        let ap = find_airport("KSFO").unwrap();
+        let rwy = ap.runways[0].designator_a.to_string();
+        let mut wrong_seen = 0;
+        for i in 0..80 {
+            let cs = format!("UNITED {}", 100 + i);
+            let x = eng.gen_exchange(&mut rng, &ctx(ap, &cs, 0.9), &Instr::ClearLand { rwy: rwy.clone() });
+            if x.wrong {
+                wrong_seen += 1;
+                assert!(!x.readback.contains(&format!("runway {}", rwy)) || x.readback.contains("negative"), "{}", x.readback);
+                let fix = eng.gen_exchange(&mut rng, &ctx(ap, &cs, 0.9), &Instr::ClearLand { rwy: rwy.clone() });
+                assert!(fix.corrected && !fix.wrong && fix.call.to_lowercase().contains("negative"), "{}", fix.call);
+                assert!(fix.readback.contains(&rwy));
+            }
+        }
+        assert!(wrong_seen >= 2, "expected some wrong readbacks at high difficulty, got {wrong_seen}");
+        let mut eng = ChatEngine::default();
+        for i in 0..80 {
+            let cs = format!("UNITED {}", 100 + i);
+            assert!(!eng.gen_exchange(&mut rng, &ctx(ap, &cs, 0.3), &Instr::ClearLand { rwy: rwy.clone() }).wrong);
+        }
+    }
+
+    #[test]
+    fn registration_callsigns_are_abbreviated_after_first_contact() {
+        let mut eng = ChatEngine::default();
+        let mut rng = StdRng::seed_from_u64(1);
+        let ap = find_airport("KSFO").unwrap();
+        let a = eng.gen_exchange(&mut rng, &ctx(ap, "N123AB", 0.1), &Instr::ContinueTaxi);
+        let b = eng.gen_exchange(&mut rng, &ctx(ap, "N123AB", 0.1), &Instr::ContinueTaxi);
+        assert!(a.call.contains("N123AB"), "{}", a.call);
+        assert!(b.call.contains("3AB") && !b.call.contains("N123AB"), "{}", b.call);
     }
 }

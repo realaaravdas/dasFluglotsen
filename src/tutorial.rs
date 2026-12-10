@@ -1,7 +1,9 @@
-//! Interactive first-shift tutorial: a coach card walks the player through looking around the cab,
-//! opening the ATC computer, clearing arrivals and departures, the ATIS/strips tabs, and safety calls.
+//! Interactive first-shift tutorial: a coach card walks the player through the cab (balcony and drone), the zoomable
+//! radar, landing clearances, building taxi routes on the radar, runway crossings and hold-short, departures,
+//! strips, difficulty and emergencies.
 
-use egui::{Color32, CornerRadius, RichText, Stroke, Vec2};
+use crate::desktop_ui::theme::{self, *};
+use egui::{vec2, Align2, Color32, CornerRadius, RichText, Stroke};
 
 pub struct Step {
     pub title: &'static str,
@@ -13,19 +15,93 @@ pub struct Step {
 }
 
 pub const STEPS: &[Step] = &[
-    Step { title: "Welcome to the tower", body: "You are the local controller. Everything you see outside the glass is live traffic. Look around with the mouse (drag) and walk the cab with W A S D.", hint: "Mouse drag • W A S D", wait_computer_open: false },
-    Step { title: "Find your traffic", body: "Floating callsign badges sit over each aircraft. Badges that pulse need an instruction from you. Click one to select it.", hint: "Click a callsign badge", wait_computer_open: false },
-    Step { title: "Open the ATC computer", body: "Your radar, strips and ATIS live on the console. Open it now.", hint: "Press Tab", wait_computer_open: true },
-    Step { title: "Radar and commands", body: "The Radar tab lists every aircraft. Pick one, then use the command buttons: Clear Land, Clear Takeoff, Line Up & Wait, Hold Short, Taxi Runway, Taxi Gate, De-Ice and Go Around.", hint: "Radar tab", wait_computer_open: false },
-    Step { title: "Arrivals", body: "When an arrival is on final, choose the runway and press Clear Land. If the runway is not clear, send it around with Go Around. Never clear two aircraft onto the same runway.", hint: "Clear Land • Go Around", wait_computer_open: false },
-    Step { title: "Departures", body: "After the turnaround, aircraft ask to leave the gate: Taxi Out, Hold Short, Line Up & Wait, then Clear Takeoff once the runway is empty. Watch the tug pushback finish before they move.", hint: "Taxi Out → Hold Short → Line Up → Takeoff", wait_computer_open: false },
-    Step { title: "Strips and ATIS", body: "The Strips tab shows each aircraft's stage. The ATIS tab sets the active runways: pick the runway that points into the wind. Weather and time of day change what is safe.", hint: "Strips • ATIS tabs", wait_computer_open: false },
-    Step { title: "Emergencies", body: "Aircraft with an emergency show a red badge. Grant Priority, clear their runway and keep everything else away. Fire trucks and ambulances will respond on their own.", hint: "Priority button", wait_computer_open: false },
-    Step { title: "Make the cab yours", body: "Aim at objects in the cab and press E to interact: coffee, light gun, binoculars, blinds, the elevator and more. Tab closes the computer, F11 toggles fullscreen, and Main Menu saves your game.", hint: "E • Tab • F11", wait_computer_open: false },
-    Step { title: "You have the tower", body: "Keep aircraft separated, keep the runways flowing, and keep everyone safe. Good luck, Controller.", hint: "", wait_computer_open: false },
+    Step {
+        title: "Welcome to the tower",
+        body: "You are the local controller. Everything outside the glass is live traffic. Look around by dragging the mouse and walk the cab with W A S D. A door on the east side of the cab leads out onto the balcony: step outside for an open view of the airfield.",
+        hint: "Mouse drag  |  W A S D  |  east door = balcony",
+        wait_computer_open: false,
+    },
+    Step {
+        title: "Launch the camera drone",
+        body: "Press B to launch a camera drone from the tower and fly it over the field: W A S D to fly, Space to climb, Ctrl or C to descend, Shift to boost. Press B again to recall it. Aircraft stop for a drone parked in their way, so do not hover over a runway.",
+        hint: "B launch / recall  |  Space up  |  Ctrl down  |  Shift boost",
+        wait_computer_open: false,
+    },
+    Step {
+        title: "Find your traffic",
+        body: "Floating tags sit over each aircraft. A tag with a coloured outline and a short status (WAIT TAXI, HOLD XING, REQ LAND...) is waiting on you; the 'waiting on you' card on the left lists them too. Click a tag to select that aircraft; the clearance bar at the bottom shows what you can do with it.",
+        hint: "Click a tag  |  clearance bar",
+        wait_computer_open: false,
+    },
+    Step {
+        title: "Open the ATC computer",
+        body: "Your radar, flight strips and ATIS live on the console. Open it now.",
+        hint: "Press Tab",
+        wait_computer_open: true,
+    },
+    Step {
+        title: "The radar: zoom and pan",
+        body: "Scroll the mouse wheel to zoom around the cursor, drag to pan. The toolbar has zoom buttons, fit-airfield, centre on tower, centre on selected and a wide view. Runways show their numbers, taxiways their letters, gates their names, and yellow double bars mark the hold-short points before each runway. Labels appear as you zoom in.",
+        hint: "Wheel zoom  |  drag pan  |  toolbar",
+        wait_computer_open: false,
+    },
+    Step {
+        title: "Arrivals",
+        body: "An arrival on final shows REQ LAND. Select it and press 'Clear to land'. If the runway is not clear, press 'Go around'. Never clear two aircraft onto the same runway.",
+        hint: "Clear to land  |  Go around",
+        wait_computer_open: false,
+    },
+    Step {
+        title: "Build a taxi route",
+        body: "After landing, the aircraft vacates and stops: WAIT TAXI. Select it and press 'Route taxi'. The radar zooms to it, its gate is marked DEST, and the nodes you can go to next are highlighted with the taxiway name. Click them one after another, or click a far node to add the shortest connection. The readout shows what you will say: 'Taxi via Alpha, Bravo, to gate G10'. Undo with right-click or Backspace, then press 'Issue taxi route'.",
+        hint: "Route taxi  |  click nodes  |  Issue taxi route",
+        wait_computer_open: false,
+    },
+    Step {
+        title: "Runway crossings and hold short",
+        body: "Routes that cross a runway make the aircraft stop at the hold-short bars and call HOLD XING. Check the runway is clear, then press 'Cross runway'. From Senior Controller difficulty upwards you can also place your own hold-short marker on a route and release the aircraft with 'Continue taxi'. If your route ends early, the pilot stops and asks for further instructions.",
+        hint: "Cross runway  |  Continue taxi  |  Add hold-short",
+        wait_computer_open: false,
+    },
+    Step {
+        title: "Departures",
+        body: "A turned-around aircraft at the gate shows READY PUSH. Route it to the runway threshold the same way. At the runway it holds short: press 'Line up and wait', then 'Cleared for takeoff' once the runway is empty. Use 'De-ice' in winter weather.",
+        hint: "Route taxi  |  Line up and wait  |  Cleared for takeoff",
+        wait_computer_open: false,
+    },
+    Step {
+        title: "Strips and ATIS",
+        body: "The Flight Strips tab lists arrivals, ground traffic and departures, with what each aircraft is waiting for and the right buttons for its phase: Clear to land, Route taxi, Cross runway, Line up, Take off, Go around. The ATIS tab sets weather and time of day.",
+        hint: "Strips  |  ATIS",
+        wait_computer_open: false,
+    },
+    Step {
+        title: "Difficulty",
+        body: "Press Esc for the menu and drag the Difficulty slider. Trainee and Controller allow one-click auto taxi; from Controller upwards aircraft wait for your runway-crossing clearance; Senior Controller honours hold-short points; higher tiers add traffic and taxi conflicts cost reputation. This tutorial runs at Controller.",
+        hint: "Esc  |  Difficulty slider",
+        wait_computer_open: false,
+    },
+    Step {
+        title: "Emergencies",
+        body: "Aircraft with an emergency show red. Grant priority, clear their runway and keep everything else away. Fire trucks and ambulances respond on their own.",
+        hint: "Emergency priority",
+        wait_computer_open: false,
+    },
+    Step {
+        title: "Make the cab yours",
+        body: "Aim at objects in the cab and press E: coffee, light gun, binoculars, blinds, the elevator and more. Tab closes the computer, F11 toggles fullscreen and the menu saves your game.",
+        hint: "E  |  Tab  |  F11  |  Esc",
+        wait_computer_open: false,
+    },
+    Step {
+        title: "You have the tower",
+        body: "Keep aircraft separated, keep the runways flowing, and keep everyone safe. Good luck, Controller.",
+        hint: "",
+        wait_computer_open: false,
+    },
 ];
 
-/// Draw the coach card. `step` is advanced/closed in place.
+/// Draw the coach card. `step` is advanced/closed in place. While the ATC computer is open the card docks to the right.
 pub fn draw(ctx: &egui::Context, step: &mut Option<usize>, computer_open: bool) {
     let Some(i) = *step else { return };
     if i >= STEPS.len() {
@@ -37,53 +113,69 @@ pub fn draw(ctx: &egui::Context, step: &mut Option<usize>, computer_open: bool) 
         *step = Some(i + 1);
         return;
     }
-    let amber = Color32::from_rgb(255, 176, 32);
     let mut next = false;
+    let mut prev = false;
     let mut close = false;
-    egui::Area::new(egui::Id::new("tutorial_card"))
-        .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 74.0))
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            egui::Frame::NONE
-                .fill(Color32::from_rgba_unmultiplied(8, 12, 20, 228))
-                .stroke(Stroke::new(1.0, amber))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(egui::Margin::same(16))
-                .show(ui, |ui| {
-                    ui.set_width(460.0);
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(format!("TUTORIAL  {}/{}", i + 1, STEPS.len())).color(amber).strong().size(11.0));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("Skip tutorial").clicked() {
-                                close = true;
-                            }
-                        });
-                    });
-                    ui.add_space(4.0);
-                    ui.label(RichText::new(s.title).color(Color32::WHITE).strong().size(20.0));
-                    ui.add_space(4.0);
-                    ui.label(RichText::new(s.body).color(Color32::from_rgb(210, 218, 230)).size(13.5));
-                    if !s.hint.is_empty() {
-                        ui.add_space(6.0);
-                        ui.label(RichText::new(format!("▸ {}", s.hint)).color(amber).monospace().size(12.0));
-                    }
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        let last = i + 1 == STEPS.len();
-                        if !s.wait_computer_open || computer_open {
-                            let label = if last { "Finish" } else { "Next" };
-                            if ui.add(egui::Button::new(RichText::new(label).strong().color(Color32::from_rgb(14, 16, 22))).fill(amber)).clicked() {
-                                next = true;
-                            }
-                        } else {
-                            ui.label(RichText::new("Waiting for you to open the computer…").italics().size(12.0));
+    let (anchor, off, width) = if computer_open {
+        (Align2::RIGHT_CENTER, vec2(-14.0, 16.0), 360.0)
+    } else {
+        (Align2::CENTER_TOP, vec2(0.0, 52.0), 500.0)
+    };
+    egui::Area::new(egui::Id::new("tutorial_card")).anchor(anchor, off).order(egui::Order::Foreground).show(ctx, |ui| {
+        egui::Frame::NONE
+            .fill(Color32::from_rgba_unmultiplied(6, 10, 17, 238))
+            .stroke(Stroke::new(1.0, AMBER))
+            .corner_radius(CornerRadius::same(3))
+            .shadow(egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(140) })
+            .inner_margin(egui::Margin::same(16))
+            .show(ui, |ui| {
+                ui.set_width(width);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(tracked(&format!("TUTORIAL  {}/{}", i + 1, STEPS.len()))).color(AMBER).strong().size(11.0));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add(egui::Button::new(RichText::new("Skip tutorial").size(12.0).color(TEXT_DIM)).frame(false)).clicked() {
+                            close = true;
                         }
                     });
                 });
-        });
+                // progress ticks
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 3.0), egui::Sense::hover());
+                ui.painter().rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(255, 255, 255, 24));
+                ui.painter().rect_filled(egui::Rect::from_min_size(r.min, vec2(r.width() * (i + 1) as f32 / STEPS.len() as f32, 3.0)), 0.0, AMBER);
+                ui.add_space(6.0);
+                ui.label(RichText::new(s.title).color(Color32::WHITE).strong().size(20.0));
+                ui.add_space(4.0);
+                ui.label(RichText::new(s.body).color(Color32::from_rgb(210, 218, 230)).size(13.5));
+                if !s.hint.is_empty() {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(s.hint).color(AMBER).monospace().size(12.0));
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let last = i + 1 == STEPS.len();
+                    if i > 0 && theme::btn(ui, "Back", Kind::Ghost).clicked() {
+                        prev = true;
+                    }
+                    if !s.wait_computer_open || computer_open {
+                        let label = if last { "Finish" } else { "Next" };
+                        if theme::btn(ui, label, Kind::Primary).clicked() {
+                            next = true;
+                        }
+                    } else {
+                        ui.label(RichText::new("Waiting for you to open the computer...").italics().size(12.0).color(TEXT_DIM));
+                    }
+                });
+            });
+    });
     if close {
         *step = None;
     } else if next {
         *step = Some(i + 1);
+    } else if prev {
+        let mut t = i.saturating_sub(1);
+        if STEPS[t].wait_computer_open && t > 0 {
+            t -= 1;
+        }
+        *step = Some(t);
     }
 }

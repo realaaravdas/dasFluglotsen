@@ -1,3 +1,4 @@
+pub mod audio;
 pub mod data;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod desktop_ui;

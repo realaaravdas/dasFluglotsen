@@ -1,6 +1,6 @@
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop_app {
-use das_fluglotsen::desktop_ui::{apply_yosemite_theme, draw_desktop_ui, DesktopUiState};
+use das_fluglotsen::desktop_ui::{apply_theme, draw_desktop_ui, AtcAppTab, DesktopUiState};
 use das_fluglotsen::render::{QualityProfile, Renderer};
 use das_fluglotsen::sim::tower::CutsceneKind;
 use das_fluglotsen::sim::Simulation;
@@ -26,6 +26,32 @@ fn desktop_save_path() -> PathBuf {
         .map(|h| PathBuf::from(h).join(".local/share"))
         .unwrap_or_else(|| PathBuf::from("."));
     base.join("dasFluglotsen").join("save.dfl")
+}
+
+fn settings_path(save: &PathBuf) -> PathBuf {
+    save.with_file_name("settings.cfg")
+}
+
+/// Difficulty and UI scale live next to the save file so they apply to every game.
+fn save_settings(sim: &Simulation, ui: &DesktopUiState, save: &PathBuf) {
+    let p = settings_path(save);
+    if let Some(parent) = p.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(p, format!("difficulty={:.3}\nui_scale={:.3}\n", sim.state.difficulty.level, ui.ui_scale));
+}
+
+fn load_settings(sim: &mut Simulation, ui: &mut DesktopUiState, save: &PathBuf) {
+    let Ok(raw) = std::fs::read_to_string(settings_path(save)) else { return };
+    for line in raw.lines() {
+        if let Some((k, v)) = line.split_once('=') {
+            match (k.trim(), v.trim().parse::<f32>()) {
+                ("difficulty", Ok(d)) => sim.state.difficulty.level = d.clamp(0.0, 1.0),
+                ("ui_scale", Ok(u)) => ui.ui_scale = if u <= 0.01 { 0.0 } else { u.clamp(0.6, 3.0) },
+                _ => {}
+            }
+        }
+    }
 }
 
 fn save_to_disk(sim: &Simulation, path: &PathBuf) -> Result<String, String> {
@@ -65,6 +91,8 @@ struct DesktopApp {
     autosave_accum: f32,
     fps_smooth: f32,
     smoke_frames: u32,
+    was_paused: bool,
+    audio: das_fluglotsen::audio::AudioEngine,
 }
 
 impl DesktopApp {
@@ -97,6 +125,37 @@ impl DesktopApp {
                 ui_state.landing_tab = das_fluglotsen::desktop_ui::LandingTab::Freeform;
             }
         }
+        if !smoke_test {
+            load_settings(&mut sim, &mut ui_state, &save_path);
+        }
+        // debug / screenshot knobs
+        if let Some(d) = std::env::var("DFL_DIFF").ok().and_then(|v| v.parse::<f32>().ok()) {
+            sim.state.difficulty.level = d.clamp(0.0, 1.0);
+        }
+        if let Some(u) = std::env::var("DFL_UISCALE").ok().and_then(|v| v.parse::<f32>().ok()) {
+            ui_state.ui_scale = u;
+        }
+        if let Ok(t) = std::env::var("DFL_MENUTAB") {
+            use das_fluglotsen::desktop_ui::LandingTab;
+            ui_state.landing_tab = match t.as_str() { "free" => LandingTab::Freeform, "load" => LandingTab::Load, _ => LandingTab::Story };
+        }
+        if std::env::var("DFL_PAUSE").is_ok() {
+            ui_state.pause_open = true;
+        }
+        if let Some(n) = std::env::var("DFL_TUTORIAL").ok().and_then(|v| v.parse::<usize>().ok()) {
+            ui_state.tutorial = Some(n);
+        }
+        if let Ok(tab) = std::env::var("DFL_OPENPC") {
+            ui_state.atc_app = match tab.as_str() {
+                "strips" => AtcAppTab::Strips,
+                "atis" => AtcAppTab::Atis,
+                "upgrades" => AtcAppTab::Upgrades,
+                "log" => AtcAppTab::Log,
+                "comms" => AtcAppTab::Comms,
+                "save" => AtcAppTab::Save,
+                _ => AtcAppTab::Radar,
+            };
+        }
         let now = Instant::now();
         Self {
             smoke_test,
@@ -119,6 +178,13 @@ impl DesktopApp {
             autosave_accum: 0.0,
             fps_smooth: 60.0,
             smoke_frames: 0,
+            was_paused: false,
+            // voices: off in smoke/--shoot runs unless DFL_AUDIO=1; never fatal without banks / sound card
+            audio: if (smoke_test || std::env::args().any(|a| a == "--shoot")) && std::env::var("DFL_AUDIO").is_err() {
+                das_fluglotsen::audio::AudioEngine::disabled()
+            } else {
+                das_fluglotsen::audio::AudioEngine::new()
+            },
         }
     }
 
@@ -174,14 +240,23 @@ impl DesktopApp {
         self.pending_yaw = 0.0;
         self.pending_pitch = 0.0;
 
-        self.sim.tick(dt);
+        // the settings menu pauses the world
+        let paused = self.ui_state.pause_open && self.sim.state.mode != GameMode::Landing;
+        if !paused {
+            self.sim.tick(dt);
+        }
+        self.audio.pump(&mut self.sim, dt);
 
         if !self.smoke_test && self.sim.state.mode != GameMode::Landing {
             self.autosave_accum += dt;
             if self.autosave_accum >= 10.0 {
                 self.autosave_accum = 0.0;
                 let _ = save_to_disk(&self.sim, &self.save_path);
+                save_settings(&self.sim, &self.ui_state, &self.save_path);
             }
+        }
+        if self.sim.state.mode == GameMode::Landing {
+            self.ui_state.pause_open = false;
         }
 
         let Some(renderer) = self.renderer.as_mut() else {
@@ -216,6 +291,10 @@ impl DesktopApp {
             ); }
         });
 
+        if self.was_paused && !self.ui_state.pause_open && !self.smoke_test {
+            save_settings(&self.sim, &self.ui_state, &self.save_path);
+        }
+        self.was_paused = self.ui_state.pause_open;
         if toggle_fs {
             let fs = if window.fullscreen().is_some() {
                 None
@@ -304,6 +383,67 @@ impl DesktopApp {
                 if let Ok(v) = std::env::var("DFL_YAW") { if let Ok(y) = v.parse::<f32>() { self.sim.tower.yaw_deg = y; } }
                 if let Ok(v) = std::env::var("DFL_PITCH") { if let Ok(y) = v.parse::<f32>() { self.sim.tower.pitch_deg = y; } }
             }
+            // UI debug: DFL_OPENPC=radar|strips|atis|upgrades|log|comms|save opens the ATC computer on a tab.
+            // DFL_ROUTEDEMO=1 fast-forwards until an aircraft needs taxi instructions, selects it and opens the route
+            // builder; =2 also pre-builds part of the route; =3 additionally places a hold-short marker.
+            // DFL_RADAR="zoomMult,x,z" sets the radar view (zoom relative to the fitted view, world centre).
+            if self.smoke_frames == 1 {
+                let demo = std::env::var("DFL_ROUTEDEMO").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+                if demo > 0 {
+                    let needs = |a: &das_fluglotsen::sim::aircraft::Aircraft| {
+                        use das_fluglotsen::sim::aircraft::FlightPhase as P;
+                        match a.phase {
+                            P::TaxiToGate | P::TaxiToRunway => !a.taxi_cleared,
+                            P::AtGateTurnaround => a.turnaround_timer_s <= 0.0 && !a.pushback_cleared,
+                            _ => false,
+                        }
+                    };
+                    let mut t = 0.0;
+                    while !self.sim.aircraft.iter().any(|a| needs(a)) && t < 1800.0 {
+                        self.sim.tick(0.25);
+                        t += 0.25;
+                    }
+                    if let Some(id) = self.sim.aircraft.iter().find(|a| needs(a)).map(|a| a.id) {
+                        println!("ROUTEDEMO aircraft {} after {:.0}s", id, t);
+                        self.ui_state.selected_ac_id = Some(id);
+                        self.ui_state.atc_app = AtcAppTab::Radar;
+                        self.ui_state.radar.route.request = Some(id);
+                        self.sim.tower.computer_open = true;
+                    } else {
+                        println!("ROUTEDEMO: no aircraft needed taxi");
+                    }
+                }
+                if std::env::var("DFL_OPENPC").is_ok() {
+                    self.sim.tower.computer_open = true;
+                }
+            }
+            if self.smoke_frames == 3 {
+                let demo = std::env::var("DFL_ROUTEDEMO").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+                if demo >= 2 && self.ui_state.radar.route.active {
+                    if let (Some(map), Some(id)) = (self.ui_state.radar.map.as_ref(), self.ui_state.radar.route.ac_id) {
+                        if let Some(a) = self.sim.aircraft.iter().find(|a| a.id == id) {
+                            if let (Some(start), Some((dest, _))) = (self.ui_state.radar.route.nodes.first().cloned(), das_fluglotsen::desktop_ui::radar::route_destination(&self.sim, a)) {
+                                let path = das_fluglotsen::desktop_ui::radar::shortest_path(map, &self.sim.taxinet, &start, &dest, None);
+                                let keep = (path.len() as f32 * 0.6) as usize;
+                                if keep >= 2 {
+                                    self.ui_state.radar.route.nodes = path[..keep].to_vec();
+                                    if demo >= 3 && keep >= 4 {
+                                        self.ui_state.radar.route.hold_short = Some(path[keep - 2].clone());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(v) = std::env::var("DFL_RADAR").ok() {
+                    let p: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                    if p.len() >= 3 {
+                        let rs = &mut self.ui_state.radar;
+                        rs.zoom = rs.fit_zoom * p[0];
+                        rs.centre = [p[1], p[2]];
+                    }
+                }
+            }
             // Debug: DFL_CUTSCENE=entry|shuttle|ending, DFL_CUTSCENE_T=<nominal seconds> freezes a cutscene mid-way.
             if let Ok(kind) = std::env::var("DFL_CUTSCENE") {
                 let want = match kind.as_str() {
@@ -361,7 +501,12 @@ impl ApplicationHandler for DesktopApp {
         let attrs = WindowAttributes::default()
             .with_title("dasFluglotsen — Alpha 0.1.0")
             .with_inner_size(if self.smoke_test || self.shoot_frames.is_some() {
-                LogicalSize::new(1280.0, 720.0)
+                let wh = std::env::var("DFL_WIN").ok().and_then(|v| {
+                    let (w, h) = v.split_once('x')?;
+                    Some((w.parse::<f64>().ok()?, h.parse::<f64>().ok()?))
+                });
+                let (w, h) = wh.unwrap_or((1280.0, 720.0));
+                LogicalSize::new(w, h)
             } else {
                 LogicalSize::new(1440.0, 900.0)
             })
@@ -399,7 +544,7 @@ impl ApplicationHandler for DesktopApp {
                 ..Default::default()
             },
         );
-        apply_yosemite_theme(&self.egui_ctx);
+        apply_theme(&self.egui_ctx);
 
         self.window = Some(window);
         self.renderer = Some(renderer);
@@ -427,8 +572,11 @@ impl ApplicationHandler for DesktopApp {
 
         match event {
             WindowEvent::CloseRequested => {
-                if !self.smoke_test && self.sim.state.mode != GameMode::Landing {
-                    let _ = save_to_disk(&self.sim, &self.save_path);
+                if !self.smoke_test {
+                    if self.sim.state.mode != GameMode::Landing {
+                        let _ = save_to_disk(&self.sim, &self.save_path);
+                    }
+                    save_settings(&self.sim, &self.ui_state, &self.save_path);
                 }
                 event_loop.exit();
             }
@@ -451,15 +599,30 @@ impl ApplicationHandler for DesktopApp {
                             KeyCode::KeyE => self.sim.interact_focused(),
                             KeyCode::KeyX => self.sim.stop_tracking(),
                             KeyCode::KeyB => self.sim.toggle_drone(),
+                            KeyCode::KeyM => {
+                                let muted = self.audio.toggle_mute();
+                                let txt = if muted { "Radio audio muted (M)" } else { "Radio audio on (M)" };
+                                self.sim.state.push_caption("Audio", "AUDIO", das_fluglotsen::state::captions::CaptionCategory::System, txt, 2.0);
+                            }
                             KeyCode::Tab => {
                                 if self.sim.state.mode != GameMode::Landing {
                                     self.sim.tower.computer_open = !self.sim.tower.computer_open;
                                 }
                             }
                             KeyCode::Escape => {
-                                self.sim.stop_tracking();
-                                if self.sim.tower.computer_open {
+                                if self.sim.state.mode == GameMode::Landing {
+                                } else if self.ui_state.pause_open {
+                                    self.ui_state.pause_open = false;
+                                } else if self.sim.tower.computer_open {
                                     self.sim.tower.computer_open = false;
+                                } else if self.ui_state.globe_open {
+                                    self.ui_state.globe_open = false;
+                                    self.ui_state.globe.fly = None;
+                                    self.ui_state.globe_launch = None;
+                                } else if self.sim.tower.tracking_ac.is_some() {
+                                    self.sim.stop_tracking();
+                                } else if self.sim.tower.cutscene == CutsceneKind::None {
+                                    self.ui_state.pause_open = true;
                                 }
                             }
                             KeyCode::F11 => {

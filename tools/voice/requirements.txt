@@ -1,0 +1,7 @@
+# Voice bank pipeline (Python 3.10+)
+piper-tts>=1.9      # neural TTS (VITS) + onnxruntime + bundled espeak-ng-data
+onnx>=1.16          # lets piper expose per-phoneme alignments (word cutting)
+numpy>=1.26
+scipy>=1.11         # polyphase resampling 22.05 kHz -> 16 kHz
+# optional, only for tools/voice/verify_asr.py
+faster-whisper>=1.0

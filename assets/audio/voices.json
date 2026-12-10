@@ -1,0 +1,82 @@
+[
+  {
+    "id": "us_m_ryan",
+    "gender": "m",
+    "accent": "us",
+    "roles": [
+      "controller",
+      "pilot"
+    ],
+    "description": "Calm, clear American male (Ryan, high quality); the default tower controller."
+  },
+  {
+    "id": "us_f_lessac",
+    "gender": "f",
+    "accent": "us",
+    "roles": [
+      "controller",
+      "pilot"
+    ],
+    "description": "Warm, precise American female (Lessac, high quality); approach/ground controller."
+  },
+  {
+    "id": "gb_f_cori",
+    "gender": "f",
+    "accent": "gb",
+    "roles": [
+      "controller",
+      "pilot"
+    ],
+    "description": "Crisp British female (Cori, high quality); London-style controller."
+  },
+  {
+    "id": "gb_m_alan",
+    "gender": "m",
+    "accent": "gb",
+    "roles": [
+      "pilot",
+      "controller"
+    ],
+    "description": "Measured British male (Alan); airline captain or controller."
+  },
+  {
+    "id": "us_m_joe",
+    "gender": "m",
+    "accent": "us",
+    "roles": [
+      "pilot",
+      "ground"
+    ],
+    "description": "Relaxed American male (Joe); airline pilot / ramp crew."
+  },
+  {
+    "id": "us_f_hfc",
+    "gender": "f",
+    "accent": "us",
+    "roles": [
+      "pilot",
+      "ground"
+    ],
+    "description": "Bright American female (HFC); first officer / ground crew."
+  },
+  {
+    "id": "gb_m_northern",
+    "gender": "m",
+    "accent": "gb-north",
+    "roles": [
+      "pilot",
+      "ground"
+    ],
+    "description": "Northern English male; regional airline pilot / ramp crew."
+  },
+  {
+    "id": "us_f_kristin",
+    "gender": "f",
+    "accent": "us",
+    "roles": [
+      "pilot",
+      "ground"
+    ],
+    "description": "Friendly American female (Kristin); pilot / dispatcher."
+  }
+]

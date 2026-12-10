@@ -277,6 +277,35 @@ fn fan_flat(acc: &mut Acc, pts: &[[f32; 2]], y: f32, uv_scale: f32) {
 
 /// Extrude a footprint between y0 and y1. Returns (walls, roof) accumulations are separate.
 fn extrude(walls: &mut Acc, roof: &mut Acc, pts: &[[f32; 2]], y0: f32, y1: f32, wall_tile: f32) {
+    extrude_ex(walls, roof, pts, y0, y1, wall_tile, false);
+}
+
+/// Roof uv in metres, rotated so u runs along the footprint's longest edge: roof seams / panel runs follow the building.
+fn fan_flat_aligned(acc: &mut Acc, pts: &[[f32; 2]], y: f32) {
+    let n = pts.len();
+    let mut best = (0.0f32, 0.0f32);
+    for i in 0..n {
+        let (a, b) = (pts[i], pts[(i + 1) % n]);
+        let l = (b[0] - a[0]).hypot(b[1] - a[1]);
+        if l > best.0 {
+            best = (l, (b[1] - a[1]).atan2(b[0] - a[0]));
+        }
+    }
+    let (s, c) = (-best.1).sin_cos();
+    let flat: Vec<f64> = pts.iter().flat_map(|p| [p[0] as f64, p[1] as f64]).collect();
+    let Ok(tris) = earcutr::earcut(&flat, &[], 2) else { return };
+    // origin at the first vertex keeps the uv small and the seams anchored to the building
+    let o = pts[0];
+    for t in tris.chunks_exact(3) {
+        let v = |i: usize| {
+            let (dx, dz) = (pts[i][0] - o[0], pts[i][1] - o[1]);
+            Vertex { pos: [pts[i][0], y, pts[i][1]], normal: [0.0, 1.0, 0.0], uv: [dx * c - dz * s, dx * s + dz * c] }
+        };
+        acc.tri(v(t[0]), v(t[1]), v(t[2]), Vec3::Y);
+    }
+}
+
+fn extrude_ex(walls: &mut Acc, roof: &mut Acc, pts: &[[f32; 2]], y0: f32, y1: f32, wall_tile: f32, roof_aligned: bool) {
     let ccw = poly_area(pts) > 0.0;
     let n = pts.len();
     let mut u = 0.0f32;
@@ -299,7 +328,101 @@ fn extrude(walls: &mut Acc, roof: &mut Acc, pts: &[[f32; 2]], y0: f32, y1: f32, 
             nrm,
         );
     }
-    fan_flat(roof, pts, y1, 0.08);
+    if roof_aligned {
+        fan_flat_aligned(roof, pts, y1);
+    } else {
+        fan_flat(roof, pts, y1, 0.08);
+    }
+}
+
+/// Four-corner house footprint: walls plus a gabled roof whose ridge runs along the long axis. Returns false when the
+/// footprint is not a plain quad (caller falls back to a flat extrusion).
+fn gable_house(walls: &mut Acc, roof: &mut Acc, pts_in: &[[f32; 2]], y0: f32, y1: f32, seed: f32) -> bool {
+    let mut q: Vec<[f32; 2]> = pts_in.to_vec();
+    if q.len() == 5 && (q[0][0] - q[4][0]).abs() < 0.01 && (q[0][1] - q[4][1]).abs() < 0.01 {
+        q.pop();
+    }
+    if q.len() != 4 {
+        return false;
+    }
+    let el = |i: usize| ((q[(i + 1) % 4][0] - q[i][0]).powi(2) + (q[(i + 1) % 4][1] - q[i][1]).powi(2)).sqrt();
+    // must be roughly rectangular: opposite sides near-equal
+    if (el(0) - el(2)).abs() > 0.25 * el(0).max(el(2)) || (el(1) - el(3)).abs() > 0.25 * el(1).max(el(3)) {
+        return false;
+    }
+    let i = if el(0) <= el(1) { 0 } else { 1 };
+    let short = el(i);
+    if short < 3.0 {
+        return false;
+    }
+    let (a, b, c, d) = (q[i], q[(i + 1) % 4], q[(i + 2) % 4], q[(i + 3) % 4]);
+    let mut sink = Acc::default();
+    extrude(walls, &mut sink, &q, y0, y1, 6.0);
+    let rise = (short * (0.30 + 0.12 * seed)).min(3.4);
+    let yr = y1 + rise;
+    let m1 = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+    let m2 = [(c[0] + d[0]) * 0.5, (c[1] + d[1]) * 0.5];
+    let cen = [(a[0] + b[0] + c[0] + d[0]) * 0.25, (a[1] + b[1] + c[1] + d[1]) * 0.25];
+    // gable-end triangles on the short walls
+    for (p0, p1, m) in [(a, b, m1), (c, d, m2)] {
+        let n = Vec3::new(m[0] - cen[0], 0.0, m[1] - cen[1]).normalize_or_zero();
+        let v = |p: [f32; 2], y: f32| Vertex { pos: [p[0], y, p[1]], normal: n.to_array(), uv: [p[0] * 0.2, y * 0.2] };
+        walls.tri(v(p0, y1), v(p1, y1), v(m, yr), n);
+    }
+    // two roof slopes with a small eave overhang
+    let mut slope = |p0: [f32; 2], p1: [f32; 2], r1: [f32; 2], r0: [f32; 2]| {
+        let (t0, t1) = (Vec3::new(p0[0], y1, p0[1]), Vec3::new(p1[0], y1, p1[1]));
+        let (u1, u0) = (Vec3::new(r1[0], yr, r1[1]), Vec3::new(r0[0], yr, r0[1]));
+        let mut n = (t1 - t0).cross(u0 - t0).normalize_or_zero();
+        if n.y < 0.0 {
+            n = -n;
+        }
+        let ov = |p: Vec3, down: f32| -> Vec3 { let o = Vec3::new(p.x - cen[0], 0.0, p.z - cen[1]).normalize_or_zero() * 0.35; Vec3::new(p.x + o.x, p.y - down, p.z + o.z) };
+        let pts = [ov(t0, 0.12), ov(t1, 0.12), u1, u0];
+        let uv = |p: Vec3| [p.x * 0.35, p.z * 0.35];
+        let vt = |p: Vec3| Vertex { pos: p.to_array(), normal: n.to_array(), uv: uv(p) };
+        roof.tri(vt(pts[0]), vt(pts[1]), vt(pts[2]), n);
+        roof.tri(vt(pts[0]), vt(pts[2]), vt(pts[3]), n);
+    };
+    slope(b, c, m2, m1);
+    slope(d, a, m1, m2);
+    true
+}
+
+/// Polyline offset sideways by `d` metres (positive = left of travel, i.e. (-dz, dx)).
+fn offset_path(pts: &[[f32; 2]], d: f32) -> Vec<[f32; 2]> {
+    let n = pts.len();
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let prev = if i > 0 { pts[i - 1] } else { pts[i] };
+        let next = if i + 1 < n { pts[i + 1] } else { pts[i] };
+        let d1 = Vec3::new(pts[i][0] - prev[0], 0.0, pts[i][1] - prev[1]).normalize_or_zero();
+        let d2 = Vec3::new(next[0] - pts[i][0], 0.0, next[1] - pts[i][1]).normalize_or_zero();
+        let dir = if d1 == Vec3::ZERO { d2 } else if d2 == Vec3::ZERO { d1 } else { (d1 + d2).normalize_or_zero() };
+        let dir = if dir == Vec3::ZERO { d1 } else { dir };
+        let m = if d1 != Vec3::ZERO && d2 != Vec3::ZERO { (1.0 / dir.dot(d1).max(0.55)).min(1.8) } else { 1.0 };
+        out.push([pts[i][0] - dir.z * d * m, pts[i][1] + dir.x * d * m]);
+    }
+    out
+}
+
+/// Vertical strip along a polyline following the terrain (kerb faces). `out` is the outward normal side: +1 = left of travel.
+fn strip_wall(acc: &mut Acc, pts: &[[f32; 2]], ter: &Terrain, y_lo: f32, y_hi: f32, out: f32) {
+    for w in pts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+        let len = (dx * dx + dz * dz).sqrt();
+        if len < 0.05 {
+            continue;
+        }
+        let nrm = Vec3::new(-dz, 0.0, dx) / len * out;
+        let (ga, gb) = (ter.ground(a[0], a[1]), ter.ground(b[0], b[1]));
+        acc.quad(
+            [[a[0], ga + y_lo, a[1]], [b[0], gb + y_lo, b[1]], [b[0], gb + y_hi, b[1]], [a[0], ga + y_hi, a[1]]],
+            [[0.0, 0.0], [len / 16.0, 0.0], [len / 16.0, 0.01], [0.0, 0.01]],
+            nrm,
+        );
+    }
 }
 
 fn hash2(x: f32, z: f32) -> f32 {
@@ -707,6 +830,139 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
     push(jetb, identity_mat([0.78, 0.80, 0.84], 0.45, 0.2, 0.0, 7, 1.0, 0.5, ([0.0; 3], 0.0)), true);
     push(jetb_roof, identity_mat([0.62, 0.64, 0.68], 0.6, 0.2, 0.0, 7, 1.0, 0.4, ([0.0; 3], 0.0)), true);
 
+
+    // ---------------- Kerbs, sidewalks and chain-link perimeter fences ----------------
+    {
+        let mut kerb = Acc::default();
+        let mut walk_w = Acc::default();
+        let mut fence_mesh = Acc::default();
+        let mut fence_frame = Acc::default();
+        // airfield centrelines (runways + taxiways) for the perimeter-fence heuristic
+        let mut air: Vec<([f32; 2], [f32; 2])> = Vec::new();
+        for l in geo.lines.iter().filter(|l| matches!(l.kind, L_RUNWAY | L_TAXIWAY)) {
+            for w in l.pts.windows(2) {
+                air.push((w[0], w[1]));
+            }
+        }
+        let mut fence_len = 0.0f32;
+        for l in geo.lines.iter() {
+            if !matches!(l.kind, L_ROAD_MAJOR | L_ROAD_MINOR) || l.level > 0 || l.pts.len() < 2 {
+                continue;
+            }
+            let (y, is_major) = if l.kind == L_ROAD_MAJOR { (0.16f32, true) } else { (0.12f32, false) };
+            let sm = smooth_path(&l.pts, 3);
+            let mid = sm[sm.len() / 2];
+            if mid[0].abs() > 3800.0 || mid[1].abs() > 3800.0 || ter.is_water(mid[0], mid[1]) {
+                continue;
+            }
+            // urban test: baked built-up land cover under the road (kerbs and pavements only where a street would have them)
+            let urban = ter.lc_at(mid[0], mid[1]).map(|c| c[2] > 90 || (c[0] < 60 && c[3] < 90)).unwrap_or(false);
+            let hw = l.width * 0.5;
+            if urban {
+                for side in [1.0f32, -1.0] {
+                    let kp = offset_path(&sm, side * (hw + 0.15));
+                    ribbon(&mut kerb, &kp, 0.30, y + 0.13, false, &ter, 16.0, 0.0);
+                    strip_wall(&mut kerb, &kp, &ter, y, y + 0.13, -side);
+                    if is_major || l.width > 7.5 {
+                        let sp = offset_path(&sm, side * (hw + 0.30 + 1.3));
+                        ribbon(&mut walk_w, &sp, 2.6, y + 0.12, false, &ter, 16.0, 0.0);
+                        let outer = offset_path(&sm, side * (hw + 0.30 + 2.6));
+                        strip_wall(&mut walk_w, &outer, &ter, y - 0.04, y + 0.12, side);
+                    }
+                }
+            }
+            // perimeter fence where the road runs close to the airfield
+            if fence_len > 9000.0 {
+                continue;
+            }
+            let mut pts_f: Vec<[f32; 2]> = Vec::new();
+            let mut sgn_sum = 0.0f32;
+            let mut flags: Vec<bool> = Vec::new();
+            let mut samples: Vec<[f32; 2]> = Vec::new();
+            walk(&sm, 7.0, |p, d| {
+                let mut best = (f32::MAX, [0.0f32; 2]);
+                for (a, b) in &air {
+                    let (dist, _) = dist_to_seg(p, *a, *b);
+                    if dist < best.0 {
+                        let dxs = b[0] - a[0];
+                        let dzs = b[1] - a[1];
+                        let l2 = (dxs * dxs + dzs * dzs).max(1e-6);
+                        let t = (((p[0] - a[0]) * dxs + (p[1] - a[1]) * dzs) / l2).clamp(0.0, 1.0);
+                        best = (dist, [a[0] + dxs * t, a[1] + dzs * t]);
+                    }
+                }
+                let near = best.0 > 45.0 && best.0 < 150.0;
+                flags.push(near);
+                samples.push(p);
+                if near {
+                    // left-of-travel normal is (-dz, dx)
+                    let side = (best.1[0] - p[0]) * (-d[1]) + (best.1[1] - p[1]) * d[0];
+                    sgn_sum += side.signum();
+                }
+            });
+            if samples.len() < 4 {
+                continue;
+            }
+            let sgn = if sgn_sum >= 0.0 { 1.0f32 } else { -1.0 };
+            let fence_off = hw + if urban { 3.2 } else { 2.0 } + 2.5;
+            let mut run: Vec<[f32; 2]> = Vec::new();
+            let mut flush = |run: &mut Vec<[f32; 2]>, out: &mut Vec<Vec<[f32; 2]>>| {
+                if run.len() >= 4 {
+                    out.push(std::mem::take(run));
+                } else {
+                    run.clear();
+                }
+            };
+            let mut runs: Vec<Vec<[f32; 2]>> = Vec::new();
+            for (i, p) in samples.iter().enumerate() {
+                if flags[i] {
+                    // offset using local direction
+                    let prev = if i > 0 { samples[i - 1] } else { *p };
+                    let next = if i + 1 < samples.len() { samples[i + 1] } else { *p };
+                    let dir = Vec3::new(next[0] - prev[0], 0.0, next[1] - prev[1]).normalize_or_zero();
+                    run.push([p[0] - dir.z * sgn * fence_off, p[1] + dir.x * sgn * fence_off]);
+                } else {
+                    flush(&mut run, &mut runs);
+                }
+            }
+            flush(&mut run, &mut runs);
+            for r in runs {
+                pts_f.clear();
+                pts_f.extend(r);
+                let fh = 2.4f32;
+                let mut s_acc = 0.0f32;
+                for w in pts_f.windows(2) {
+                    let (a, b) = (w[0], w[1]);
+                    let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+                    let len = (dx * dx + dz * dz).sqrt();
+                    if len < 0.5 || ter.is_water(a[0], a[1]) {
+                        continue;
+                    }
+                    let (ga, gb) = (ter.ground(a[0], a[1]), ter.ground(b[0], b[1]));
+                    let nrm = Vec3::new(-dz, 0.0, dx) / len;
+                    let (u0, u1) = (s_acc, s_acc + len);
+                    s_acc += len;
+                    let q = [[a[0], ga, a[1]], [b[0], gb, b[1]], [b[0], gb + fh, b[1]], [a[0], ga + fh, a[1]]];
+                    let uv = [[u0, 0.0], [u1, 0.0], [u1, fh], [u0, fh]];
+                    fence_mesh.quad(q, uv, nrm);
+                    fence_mesh.quad([q[1], q[0], q[3], q[2]], [uv[1], uv[0], uv[3], uv[2]], -nrm);
+                    let yaw = dz.atan2(dx).to_degrees();
+                    let mid_y = (ga + gb) * 0.5;
+                    // top rail + bottom tension wire
+                    add_box(&mut fence_frame, [(a[0] + b[0]) * 0.5, mid_y + fh - 0.03, (a[1] + b[1]) * 0.5], len, 0.05, 0.05, yaw);
+                    add_box(&mut fence_frame, [(a[0] + b[0]) * 0.5, mid_y + 0.05, (a[1] + b[1]) * 0.5], len, 0.03, 0.03, yaw);
+                    // terminal post every segment start; taller with an outward-angled barbed-wire arm every other post
+                    add_box(&mut fence_frame, [a[0], ga - 0.05, a[1]], 0.09, fh + 0.25, 0.09, 0.0);
+                    fence_len += len;
+                }
+            }
+        }
+        push(kerb, identity_mat([0.62, 0.61, 0.58], 0.9, 0.0, 51.0, 2, 1.0, 0.0, ([0.0; 3], 0.0)), false);
+        push(walk_w, identity_mat([0.66, 0.65, 0.62], 0.88, 0.0, 51.0, 2, 1.0, 0.0, ([0.0; 3], 0.0)), false);
+        push(fence_mesh, identity_mat([0.62, 0.64, 0.66], 0.45, 0.85, 61.0, 7, 1.0, 0.0, ([0.0; 3], 0.0)), false);
+        push(fence_frame, identity_mat([0.55, 0.57, 0.60], 0.5, 0.8, 0.0, 7, 1.0, 0.3, ([0.0; 3], 0.0)), false);
+    }
+
     // ---------------- Buildings ----------------
     const WALL_PALETTE: [[f32; 3]; 8] = [
         [0.86, 0.84, 0.78], [0.78, 0.72, 0.62], [0.88, 0.88, 0.86], [0.66, 0.46, 0.38],
@@ -738,6 +994,15 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
                 let tall = p.height > 14.0;
                 if tall {
                     (103 + (hsh * 3.0) as usize, 203)
+                } else if area > 2200.0 {
+                    // warehouse / big box: tilt-up concrete panels or ribbed metal cladding, membrane or standing-seam roof
+                    (130 + (hsh * 2.0) as usize % 2, 208 + (hsh * 5.0) as usize % 2)
+                } else if area < 300.0 && p.height <= 9.5 {
+                    // houses and small outbuildings: stucco / siding walls, shingle roofs (gabled below)
+                    (132 + (hsh * 3.0) as usize % 3, 210 + (hsh * 4.0) as usize % 3)
+                } else if hsh > 0.45 {
+                    // hotels / mid-rise: brick veneer or painted stucco with punched windows
+                    (135 + (hsh * 5.0) as usize % 2, 204 + (hsh * 4.0) as usize % 4)
                 } else {
                     ((hsh * 8.0) as usize % 8, 204 + (hsh * 4.0) as usize % 4)
                 }
@@ -757,7 +1022,12 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
         } else {
             let wacc = walls.entry(wall_slot).or_default();
             let racc = roofs.entry(roof_slot).or_default();
-            extrude(wacc, racc, &p.pts, gmin - 0.4, top, if p.height > 14.0 { 14.0 } else { 6.0 });
+            let house = (132..=134).contains(&wall_slot);
+            if house && n >= 4 && n <= 5 && gable_house(wacc, racc, &p.pts, gmin - 0.4, top, hsh) {
+                // gabled roof built
+            } else {
+                extrude_ex(wacc, racc, &p.pts, gmin - 0.4, top, if p.height > 14.0 { 14.0 } else { 6.0 }, roof_slot == 209);
+            }
         }
     }
     for (slot, acc) in walls {
@@ -770,6 +1040,15 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
                 let tints = [[0.95, 0.97, 1.0], [1.0, 0.98, 0.92], [0.88, 0.93, 1.0]];
                 identity_mat(tints[slot - 103], 0.5, 0.4, 0.0, 10, 1.0, 1.0, ([0.0; 3], 0.0))
             }
+            // warehouse: tilt-up concrete panels (55) / ribbed metal cladding (56); houses: stucco / siding / brick (57); mid-rise: brick (58) / stucco
+            130 => identity_mat([0.80, 0.78, 0.72], 0.9, 0.0, 55.0, 2, 0.5, 0.45, ([0.0; 3], 0.0)),
+            131 => identity_mat([0.74, 0.76, 0.78], 0.6, 0.15, 56.0, 7, 0.5, 0.45, ([0.0; 3], 0.0)),
+            132..=134 => {
+                let tints = [[0.90, 0.86, 0.74], [0.80, 0.84, 0.82], [0.74, 0.52, 0.42]];
+                identity_mat(tints[slot - 132], 0.9, 0.0, 57.0, 2, 0.5, 0.45, ([0.0; 3], 0.0))
+            }
+            135 => identity_mat([0.62, 0.34, 0.26], 0.9, 0.0, 58.0, 2, 0.5, 0.45, ([0.0; 3], 0.0)),
+            136 => identity_mat([0.80, 0.70, 0.55], 0.9, 0.0, 47.0, 2, 0.5, 0.45, ([0.0; 3], 0.0)),
             s => identity_mat(WALL_PALETTE[s % 8], 0.9, 0.0, 47.0, 2, 0.5, 0.45, ([0.0; 3], 0.0)),
         };
         push(acc, mat, true);
@@ -779,6 +1058,12 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
             200 | 203 => identity_mat([1.0, 1.0, 1.0], 0.7, 0.1, 0.0, 17, 1.0, 1.0, ([0.0; 3], 0.0)),
             201 => identity_mat([0.58, 0.60, 0.63], 0.5, 0.5, 0.0, 7, 1.0, 0.5, ([0.0; 3], 0.0)),
             202 => identity_mat([0.38, 0.38, 0.40], 0.9, 0.0, 0.0, 2, 1.0, 0.8, ([0.0; 3], 0.0)),
+            208 => identity_mat([0.74, 0.75, 0.74], 0.8, 0.0, 48.0, 9, 1.0, 0.7, ([0.0; 3], 0.0)),
+            209 => identity_mat([0.68, 0.69, 0.68], 0.45, 0.6, 59.0, 7, 1.0, 0.5, ([0.0; 3], 0.0)),
+            210..=212 => {
+                let c = [[0.30, 0.26, 0.24], [0.42, 0.20, 0.16], [0.24, 0.26, 0.28]];
+                identity_mat(c[(slot - 210).min(2)], 0.9, 0.0, 60.0, 9, 1.0, 0.5, ([0.0; 3], 0.0))
+            }
             s => identity_mat(ROOF_PALETTE[(s - 204) % 4], 0.85, 0.0, 48.0, 9, 1.0, 0.7, ([0.0; 3], 0.0)),
         };
         push(acc, mat, true);

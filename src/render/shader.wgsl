@@ -10,6 +10,7 @@ struct Uniforms {
     env_params: vec4<f32>,        // x = time_s, y = night_factor, z = aurora_strength, w = wet_ground
     cab_light_pos: vec4<f32>,     // xyz = tower cab practical light pos, w = radius
     geo_params: vec4<f32>,        // x = land-cover half extent (0 = none), y = sea level y, z = real-world airport flag
+    cab_params: vec4<f32>,        // x = camera_sheltered (1 inside the cab glass line, 0 on the balcony / outside), y = glass-line radius, z = cab floor y, w = cab roof y
 };
 
 @group(0) @binding(0)
@@ -409,6 +410,7 @@ fn apply_precip(rgb_in: vec3<f32>, frag: vec2<f32>, dist: f32) -> vec3<f32> {
     let lat = wv.x * right.x + wv.y * right.z;
     let fl = lightning_now();
     let fogc = u.fog_color_density.rgb;
+    let sheltered = clamp(u.cab_params.x, 0.0, 1.0);
     var rgb = rgb_in;
     if w.snow > 0.5 {
         let drift = clamp(lat * 0.18, -2.0, 2.0);
@@ -417,7 +419,9 @@ fn apply_precip(rgb_in: vec3<f32>, frag: vec2<f32>, dist: f32) -> vec3<f32> {
         for (var i = 0; i < 5; i = i + 1) {
             let z = zs[i];
             if dist > z {
-                acc += snow_layer(frag, z, t, drift, f32(i) + 1.0) * mix(1.0, 0.65, f32(i) / 4.0) * exp(-z * u.fog_color_density.w * 0.35);
+                // sheltered camera (inside the cab glass): no flakes between the eye and the panes
+                let shel = select(1.0, 1.0 - sheltered, z < 12.0);
+                acc += snow_layer(frag, z, t, drift, f32(i) + 1.0) * shel * mix(1.0, 0.65, f32(i) / 4.0) * exp(-z * u.fog_color_density.w * 0.35);
             }
         }
         let flake_col = min(fogc * 2.2 + vec3<f32>(0.10), vec3<f32>(1.25));
@@ -431,7 +435,10 @@ fn apply_precip(rgb_in: vec3<f32>, frag: vec2<f32>, dist: f32) -> vec3<f32> {
             let z = zs[i];
             if dist > z {
                 // nearer drops are bigger, faint, motion-blurred smears; far ones are thin sharp threads
-                acc += rain_layer(frag, z, t, slant, dens, f32(i) + 1.0) * exp(-z * u.fog_color_density.w * 0.5) * mix(0.42, 0.30, f32(i) / 7.0) * select(1.0, 0.55, i == 0);
+                // sheltered camera (inside the cab glass): the near layers (between eye and panes) vanish; streaks beyond the
+                // glass line stay visible, dimmed a touch by the pane
+                let shel = select(1.0 + 0.7 * sheltered, 1.0 - sheltered, z < 12.0);
+                acc += rain_layer(frag, z, t, slant, dens, f32(i) + 1.0) * shel * exp(-z * u.fog_color_density.w * 0.5) * mix(0.42, 0.30, f32(i) / 7.0) * select(1.0, 0.55, i == 0);
             }
         }
         // streaks are lit by the overcast sky (bright against dark backgrounds, faint against the bright sky), not painted white
@@ -439,7 +446,7 @@ fn apply_precip(rgb_in: vec3<f32>, frag: vec2<f32>, dist: f32) -> vec3<f32> {
         let streak_col = fogc * (1.5 + 0.8 * clamp(1.0 - bg_l * 0.5, 0.0, 1.0)) + vec3<f32>(0.03, 0.04, 0.06) + flash_tint(fl) * 3.0;
         rgb = mix(rgb, streak_col, clamp(acc * w.precip * 1.1, 0.0, 0.62));
         // mist wash-out: contrast and saturation fall with depth in heavy rain
-        let mist = (1.0 - exp(-dist * 0.00055)) * w.precip * 0.22;
+        let mist = (1.0 - exp(-dist * 0.00055)) * w.precip * 0.22 * (1.0 - 0.5 * sheltered * (1.0 - smoothstep(4.0, 14.0, dist)));
         let rl = dot(rgb, vec3<f32>(0.3, 0.55, 0.15));
         rgb = mix(rgb, mix(vec3<f32>(rl), fogc * 1.25, 0.55), mist);
         // distant rain curtain: faint vertically-streaked sheet that grows with depth
@@ -854,6 +861,25 @@ struct WaterOut {
     n: vec3<f32>,
     albedo: vec3<f32>,
     rough: f32,
+}
+
+// Water fraction of the baked land-cover raster around a world point: x = mean within ~45 m, y = ~140 m, z = ~420 m.
+// Gives every shoreline fragment a distance-to-shore / depth proxy (shallows, foam, tidal flats) without extra geometry.
+fn lc_water_at(p: vec2<f32>) -> f32 {
+    let uv = p / max(2.0 * u.geo_params.x, 1.0) + vec2<f32>(0.5);
+    return textureSampleLevel(t_landcover, s_albedo, clamp(uv, vec2<f32>(0.001), vec2<f32>(0.999)), 0.0).g;
+}
+fn shore_ctx(p: vec2<f32>) -> vec3<f32> {
+    let d = array<vec2<f32>, 4>(vec2<f32>(0.92, 0.38), vec2<f32>(-0.38, 0.92), vec2<f32>(-0.92, -0.38), vec2<f32>(0.38, -0.92));
+    var a = 0.0;
+    var b = 0.0;
+    var c = 0.0;
+    for (var i = 0; i < 4; i = i + 1) {
+        a += lc_water_at(p + d[i] * 45.0);
+        b += lc_water_at(p + d[i] * 140.0 + d[(i + 1) % 4] * 30.0);
+        c += lc_water_at(p + d[i] * 420.0 + d[(i + 2) % 4] * 90.0);
+    }
+    return vec3<f32>(a, b, c) * 0.25;
 }
 
 fn water_surface(p: vec2<f32>, dist: f32) -> WaterOut {
@@ -1540,9 +1566,25 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
 
     let layer_idx = clamp(i32(in.tex_params.x + 0.5), 0, 17);
     let tiled_uv = in.uv * in.tex_params.yz;
-    let tex_sample = textureSample(t_albedo, s_albedo, tiled_uv, layer_idx);
-    let pbr_sample = textureSample(t_pbr, s_albedo, tiled_uv, layer_idx);
+    var tex_sample = textureSample(t_albedo, s_albedo, tiled_uv, layer_idx);
+    var pbr_sample = textureSample(t_pbr, s_albedo, tiled_uv, layer_idx);
     let tex_blend = clamp(in.tex_params.w, 0.0, 1.0);
+    // Stochastic anti-tiling for the photo-scanned layers (asphalt, ground, concrete, roofing): a second, rotated and
+    // rescaled lookup is blended in by large-scale noise so the repeat of the bitmap never reads at any distance.
+    let uv_dx = dpdx(tiled_uv);
+    let uv_dy = dpdy(tiled_uv);
+    if (layer_idx == 0 || layer_idx == 1 || layer_idx == 2 || layer_idx == 9) && tex_blend > 0.2 && dist < 900.0 {
+        let ang = 1.13;
+        let uv2 = rot2(tiled_uv, ang) * 0.87 + vec2<f32>(0.37, 0.71);
+        let a2 = textureSampleGrad(t_albedo, s_albedo, uv2, layer_idx, rot2(uv_dx, ang) * 0.87, rot2(uv_dy, ang) * 0.87);
+        var p2 = textureSampleGrad(t_pbr, s_albedo, uv2, layer_idx, rot2(uv_dx, ang) * 0.87, rot2(uv_dy, ang) * 0.87);
+        let nxy = rot2(p2.xy * 2.0 - vec2<f32>(1.0), -ang) * 0.5 + vec2<f32>(0.5);
+        p2 = vec4<f32>(nxy, p2.zw);
+        let wgt = smoothstep(0.30, 0.70, noise2d(tiled_uv * 0.23 + vec2<f32>(7.0, 3.0)) * 0.7 + noise2d(tiled_uv * 0.071 + vec2<f32>(1.0, 9.0)) * 0.3)
+            * (1.0 - smoothstep(500.0, 900.0, dist));
+        tex_sample = mix(tex_sample, a2, wgt);
+        pbr_sample = mix(pbr_sample, p2, wgt);
+    }
     // screen-space tangent frame for interior mapping (computed in uniform control flow)
     let dp1 = dpdx(in.world_pos);
     let dp2 = dpdy(in.world_pos);
@@ -1706,11 +1748,82 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         if u.geo_params.z > 0.5 {
             // sea & lakes: land-cover mask inside the raster, sea-level test beyond it
             let wm = select(1.0 - smoothstep(u.geo_params.y + 0.6, u.geo_params.y + 2.5, in.world_pos.y), smoothstep(0.35, 0.65, lcv.g), lc_ok);
+            var sc = vec3<f32>(1.0);
+            let near_shore = lc_ok && dist < 5000.0;
+            if near_shore {
+                sc = shore_ctx(in.world_pos.xz);
+            }
+            let wl = in.world_pos.y - u.geo_params.y;
+            // ---- tidal mudflats and salt marsh on low ground next to the water: wet silt, ripple marks, channels, pickleweed ----
+            if near_shore && wm < 0.99 {
+                let near_w = clamp(max(sc.x * 1.0, max(sc.y * 0.9, sc.z * 0.55)), 0.0, 1.0);
+                let urb = smoothstep(0.35, 0.7, lcv.b);
+                let flat_k = 1.0 - smoothstep(1.35, 3.2, wl);
+                let mud_m = smoothstep(0.10, 0.55, near_w) * flat_k * (1.0 - urb) * (1.0 - wm);
+                if mud_m > 0.01 {
+                    let mp = in.world_pos.xz;
+                    let tide = smoothstep(0.35, 0.8, sc.y);
+                    // zonation: bare wet silt next to the water, cordgrass then pickleweed / salt-grass on the high marsh
+                    let zone = smoothstep(0.15, 0.85, 1.0 - tide + (vfbm(mp * 0.012 + vec2<f32>(4.0, 8.0)) - 0.5) * 0.5);
+                    let silt_c = mix(vec3<f32>(0.115, 0.098, 0.075), vec3<f32>(0.20, 0.17, 0.125), vfbm(mp * 0.05 + vec2<f32>(2.0, 5.0)));
+                    var mc = silt_c * (0.82 + 0.36 * vn(mp * 7.0) * dfade(0.15));
+                    // sinuous tidal channels: dark water-filled veins (domain-warped voronoi edges)
+                    let wp2 = mp + (vec2<f32>(vn(mp * 0.021), vn(mp * 0.021 + 9.0)) - vec2<f32>(0.5)) * 60.0;
+                    let vc = voronoi_cell(wp2 / 42.0 + vec2<f32>(11.0, 3.0));
+                    let chan = (1.0 - smoothstep(0.018, 0.07, vc.y)) * (1.0 - zone * 0.6);
+                    mc = mix(mc, vec3<f32>(0.04, 0.05, 0.05), chan);
+                    // ripple marks left by the ebbing tide
+                    let rip = 0.5 + 0.5 * sin(dot(mp, vec2<f32>(0.62, 0.78)) * 5.5 + vfbm(mp * 0.07) * 9.0);
+                    mc *= mix(1.0, 0.86 + 0.20 * rip, dfade(0.4) * (1.0 - zone));
+                    // vegetated marsh
+                    let veg_n = vn(mp * 0.6) * 0.5 + vn(mp * 2.4) * 0.5;
+                    let pickle = mix(vec3<f32>(0.30, 0.22, 0.10), vec3<f32>(0.20, 0.27, 0.10), vn(mp * 0.09 + 3.0)) * (0.65 + 0.7 * veg_n);
+                    let marsh_cov = smoothstep(0.30, 0.65, zone + (veg_n - 0.5) * 0.35) * (1.0 - chan);
+                    mc = mix(mc, pickle, marsh_cov * 0.9);
+                    albedo = mix(albedo, mc, mud_m);
+                    rough = mix(rough, mix(0.30 + 0.25 * vn(mp * 3.0), 0.9, marsh_cov), mud_m);
+                    ao = mix(ao, 0.8 + 0.2 * veg_n, mud_m * marsh_cov);
+                    g_veg = mix(g_veg, 0.6, mud_m * marsh_cov);
+                    // wet-sheen on bare silt: glossy coat catches the sky
+                    g_coat = vec2<f32>(mud_m * (1.0 - marsh_cov) * 0.55 * (1.0 - zone), 0.12);
+                    let mn = vec3<f32>(vn(mp * 11.0) - 0.5, 0.0, vn(mp * 11.0 + 6.0) - 0.5) * 0.16 * dfade(0.08);
+                    n = normalize(n + mn * mud_m);
+                }
+            }
             if wm > 0.01 {
                 let ws = water_surface(in.world_pos.xz, dist);
-                albedo = mix(albedo, ws.albedo, wm);
-                rough = mix(rough, ws.rough, wm);
-                n = normalize(mix(n, ws.n, wm));
+                var wc = ws.albedo;
+                var wr = ws.rough;
+                var wn = ws.n;
+                if near_shore {
+                    // depth colour: sediment-laden green-brown shallows grading to deep slate blue offshore
+                    let depth_k = clamp(sc.x * 0.35 + sc.y * 0.35 + sc.z * 0.30, 0.0, 1.0);
+                    let deep = smoothstep(0.55, 1.0, depth_k);
+                    let sed = vfbm(in.world_pos.xz * 0.01 + vec2<f32>(u.env_params.x * 0.01, 3.0));
+                    let shallow_c = mix(vec3<f32>(0.115, 0.17, 0.12), vec3<f32>(0.19, 0.21, 0.14), sed);
+                    wc = mix(shallow_c, wc, deep);
+                    // shoreline foam: wave-parallel swash bands that pulse in and out, plus a thin foamy rim right at the edge
+                    let t = u.env_params.x;
+                    let edge_d = clamp(1.0 - sc.x, 0.0, 1.0);
+                    let sh_ph = (1.0 - sc.x) * 11.0 + (1.0 - sc.y) * 5.0 - t * 0.55 + vfbm(in.world_pos.xz * 0.05) * 2.4;
+                    let band = smoothstep(0.62, 0.92, 0.5 + 0.5 * sin(sh_ph * 6.2831));
+                    let lace = smoothstep(0.38, 0.72, vn(in.world_pos.xz * 1.7 + vec2<f32>(t * 0.3, 0.0)) * 0.6 + vn(in.world_pos.xz * 5.5) * 0.4);
+                    let rim = smoothstep(0.55, 0.95, lcv.g) * (1.0 - smoothstep(0.95, 1.0, lcv.g));
+                    let near_edge = smoothstep(0.0, 0.5, 1.0 - sc.x);
+                    var foam = (band * 0.75 * near_edge * (1.0 - deep * 0.7) + rim * 0.9) * lace;
+                    // whitecaps in wind-driven weather
+                    let wxs = wx();
+                    foam += (wxs.rain * 0.12 + wxs.storm * 0.35) * smoothstep(0.72, 0.9, vn(in.world_pos.xz * 0.55 + vec2<f32>(t * 0.9, t * 0.4))) * deep * (1.0 - smoothstep(250.0, 1500.0, dist));
+                    foam = clamp(foam, 0.0, 0.92) * (1.0 - smoothstep(600.0, 2600.0, dist));
+                    wc = mix(wc, vec3<f32>(0.86, 0.88, 0.88), foam);
+                    wr = mix(wr, 0.55, foam);
+                    wn = normalize(mix(wn, vec3<f32>(0.0, 1.0, 0.0), foam * 0.4));
+                    // wet sand / silt visible through the shallows right at the shore
+                    wc = mix(wc, wc * 1.35 + vec3<f32>(0.02, 0.018, 0.01), (1.0 - smoothstep(0.55, 1.0, sc.x)) * 0.5);
+                }
+                albedo = mix(albedo, wc, wm);
+                rough = mix(rough, wr, wm);
+                n = normalize(mix(n, wn, wm));
                 ao = mix(ao, 1.0, wm);
             }
         }
@@ -1735,7 +1848,7 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         let wsh = u.env_params.w;
         albedo *= 1.0 - 0.35 * wsh;
         rough = mix(rough, 0.55, wsh * 0.6);
-    } else if pmode == 47 || pmode == 52 || pmode == 53 {
+    } else if pmode == 47 || pmode == 52 || pmode == 53 || (pmode >= 55 && pmode <= 58) {
         // ---- Building facades: windows with frames and reflective glass, panel joints, rain streaks, grime, splash band ----
         let wpb = in.world_pos;
         let td = normalize(vec2<f32>(-base_n.z, base_n.x) + vec2<f32>(1e-5, 0.0));
@@ -1759,6 +1872,10 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
             let frame = smoothstep(0.13, 0.15, cu) * (1.0 - smoothstep(0.85, 0.87, cu)) * smoothstep(0.24, 0.26, cv) * (1.0 - smoothstep(0.82, 0.84, cv));
             let has_win = step(1.8, wy) * 0.0 + select(1.0, 0.0, wy < 0.6 && hash21(vec2<f32>(wid, 4.0)) < 0.5);
             let win = in_w * vert * has_win;
+            // dirt streaks run down from every sill (rain-washed grime below each window opening)
+            let sill_s = smoothstep(0.27, 0.0, cv) * smoothstep(0.15, 0.20, cu) * (1.0 - smoothstep(0.80, 0.85, cu))
+                * (0.35 + 0.65 * vn(vec2<f32>(cu * 16.0 + wid * 3.7, cv * 0.8)));
+            fc *= 1.0 - 0.26 * sill_s * vert * has_win;
             // frame / sill
             fc = mix(fc, fc * 0.45 + vec3<f32>(0.10), frame * (1.0 - in_w) * vert * has_win * 0.85);
             fc = mix(fc, fc * 1.2, smoothstep(0.30, 0.26, cv) * smoothstep(0.20, 0.26, cv) * vert * 0.3);
@@ -1779,6 +1896,141 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
             n = normalize(n + vec3<f32>(td.x, 0.0, td.y) * (cos(ws * 21.0) * 0.28) * dfade(0.12) * vert);
             fc *= 1.0 - 0.12 * (1.0 - smoothstep(0.0, 0.45, abs(fract(wy / 2.4) - 0.5) * 2.4));
             fr = 0.55;
+        } else if pmode == 55 {
+            // ---- tilt-up concrete warehouse: cast panels with recessed reveals, dock doors, wall packs ----
+            let pw = 4.8 + 1.8 * reg;
+            let pidx = floor(ws / pw);
+            let pr = hash21(vec2<f32>(pidx, reg * 13.0 + 2.0));
+            fc *= 0.93 + 0.11 * pr;
+            fc *= 0.95 + 0.10 * vn(vec2<f32>(ws, wy) * 0.9 + vec2<f32>(pr * 40.0, 2.0));
+            let jv = abs(fract(ws / pw + 0.5) - 0.5) * pw;
+            let jh = abs(fract(wy / 1.22 + 0.5) - 0.5) * 1.22;
+            let gv = aaline(jv, 0.035);
+            let gh = aaline(jh, 0.028) * step(1.2, wy);
+            fc *= 1.0 - 0.34 * max(gv, gh) * vert;
+            n = normalize(n + vec3<f32>(td.x, 0.0, td.y) * sign(fract(ws / pw + 0.5) - 0.5) * gv * 0.6 * dfade(0.05) * vert);
+            // roll-up dock doors in runs along some wall sections
+            let sec = floor(ws / 24.0);
+            let door_run = step(0.45, hash21(vec2<f32>(sec, reg * 7.0 + 1.0)));
+            let dcell = floor(ws / 4.4);
+            let du = fract(ws / 4.4);
+            let door = door_run * step(0.25, hash21(vec2<f32>(dcell, reg + 3.0))) * smoothstep(0.10, 0.12, du) * (1.0 - smoothstep(0.88, 0.90, du))
+                * smoothstep(0.35, 0.40, wy) * (1.0 - smoothstep(3.55, 3.62, wy)) * vert;
+            let slat = 0.5 + 0.5 * cos(wy * 52.0);
+            let dcol = mix(vec3<f32>(0.62, 0.62, 0.58), vec3<f32>(0.34, 0.37, 0.38), step(0.5, hash21(vec2<f32>(sec, 5.0)))) * (0.9 + 0.1 * mix(1.0, slat, dfade(0.08)));
+            fc = mix(fc, dcol, door);
+            n = normalize(n + vec3<f32>(0.0, -(sin(wy * 52.0)) * 0.20 * dfade(0.06), 0.0) * door);
+            // door frame shadow + dock bumpers + sodium wall packs
+            fc *= 1.0 - 0.30 * door_run * (smoothstep(0.08, 0.10, du) - smoothstep(0.10, 0.12, du) + smoothstep(0.88, 0.90, du) - smoothstep(0.90, 0.92, du)) * step(wy, 3.7) * vert;
+            let pack = door_run * step(0.5, hash21(vec2<f32>(dcell, 9.0))) * smoothstep(0.02, 0.0, abs(du - 0.5)) * smoothstep(0.1, 0.0, abs(wy - 4.1)) * vert;
+            emissive += vec3<f32>(1.0, 0.75, 0.38) * pack * smoothstep(0.2, 0.7, u.env_params.y) * 4.0;
+            fr = 0.88;
+        } else if pmode == 56 {
+            // ---- ribbed pre-finished metal cladding: vertical rib profile, horizontal seams, fasteners, rust bleed at the base ----
+            let rib = 0.5 + 0.5 * cos(ws * 38.0);
+            fc *= 0.88 + 0.16 * mix(0.5, rib, dfade(0.10));
+            n = normalize(n + vec3<f32>(td.x, 0.0, td.y) * (-sin(ws * 38.0)) * 0.38 * dfade(0.10) * vert);
+            let sheet = floor(ws / 0.91);
+            fc *= 0.95 + 0.07 * hash21(vec2<f32>(sheet, reg * 9.0));
+            let seam = aaline(abs(fract(wy / 3.05 + 0.5) - 0.5) * 3.05, 0.03);
+            fc *= 1.0 - 0.28 * seam * vert;
+            let fast = step(0.86, vh(floor(vec2<f32>(ws * 10.0, wy * 3.3)))) * seam * dfade(0.04);
+            fc *= 1.0 - 0.15 * fast;
+            fc = mix(fc, fc * vec3<f32>(0.62, 0.42, 0.30), smoothstep(0.55, 0.9, vn(vec2<f32>(ws * 5.0, wy * 0.25))) * (1.0 - smoothstep(0.0, 1.8, wy)) * 0.7);
+            metal = 0.12;
+            fr = 0.46;
+        } else if pmode == 57 {
+            // ---- houses: stucco or horizontal lap siding, double-hung windows with trim, doors / garage doors ----
+            let siding = step(0.5, reg);
+            if siding > 0.5 {
+                let bd = 0.16;
+                let sj = aaline(abs(fract(wy / bd + 0.5) - 0.5) * bd, 0.012) * dfade(0.08);
+                fc *= 1.0 - 0.26 * sj * vert;
+                fc *= 1.0 + 0.06 * (fract(wy / bd) - 0.5) * dfade(0.08);
+                n = normalize(n + vec3<f32>(0.0, -sign(fract(wy / bd + 0.5) - 0.5) * sj * 0.5, 0.0) * vert);
+            } else {
+                fc *= 0.94 + 0.12 * vn(vec2<f32>(ws, wy) * 14.0) * dfade(0.07);
+                n = normalize(n + vec3<f32>(vn(vec2<f32>(ws, wy) * 40.0) - 0.5, 0.0, vn(vec2<f32>(ws, wy) * 40.0 + 7.0) - 0.5) * 0.22 * dfade(0.04) * vert);
+            }
+            let bay = 3.3 + 0.9 * hash21(vec2<f32>(reg * 5.0, 1.0));
+            let fh = 2.9;
+            let cu = fract(ws / bay);
+            let cv = fract((wy + 0.15) / fh);
+            let wid = floor(ws / bay) + floor((wy + 0.15) / fh) * 29.0;
+            let st = floor((wy + 0.15) / fh);
+            let wx_ = smoothstep(0.30, 0.31, cu) * (1.0 - smoothstep(0.69, 0.70, cu));
+            let wz_ = smoothstep(0.30, 0.31, cv) * (1.0 - smoothstep(0.80, 0.81, cv));
+            let has = select(1.0, 0.0, hash21(vec2<f32>(wid, 4.0)) < 0.25);
+            // ground-floor door or garage door in one bay of the wall
+            let gar = select(0.0, 1.0, st < 0.5 && hash21(vec2<f32>(floor(ws / bay), reg * 3.0)) < 0.22);
+            let trimw = smoothstep(0.26, 0.27, cu) * (1.0 - smoothstep(0.73, 0.74, cu)) * smoothstep(0.27, 0.28, cv) * (1.0 - smoothstep(0.84, 0.85, cv));
+            let win = wx_ * wz_ * vert * has * (1.0 - gar);
+            fc = mix(fc, vec3<f32>(0.92, 0.91, 0.88), trimw * (1.0 - wx_ * wz_) * vert * has * (1.0 - gar));
+            let gdoor = gar * smoothstep(0.12, 0.13, cu) * (1.0 - smoothstep(0.88, 0.89, cu)) * (1.0 - smoothstep(2.15, 2.2, wy + 0.15)) * smoothstep(0.0, 0.02, wy) * vert;
+            fc = mix(fc, vec3<f32>(0.86, 0.85, 0.82) * (0.92 + 0.08 * mix(1.0, 0.5 + 0.5 * cos(wy * 32.0), dfade(0.1))), gdoor);
+            let sill_s = smoothstep(0.30, 0.0, cv) * wx_ * (0.35 + 0.65 * vn(vec2<f32>(cu * 20.0 + wid * 3.7, cv * 0.8)));
+            fc *= 1.0 - 0.24 * sill_s * vert * has * (1.0 - gar);
+            if win > 0.5 {
+                glass = 1.0;
+                let night_w = smoothstep(0.2, 0.8, u.env_params.y);
+                let lit = step(0.55, hash21(vec2<f32>(wid, 7.0)));
+                let curtain = mix(vec3<f32>(1.0, 0.78, 0.50), vec3<f32>(0.75, 0.85, 1.0), step(0.8, hash21(vec2<f32>(wid, 11.0))));
+                emissive += vec3<f32>(0.06, 0.065, 0.07) * 0.28 + curtain * lit * night_w * 1.5 * (0.6 + 0.4 * cv);
+                // muntin cross of the double-hung sash
+                let mu = max(aaline(abs(cu - 0.5) * bay, 0.03), aaline(abs(cv - 0.555) * fh, 0.04));
+                fc = mix(vec3<f32>(0.020, 0.028, 0.036), vec3<f32>(0.90, 0.9, 0.88), mu * dfade(0.2));
+                fr = 0.04;
+            }
+        } else if pmode == 58 {
+            // ---- brick veneer: running bond with per-brick colour, recessed mortar, soldier-course lintels, stone sills ----
+            let bh = 0.0762;
+            let bw = 0.215;
+            let row = floor(wy / bh);
+            let off = select(0.0, 0.5, (i32(row) & 1) == 1);
+            let bu = ws / bw + off;
+            let bid = vec2<f32>(floor(bu), row);
+            let br = vh(bid + vec2<f32>(reg * 91.0, 3.0));
+            let bu_f = abs(fract(bu) - 0.5) * bw;
+            let bv_f = abs(fract(wy / bh) - 0.5) * bh;
+            let mortar_d = min(0.5 * bw - bu_f, 0.5 * bh - bv_f);
+            let mort = 1.0 - smoothstep(0.004, 0.009, mortar_d);
+            let mort_vis = mort * dfade(0.07);
+            let brick_c = fc * (0.72 + 0.50 * br) * mix(vec3<f32>(1.0), vec3<f32>(1.10, 0.95, 0.85), step(0.9, br));
+            fc = mix(brick_c, vec3<f32>(0.60, 0.58, 0.54) * (0.9 + 0.2 * vn(vec2<f32>(ws, wy) * 80.0)), mort_vis);
+            // far away the mortar averages into the tone
+            fc = mix(fc, brick_c * 0.92, (1.0 - dfade(0.07)));
+            let mgrad = vec2<f32>(smoothstep(0.012, 0.0, 0.5 * bw - bu_f) * sign(fract(bu) - 0.5), smoothstep(0.012, 0.0, 0.5 * bh - bv_f) * sign(fract(wy / bh) - 0.5));
+            n = normalize(n + (vec3<f32>(td.x, 0.0, td.y) * mgrad.x + vec3<f32>(0.0, 1.0, 0.0) * mgrad.y) * 0.45 * dfade(0.05) * vert);
+            fc *= 0.88 + 0.22 * vn(vec2<f32>(ws, wy) * 0.35);
+            // punched windows on a 3.3 m storey grid
+            let bay = 3.6 + 0.8 * reg;
+            let fh = 3.3;
+            let cu = fract(ws / bay);
+            let cv = fract((wy + 0.2) / fh);
+            let wid = floor(ws / bay) + floor((wy + 0.2) / fh) * 37.0;
+            let in_x = smoothstep(0.30, 0.31, cu) * (1.0 - smoothstep(0.70, 0.71, cu));
+            let in_y = smoothstep(0.30, 0.31, cv) * (1.0 - smoothstep(0.82, 0.83, cv));
+            let has = select(1.0, 0.0, hash21(vec2<f32>(wid, 4.0)) < 0.12);
+            let win = in_x * in_y * vert * has;
+            // soldier-course lintel above and limestone sill below
+            let lint = smoothstep(0.82, 0.83, cv) * (1.0 - smoothstep(0.88, 0.89, cv)) * smoothstep(0.27, 0.28, cu) * (1.0 - smoothstep(0.72, 0.73, cu)) * vert * has;
+            let sillm = smoothstep(0.255, 0.265, cv) * (1.0 - smoothstep(0.30, 0.31, cv)) * smoothstep(0.27, 0.28, cu) * (1.0 - smoothstep(0.72, 0.73, cu)) * vert * has;
+            fc = mix(fc, fc * vec3<f32>(0.78, 0.76, 0.74), lint * 0.6);
+            fc = mix(fc, vec3<f32>(0.74, 0.72, 0.66) * (0.92 + 0.10 * vn(vec2<f32>(ws, wy) * 25.0)), sillm);
+            let sill_s = smoothstep(0.26, 0.0, cv) * in_x * (0.3 + 0.7 * vn(vec2<f32>(cu * 18.0 + wid * 5.1, cv * 0.7)));
+            fc *= 1.0 - 0.30 * sill_s * vert * has;
+            if win > 0.5 {
+                glass = 1.0;
+                let night_w = smoothstep(0.2, 0.8, u.env_params.y);
+                let lit = step(0.58, hash21(vec2<f32>(wid, 7.0)));
+                let curtain = mix(vec3<f32>(1.0, 0.76, 0.48), vec3<f32>(0.78, 0.86, 1.0), step(0.78, hash21(vec2<f32>(wid, 11.0))));
+                let room = mix(vec3<f32>(0.05, 0.055, 0.06), vec3<f32>(0.16, 0.15, 0.13), cv) * (0.5 + hash21(vec2<f32>(wid, 2.0)));
+                emissive += room * 0.28 + curtain * lit * night_w * 1.6 * (0.6 + 0.4 * cv);
+                let mu = max(aaline(abs(cu - 0.5) * bay, 0.05), aaline(abs(cv - 0.56) * fh, 0.05));
+                fc = mix(vec3<f32>(0.020, 0.028, 0.036), vec3<f32>(0.88, 0.88, 0.86), mu * dfade(0.2));
+                fr = 0.04;
+            }
+            fr = select(0.88, fr, glass > 0.5);
         } else {
             // parking structure: slab edges and dark open bays
             let band = fract((wy - 0.2) / 3.2);
@@ -1788,7 +2040,7 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         }
         // concrete panel joints
         let pj = aaline(min(abs(fract(ws / 3.0 + 0.5) - 0.5) * 3.0, abs(fract(wy / 1.6 + 0.5) - 0.5) * 1.6), 0.012);
-        fc *= 1.0 - 0.18 * pj * vert * (1.0 - glass);
+        fc *= 1.0 - 0.18 * pj * vert * (1.0 - glass) * select(1.0, 0.0, pmode >= 55);
         // grime: rain streaks run down from sills and parapets, thicker near the ground (splash band + damp rise)
         let rs = vn(vec2<f32>(ws * 2.6, wy * 0.10) + vec2<f32>(reg * 31.0, 0.0)) * 0.6 + vn(vec2<f32>(ws * 9.0, wy * 0.35)) * 0.4;
         var grime = smoothstep(0.52, 0.86, rs) * (0.20 + 0.45 * (1.0 - smoothstep(0.0, 14.0, wy)));
@@ -1803,6 +2055,77 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         let wv = u.env_params.w;
         albedo *= 1.0 - 0.30 * wv * (1.0 - glass) * vert;
         rough = mix(rough, 0.45, wv * 0.4 * (1.0 - glass));
+    } else if pmode == 59 {
+        // ---- standing-seam metal roof: raised seams, panel laps, oil-canning sheen, streaking ----
+        let rp = in.world_pos.xz;
+        let rr = hash21(floor(rp / 90.0) + vec2<f32>(5.0, 2.0));
+        let q = in.uv;   // metres, rotated onto the building's long axis by the mesh builder
+        let pan = floor(q.x / 0.46);
+        var rc = in.base_color_alpha.rgb * (0.90 + 0.14 * hash21(vec2<f32>(pan, floor(rr * 50.0))));
+        rc *= 0.88 + 0.22 * vn(rp * 0.22 + vec2<f32>(rr * 30.0, 1.0));
+        let sd = abs(fract(q.x / 0.46 + 0.5) - 0.5) * 0.46;
+        let seam = aaline(sd, 0.026);
+        rc *= 1.0 - 0.12 * seam;
+        let lap = aaline(abs(fract(q.y / 7.0 + 0.5) - 0.5) * 7.0, 0.03);
+        rc *= 1.0 - 0.16 * lap;
+        let streak = vn(vec2<f32>(q.x * 1.3, q.y * 0.06) + vec2<f32>(rr * 20.0, 4.0));
+        rc = mix(rc, rc * vec3<f32>(0.70, 0.67, 0.62), smoothstep(0.55, 0.9, streak) * 0.35);
+        albedo = rc;
+        rough = 0.34 + 0.2 * vn(rp * 0.4);
+        metal = 0.25;
+        let wr = u.env_params.w;
+        albedo *= 1.0 - 0.20 * wr;
+        rough = mix(rough, 0.18, wr * 0.6);
+        // seam ridge relief across the panels: world-space direction of increasing q.x from the screen-space derivatives
+        let ex2 = dp1.xz;
+        let ey2 = dp2.xz;
+        let det2 = ex2.x * ey2.y - ex2.y * ey2.x;
+        let dqx = vec2<f32>(uv_dx.x, uv_dy.x);
+        let gq = vec2<f32>(dqx.x * ey2.y - dqx.y * ex2.y, ex2.x * dqx.y - ey2.x * dqx.x) / select(1e-8, det2, abs(det2) > 1e-10);
+        let ud = normalize(gq + vec2<f32>(1e-7, 0.0));
+        let sgn = sign(fract(q.x / 0.46 + 0.5) - 0.5);
+        n = normalize(n + vec3<f32>(ud.x, 0.0, ud.y) * sgn * 0.55 * seam * dfade(0.04) + vec3<f32>(vn(rp * 3.0) - 0.5, 0.0, vn(rp * 3.0 + 5.0) - 0.5) * 0.04);
+    } else if pmode == 60 {
+        // ---- asphalt shingle roof: staggered tab courses, granule noise, moss and rain-wash streaks ----
+        let rp = in.world_pos.xz;
+        let sdir = normalize(base_n.xz + vec2<f32>(1e-5, 0.0));
+        let pdir = vec2<f32>(-sdir.y, sdir.x);
+        let slope_k = 1.0 / max(base_n.y, 0.4);
+        let along = dot(rp, sdir) * slope_k;
+        let across = dot(rp, pdir);
+        let course = floor(along / 0.145);
+        let tab = floor(across / 0.33 + hash21(vec2<f32>(course, 1.0)) * 0.5 * 0.0 + select(0.0, 0.5, (i32(course) & 1) == 1));
+        let sr = vh(vec2<f32>(tab, course) + vec2<f32>(17.0, 3.0));
+        var rc = in.base_color_alpha.rgb * (0.78 + 0.40 * sr);
+        let gran = vn(rp * 90.0) * 0.5 + vn(rp * 30.0) * 0.5;
+        rc *= mix(1.0, 0.82 + 0.34 * gran, dfade(0.03));
+        let cj = aaline(abs(fract(along / 0.145 + 0.5) - 0.5) * 0.145, 0.012) * dfade(0.08);
+        let tj = aaline(abs(fract(across / 0.33 + select(0.0, 0.5, (i32(course) & 1) == 1) + 0.5) - 0.5) * 0.33, 0.008) * step(0.5, fract(along / 0.145)) * dfade(0.06);
+        rc *= 1.0 - 0.38 * cj - 0.25 * tj;
+        let reg = hash21(floor(rp / 30.0) + vec2<f32>(9.0, 1.0));
+        rc = mix(rc, rc * vec3<f32>(0.55, 0.60, 0.50) + vec3<f32>(0.0, 0.03, 0.0), smoothstep(0.62, 0.9, vfbm(rp * 0.5 + vec2<f32>(reg * 20.0, 5.0))) * 0.5);
+        rc *= 0.90 + 0.18 * vn(rp * 0.7 + vec2<f32>(reg * 9.0, 3.0));
+        albedo = rc;
+        rough = 0.93;
+        let wr = u.env_params.w;
+        albedo *= 1.0 - 0.28 * wr;
+        rough = mix(rough, 0.55, wr * 0.5);
+        n = normalize(n + vec3<f32>(sdir.x, 0.0, sdir.y) * (cj * 0.8 + (fract(along / 0.145) - 0.5) * 0.25 * dfade(0.08)) + vec3<f32>(vn(rp * 40.0) - 0.5, 0.0, vn(rp * 40.0 + 3.0) - 0.5) * 0.18 * dfade(0.04));
+    } else if pmode == 61 {
+        // ---- chain-link fence panel: diamond mesh as an alpha mask (uv = metres along, metres up) ----
+        let msh = 0.060;
+        let a1 = abs(fract((in.uv.x + in.uv.y) / msh) - 0.5) * msh * 0.7071;
+        let a2 = abs(fract((in.uv.x - in.uv.y) / msh) - 0.5) * msh * 0.7071;
+        let wire = max(1.0 - smoothstep(0.0016, 0.0016 + max(g_px * 0.7, 0.0008), a1), 1.0 - smoothstep(0.0016, 0.0016 + max(g_px * 0.7, 0.0008), a2));
+        // sub-pixel wire: stochastic screen-door at the average wire coverage
+        let covg = clamp(0.045 / max(g_px, 0.0025) * 0.28, 0.0, 1.0);
+        let near_w = dfade(0.012);
+        let keep = mix(step(vh(floor(in.clip_pos.xy)), covg * 1.1) * 1.0, wire, near_w);
+        if keep < 0.5 { discard; }
+        albedo = vec3<f32>(0.60, 0.62, 0.64) * (0.80 + 0.30 * vn(in.world_pos.xz * 0.5));
+        rough = 0.42;
+        metal = 0.85;
+        ao = 1.0;
     } else if pmode == 48 {
         // ---- Flat roofs: ballast gravel / membrane strips, patches, seams, water staining, moss ----
         let rp = in.world_pos.xz;
@@ -1952,8 +2275,11 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     }
 
     // Wet look on ordinary upward-facing materials (roofs, aprons, vehicles): darker, glossier
+    // surfaces inside the glass line of the cab (floor, desks, ceiling) are under cover: never wet
+    let under_cab = select(0.0, 1.0, length(in.world_pos.xz - (u.cab_light_pos.xz + vec2<f32>(0.0, 1.8))) < u.cab_params.y - 0.1
+        && in.world_pos.y > u.cab_params.z - 0.2 && in.world_pos.y < u.cab_params.w);
     if pmode == 0 && u.env_params.w > 0.05 && unlit < 0.5 {
-        let wg = u.env_params.w * smoothstep(0.55, 0.9, base_n.y);
+        let wg = u.env_params.w * smoothstep(0.55, 0.9, base_n.y) * (1.0 - under_cab);
         albedo *= 1.0 - 0.22 * wg;
         rough = mix(rough, min(rough, 0.30), wg * 0.7);
     }
@@ -1980,7 +2306,7 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     if g_puddle > 0.02 {
         n = normalize(mix(n, vec3<f32>(0.0, 1.0, 0.0), clamp(g_puddle * 0.92, 0.0, 1.0)));
     }
-    if rip_amt > 0.02 && (wxv.rain + wxv.storm) > 0.5 && dist < 80.0 {
+    if rip_amt > 0.02 && (wxv.rain + wxv.storm) > 0.5 && dist < 80.0 && under_cab < 0.5 {
         let rp = rain_ripples(in.world_pos.xz, u.env_params.x, wxv.precip);
         let rf = rip_amt * (1.0 - smoothstep(30.0, 80.0, dist));
         n = normalize(n + vec3<f32>(rp.x, 0.0, rp.y) * rf);

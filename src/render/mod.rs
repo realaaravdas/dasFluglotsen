@@ -65,6 +65,7 @@ mod gpu {
         env_params: [f32; 4],
         cab_light_pos: [f32; 4], // xyz = active tower cab ceiling light pos, w = radius
         geo_params: [f32; 4],    // x = land-cover half extent (0 = none), y = sea level y, z = real-world airport flag
+        cab_params: [f32; 4],    // x = camera_sheltered (1 inside the cab glass line), y = glass-line radius, z = cab floor y, w = cab roof y
     }
 
     struct GpuGeo {
@@ -1237,6 +1238,17 @@ mod gpu {
                 fog_rgb[2] * (1.0 - night * 0.68),
             ];
 
+            // camera_sheltered: 1 when the eye is inside the glass line of the active tower cab (or its shaft), 0 on the
+            // balcony / outside. Fades rain / snow particles, mist and wet response that must not exist under cover.
+            let cab_edge_r = (active_tw.cab_radius_m * 0.84).max(4.4);
+            let sheltered = {
+                let dx = cam_pos[0] - active_tw.pos[0];
+                let dz = cam_pos[2] - active_tw.pos[2];
+                let d = (dx * dx + dz * dz).sqrt();
+                let rad_k = 1.0 - ((d - (cab_edge_r - 0.55)) / 0.5).clamp(0.0, 1.0);
+                let h_k = 1.0 - ((cam_pos[1] - (active_tw.cab_height_m + 3.45)) / 0.4).clamp(0.0, 1.0);
+                rad_k * rad_k * (3.0 - 2.0 * rad_k) * h_k
+            };
             let uniforms = Uniforms {
                 view_proj: view_proj.to_cols_array_2d(),
                 inv_view_proj: inv_view_proj.to_cols_array_2d(),
@@ -1254,6 +1266,7 @@ mod gpu {
                 env_params: [time_s, night, sim.env.aurora_strength, wet],
                 cab_light_pos: [active_tw.pos[0], active_tw.cab_height_m + 3.0, active_tw.pos[2] - 1.8, (active_tw.cab_radius_m * 1.45).max(12.0)],
                 geo_params: self.geo_params,
+                cab_params: [sheltered, cab_edge_r, active_tw.cab_height_m, active_tw.cab_height_m + 3.85],
             };
             self.queue
                 .write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));

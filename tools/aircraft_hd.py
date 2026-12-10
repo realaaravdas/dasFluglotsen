@@ -12,8 +12,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import make_models as mm
 from aircraft_skin import revolve_mask, revolve_segs, merge_sorted, fus_grid, window_hole, emit_cells, hd_wing_piece, hd_loft
 from make_models import norm, Fus, interp_stations, wing_piece, loft_wing
+import aircraft_nose as an
 
 mm.MATS.update({
+    "glass": ((0.035, 0.06, 0.085, 1), 0.04, 0.85, (0, 0, 0)),
     "radome": ((0.80, 0.82, 0.84, 1), 0.30, 0.10, (0, 0, 0)),
     "dirt": ((0.10, 0.095, 0.09, 1), 0.88, 0.0, (0, 0, 0)),
     "soot": ((0.035, 0.032, 0.03, 1), 0.9, 0.0, (0, 0, 0)),
@@ -47,24 +49,59 @@ class HDFus(Fus):
     def scale(self, t):
         ne, te = self.nose / self.L, self.tail / self.L
         if t < ne:
-            x = t / ne
-            return math.sqrt(max(0.0, 1 - (1 - x) ** 1.4)) * 0.985
+            return an.ogive_scale(t * self.L, self.nose, self.W / 2, getattr(self, "tip_r", 0.17))
         if t > 1 - te:
             y = min(1.0, max(0.0, (t - (1 - te)) / te))
             return max(self.tail_r, (1 - y ** 1.55) ** 0.78)
         return 1.0
 
 
+def _hdfus_point(self, t, ang, off=0.0):
+    """Fus.point with the nose cross-section slightly flattened (real noses are wider than tall ahead of the windscreen)."""
+    p = Fus.point(self, t, ang, 0.0)
+    ne = self.nose / self.L
+    if t < ne:
+        x = t / ne
+        f = getattr(self, "flat", 0.20) * 6.75 * x * (1 - x) ** 2
+        cy = self.cy(t)
+        p[1] = cy + (p[1] - cy) * (1 - f)
+    kn = getattr(self, "knee", None)
+    if kn:
+        sf, D, kk = kn
+        z = t * self.L
+        if z < sf + 1.4 * kk:
+            u = min(max((z - (sf - 0.3)) / (1.7 * kk), 0.0), 1.0)
+            w = 1 - u * u * (3 - 2 * u)
+            v = min(max((z - 0.3) / 1.5, 0.0), 1.0)
+            tp = v * v * (3 - 2 * v)
+            ca0 = max(math.cos(ang), 0.0)
+            p[1] -= D * w * tp * ca0 ** 2
+    if off:
+        sa, ca = math.sin(ang), math.cos(ang)
+        n = norm(np.array([p[0] / max(self.W / 2 * self.scale(t), 1e-6) ** 2, (p[1] - self.cy(t)) / max(self.H / 2 * self.scale(t), 1e-6) ** 2, 0.0]))
+        p = p + n * off
+    return p
+
+
+HDFus.point = _hdfus_point
+
+
 class HDModel(mm.Model):
     """Model that splits oversized primitives (u16 indices) and has a detailed aircraft wheel."""
-    CAP = 52000
+    CAP = 60000
+
+    _need = 0
+
+    def add_tris(self, mat, P, N, UV, I):
+        self._need = len(P)
+        super().add_tris(mat, P, N, UV, I)
 
     def _p(self, mat):
         base = mat.split("|")[0]
         assert base in mm.MATS, mat
         k = mat
         n = 1
-        while k in self.prims and sum(len(x) for x in self.prims[k]["P"]) > self.CAP:
+        while k in self.prims and sum(len(x) for x in self.prims[k]["P"]) + self._need > self.CAP:
             n += 1
             k = "%s|%d" % (mat if "|" not in mat else mat.split("|")[0], n)
         return self.prims.setdefault(k, dict(P=[], N=[], UV=[], I=[]))
@@ -587,7 +624,8 @@ def cockpit_band(fus, ne, t, Rr=None):
 def hd_skin(m, fus, S):
     L = fus.L
     Rf = fus.W / 2
-    ne = S["nose"] / L
+    cpt = an.Cockpit(S["_name"], fus, S)
+    ne = cpt.s_end / L                 # barrel starts behind the cockpit side windows
     te = 1 - S["tail"] / L
     cargo = bool(S.get("cargo"))
     dl = 0.005          # half line width (m)
@@ -621,7 +659,7 @@ def hd_skin(m, fus, S):
     wins = []                  # (tc, a_w, hw, hh)
     rows = []
     if not cargo:
-        z0 = -L / 2 + S["nose"] * 1.05
+        z0 = -L / 2 + S["doors"][0] * L + 0.95
         z1 = L / 2 - S["tail"] * 0.95
         rows.append((math.acos(S.get("win_y", 0.26)), z0, z1, 0.508, (0.23, 0.34)))
         if S.get("win2"):
@@ -746,7 +784,8 @@ def hd_skin(m, fus, S):
     ring = np.array([fus.point(1.0, a) for a in np.linspace(0, twopi, 73)[:-1]])
     m.poly_flat("belly", ring[::-1], (0, 0, 1))
     # ---------------- nose (radome + cockpit) ----------------
-    hd_nose(m, fus, S, ne)
+    cpt.build_skin(m, ne)
+    return cpt
 
 
 def hd_nose(m, fus, S, ne):
@@ -817,17 +856,15 @@ def build_airliner(name, S):
     ah = S["axis_h"]
     fus = HDFus(L, W, H, S["nose"], S["tail"], S.get("droop", 0.28 * W / 2 * 0.0 + 0.35), S.get("upsweep", 0.55 * W / 2),
               ah, hump=S.get("hump", 0.0), hump_t=S.get("hump_t", (0.07, 0.33)))
-    hd_skin(m, fus, S)
+    S = dict(S, _name=name)
+    _c = an.COCKPIT[name]
+    fus.knee = (_c["sf"], S.get("knee", 0.22) * _c["k"], _c["k"])
+    cpt = hd_skin(m, fus, S)
     R = W / 2
     # ---- cockpit + windows + doors
     ne = S["nose"] / L
-    hd_cockpit(m, fus, S)
+    cpt.build_details(m, S)
     hd_fuselage_details(m, fus, S)
-    for side in (1, -1):
-        pp = fus.point(0.10, math.radians(78) if side > 0 else 2 * math.pi - math.radians(78), 0.01)
-        m.box("panel_line", pp, (0.02, 0.08, 0.08))
-        pp = fus.point(0.065, math.radians(98) if side > 0 else 2 * math.pi - math.radians(98), 0.01)
-        m.box("engine_dark", pp, (0.02, 0.07, 0.07))
     # belly fairing (wing-body)
     wz = -L / 2 + S["wing_x"] * L  # LE root z
     fair_len = S["root_chord"] * 0.95
@@ -1046,10 +1083,6 @@ def build_airliner(name, S):
     m.box("engine_metal", (0, ah + fus.H / 2 + fus.hump + 0.1, -L / 2 + L * 0.58), (0.05, 0.22, 0.4))
     m.box("beacon_amber", (0, ah + fus.H / 2 + fus.hump + 0.08, -L / 2 + L * 0.42), (0.28, 0.12, 0.28))
     m.box("light_red", (0, ah - fus.H / 2 - 0.08, -L / 2 + L * 0.40), (0.28, 0.12, 0.28))
-    pz = -L / 2 + S["nose"] * 0.75
-    for sgn in (-1, 1):
-        pp = fus.point(pz / L + 0.5, math.radians(62) if sgn > 0 else 2 * math.pi - math.radians(62), 0.01)
-        m.cyl("steel", pp, pp + np.array([sgn * 0.0, 0.0, -0.32]), 0.012, seg=6)
     if S.get("cargo"):
         pass
     m.meta = dict(
@@ -1068,62 +1101,63 @@ def build_airliner(name, S):
 
 
 SPECS = {
-    "A320": dict(L=37.6, W=3.95, H=4.14, axis_h=3.55, nose=4.6, tail=9.6, droop=0.45, upsweep=1.0, wing_x=0.385, root_chord=6.2, mid_chord=3.9,
+    "A320": dict(L=37.6, W=3.95, H=4.14, axis_h=3.55, nose=5.4, tail=9.6, droop=0.45, upsweep=1.0, wing_x=0.385, root_chord=6.2, mid_chord=3.9,
                  tip_chord=1.55, span=35.8, sweep=25, dihedral=5.0, tip="sharklet", tip_h=1.9, wing_low=0.52,
                  engines=[dict(x=5.75, d=2.35, len=4.5, fwd=2.2, drop=1.5)], fin_h=6.2, fin_root=6.2, fin_tip=2.3, fin_sweep=34,
                  hs_span=12.45, hs_root=3.6, hs_tip=1.2, hs_sweep=29, nose_gear_t=0.115, nose_tyre=0.38,
-                 main_gear=dict(x=3.8, z=3.1, tyre=0.58, axles=1), doors=[0.115, 0.46, 0.60, 0.885], win_y=0.30),
-    "B737": dict(L=38.5, W=3.76, H=4.0, axis_h=3.4, nose=4.9, tail=9.2, droop=0.35, upsweep=0.95, wing_x=0.385, root_chord=7.0, mid_chord=4.2,
+                 main_gear=dict(x=3.8, z=3.1, tyre=0.58, axles=1), doors=[0.194, 0.46, 0.60, 0.885], win_y=0.30),
+    "B737": dict(L=38.5, W=3.76, H=4.0, axis_h=3.4, nose=5.2, tail=9.2, droop=0.35, upsweep=0.95, wing_x=0.385, root_chord=7.0, mid_chord=4.2,
                  tip_chord=1.7, span=35.8, sweep=25.5, dihedral=6.0, tip="blended", tip_h=2.4, wing_low=0.55, nac_flat=1,
                  engines=[dict(x=5.15, d=2.3, len=4.2, fwd=2.5, drop=1.15)], fin_h=6.3, fin_root=6.0, fin_tip=2.1, fin_sweep=36,
                  hs_span=14.3, hs_root=3.5, hs_tip=1.3, hs_sweep=32, nose_gear_t=0.12, nose_tyre=0.36,
-                 main_gear=dict(x=3.5, z=3.0, tyre=0.55, axles=1), doors=[0.11, 0.42, 0.58, 0.86], win_y=0.30),
-    "B777": dict(L=73.9, W=6.2, H=6.3, axis_h=5.3, nose=8.5, tail=17.5, droop=0.55, upsweep=1.6, wing_x=0.395, root_chord=14.0, mid_chord=8.0,
+                 main_gear=dict(x=3.5, z=3.0, tyre=0.55, axles=1), doors=[0.172, 0.42, 0.58, 0.86], win_y=0.30),
+    "B777": dict(L=73.9, W=6.2, H=6.3, axis_h=5.3, nose=9.6, tail=17.5, droop=0.55, upsweep=1.6, wing_x=0.395, root_chord=14.0, mid_chord=8.0,
                  tip_chord=3.0, span=64.8, sweep=31.6, dihedral=5.5, tip="raked", tip_h=2.6, wing_low=0.50, flex=1.0,
                  engines=[dict(x=9.6, d=4.1, len=7.4, fwd=4.2, drop=2.9)], fin_h=9.8, fin_root=10.5, fin_tip=3.9, fin_sweep=40,
                  hs_span=21.8, hs_root=7.0, hs_tip=2.3, hs_sweep=36, nose_gear_t=0.105, nose_tyre=0.55,
-                 main_gear=dict(x=5.5, z=9.5, tyre=0.65, axles=3), doors=[0.10, 0.27, 0.46, 0.64, 0.86], win_y=0.30),
-    "B787": dict(L=62.8, W=5.77, H=5.97, axis_h=4.9, nose=7.6, tail=14.0, droop=0.5, upsweep=1.4, wing_x=0.40, root_chord=11.0, mid_chord=6.2,
+                 main_gear=dict(x=5.5, z=9.5, tyre=0.65, axles=3), doors=[0.140, 0.27, 0.46, 0.64, 0.86], win_y=0.30),
+    "B787": dict(L=62.8, W=5.77, H=5.97, axis_h=4.9, nose=9.0, tail=14.0, droop=0.5, upsweep=1.4, wing_x=0.40, root_chord=11.0, mid_chord=6.2,
                  tip_chord=2.0, span=60.1, sweep=32.2, dihedral=5.0, tip="raked", tip_h=2.4, wing_low=0.50, flex=2.2, chevrons=True, mask=True,
                  engines=[dict(x=9.0, d=3.55, len=6.2, fwd=3.6, drop=2.5)], fin_h=8.2, fin_root=8.8, fin_tip=3.2, fin_sweep=38,
                  hs_span=19.0, hs_root=5.6, hs_tip=1.9, hs_sweep=34, nose_gear_t=0.105, nose_tyre=0.5,
-                 main_gear=dict(x=5.1, z=8.0, tyre=0.6, axles=2), doors=[0.10, 0.28, 0.50, 0.70, 0.88], win_y=0.30),
-    "A350": dict(L=66.8, W=5.96, H=6.09, axis_h=5.0, nose=8.4, tail=15.0, droop=0.5, upsweep=1.5, wing_x=0.40, root_chord=11.5, mid_chord=6.4,
+                 main_gear=dict(x=5.1, z=8.0, tyre=0.6, axles=2), doors=[0.150, 0.28, 0.50, 0.70, 0.88], win_y=0.30),
+    "A350": dict(L=66.8, W=5.96, H=6.09, axis_h=5.0, nose=9.4, tail=15.0, droop=0.5, upsweep=1.5, wing_x=0.40, root_chord=11.5, mid_chord=6.4,
                  tip_chord=2.1, span=64.8, sweep=31.9, dihedral=5.0, tip="blended", tip_h=3.2, cant=72, wing_low=0.50, flex=1.6, chevrons=True, mask=True,
                  engines=[dict(x=9.6, d=3.75, len=6.5, fwd=3.8, drop=2.7)], fin_h=8.6, fin_root=9.0, fin_tip=3.4, fin_sweep=38,
                  hs_span=20.0, hs_root=5.8, hs_tip=2.0, hs_sweep=35, nose_gear_t=0.105, nose_tyre=0.52,
-                 main_gear=dict(x=5.2, z=8.4, tyre=0.62, axles=3), doors=[0.10, 0.28, 0.50, 0.70, 0.88], win_y=0.30),
-    "A380": dict(L=72.7, W=7.14, H=8.4, axis_h=6.2, nose=9.0, tail=19.0, droop=0.6, upsweep=1.9, wing_x=0.385, root_chord=17.0, mid_chord=9.0,
+                 main_gear=dict(x=5.2, z=8.4, tyre=0.62, axles=3), doors=[0.150, 0.28, 0.50, 0.70, 0.88], win_y=0.30),
+    "A380": dict(L=72.7, W=7.14, H=8.4, axis_h=6.2, nose=10.0, tail=19.0, droop=0.6, upsweep=1.9, wing_x=0.385, root_chord=17.0, mid_chord=9.0,
                  tip_chord=2.8, span=79.8, sweep=33.5, dihedral=5.5, tip="blended", tip_h=3.3, cant=82, wing_low=0.52, flex=1.4, hump=1.1, hump_t=(0.075, 0.80), fence=[0.45],
                  engines=[dict(x=12.0, d=3.7, len=6.8, fwd=4.0, drop=2.6), dict(x=25.0, d=3.7, len=6.8, fwd=3.6, drop=2.9)],
                  fin_h=10.8, fin_root=11.0, fin_tip=4.8, fin_sweep=42, hs_span=30.4, hs_root=9.0, hs_tip=3.0, hs_sweep=38,
                  nose_gear_t=0.10, nose_tyre=0.58, main_gear=dict(x=6.0, z=11.5, tyre=0.65, axles=2),
-                 body_gear=[dict(x=2.2, z=14.0, axles=3)], doors=[0.095, 0.25, 0.46, 0.62, 0.85], win_y=0.22, win2=0.74,
+                 body_gear=[dict(x=2.2, z=14.0, axles=3)], doors=[0.165, 0.25, 0.46, 0.62, 0.85], win_y=0.22, win2=0.74,
                  door_y=0.0, door_size=(1.1, 2.0)),
-    "B747F": dict(L=76.3, W=6.5, H=7.0, axis_h=5.6, nose=9.0, tail=17.0, droop=0.5, upsweep=1.7, wing_x=0.385, root_chord=15.5, mid_chord=8.4,
+    "B747F": dict(L=76.3, W=6.5, H=7.0, axis_h=5.6, nose=10.0, tail=17.0, droop=0.5, upsweep=1.7, wing_x=0.385, root_chord=15.5, mid_chord=8.4,
                   tip_chord=2.8, span=68.4, sweep=37.5, dihedral=6.5, tip="blended", tip_h=3.6, cant=80, wing_low=0.50, flex=1.2, fence=[0.5],
                   engines=[dict(x=11.4, d=3.0, len=6.0, fwd=3.6, drop=2.4), dict(x=23.5, d=3.0, len=6.0, fwd=3.2, drop=2.6)],
                   fin_h=11.0, fin_root=10.2, fin_tip=4.3, fin_sweep=40, hs_span=22.0, hs_root=8.0, hs_tip=2.6, hs_sweep=37,
                   nose_gear_t=0.115, nose_tyre=0.58, main_gear=dict(x=5.3, z=9.0, tyre=0.62, axles=2),
                   body_gear=[dict(x=2.3, z=12.0, axles=2)], doors=[0.12, 0.7], hump=1.9, cargo=True),
-    "MD11F": dict(L=61.2, W=6.0, H=6.1, axis_h=5.0, nose=7.5, tail=14.0, droop=0.45, upsweep=1.6, wing_x=0.40, root_chord=12.0, mid_chord=6.6,
+    "MD11F": dict(L=61.2, W=6.0, H=6.1, axis_h=5.0, nose=8.6, tail=14.0, droop=0.45, upsweep=1.6, wing_x=0.40, root_chord=12.0, mid_chord=6.6,
                   tip_chord=2.3, span=51.7, sweep=35, dihedral=6.0, tip="blended", tip_h=2.8, cant=80, wing_low=0.52, fence=[0.55],
                   engines=[dict(x=10.0, d=2.95, len=5.8, fwd=3.4, drop=2.1)], fin_h=7.2, fin_root=8.5, fin_tip=3.4, fin_sweep=44,
                   hs_span=17.0, hs_root=6.5, hs_tip=2.2, hs_sweep=36, nose_gear_t=0.10, nose_tyre=0.5,
                   main_gear=dict(x=5.0, z=8.0, tyre=0.58, axles=2), body_gear=[dict(x=0.0, z=9.5, axles=2)],
                   tail_engine=dict(d=2.9, len=5.4), doors=[0.12, 0.7], cargo=True),
-    "E190": dict(L=36.2, W=3.01, H=3.4, axis_h=2.9, nose=4.2, tail=8.6, droop=0.3, upsweep=0.9, wing_x=0.40, root_chord=5.2, mid_chord=3.1,
+    "E190": dict(L=36.2, W=3.01, H=3.4, axis_h=2.9, nose=4.8, tail=8.6, droop=0.3, upsweep=0.9, wing_x=0.40, root_chord=5.2, mid_chord=3.1,
                  tip_chord=1.3, span=28.7, sweep=23, dihedral=4.5, tip="sharklet", tip_h=1.3, wing_low=0.42,
                  engines=[dict(x=4.4, d=1.95, len=3.7, fwd=1.9, drop=1.35)], fin_h=5.0, fin_root=5.0, fin_tip=1.9, fin_sweep=36,
                  hs_span=10.0, hs_root=3.2, hs_tip=1.1, hs_sweep=28, nose_gear_t=0.12, nose_tyre=0.32,
-                 main_gear=dict(x=2.95, z=2.4, tyre=0.5, axles=1), doors=[0.115, 0.58, 0.86], win_y=0.30, door_size=(0.9, 1.7)),
+                 main_gear=dict(x=2.95, z=2.4, tyre=0.5, axles=1), doors=[0.152, 0.58, 0.86], win_y=0.30, door_size=(0.9, 1.7)),
 }
 
 
 
 def main():
-    out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "models")
+    out = os.environ.get("DFL_MODELS_OUT") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "models")
     mm.Model = HDModel
+    mm.SPECS.update(SPECS)
     want = sys.argv[1:] or list(mm.SPECS) + ["C172"]
     mj_path = os.path.join(out, "models.json")
     meta = json.load(open(mj_path)) if os.path.exists(mj_path) else {}

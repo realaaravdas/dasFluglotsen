@@ -4,6 +4,7 @@
 #include "Data/DfGeo.h"
 #include "World/DfMeshBuilder.h"
 #include "Materials/MaterialInterface.h"
+#include "Look/DfLookMaterials.h"
 #include "ProceduralMeshComponent.h"
 #include "HAL/PlatformTime.h"
 #include "Engine/Engine.h"
@@ -296,7 +297,7 @@ void ADfAirportActor::BuildAll()
 	{
 		if (S[i].IsEmpty()) { continue; }
 		Mesh->CreateMeshSection(i, S[i].V, S[i].T, S[i].N, S[i].UV, S[i].C, TArray<FProcMeshTangent>(), false);
-		if (Mat) { Mesh->SetMaterial(i, Mat); }
+		if (Mat) { Mesh->SetMaterial(i, DfLook::AirportSectionMaterial(i, Mat)); }
 		Verts += S[i].V.Num();
 	}
 	UE_LOG(LogDfl, Log, TEXT("Built %s: %lld vertices, %d buildings, %d lines, %d polys in %.2f s"), *Icao, Verts, NBuild, NLines, NPolys, FPlatformTime::Seconds() - T0);

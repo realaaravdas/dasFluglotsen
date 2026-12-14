@@ -1,0 +1,12 @@
+{
+  "_comment": "Runtime tuning for UDfLookComponent without recompiling. Keys under 'look' are float/bool UPROPERTY names of UDfLookComponent. 'cvars' = console variables applied after the built-in quality table ('all' + the profile name). Remove a line to go back to the built-in value.",
+  "look": {
+  },
+  "cvars": {
+    "all": {},
+    "Low": {},
+    "Medium": {},
+    "High": {},
+    "Ultra": {}
+  }
+}

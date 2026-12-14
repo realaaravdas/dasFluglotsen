@@ -101,6 +101,9 @@ pub fn draw(ctx: &egui::Context, sim: &mut Simulation, st: &mut super::DesktopUi
         ui.was_open = true;
         // screenshots (DFL_CCTV) skip the channel-change burst
         ui.switch_t = if std::env::var("DFL_CCTV").is_ok() { 0.0 } else { 0.35 };
+        if let Some(l) = std::env::var("DFL_CCTV_LAYOUT").ok().and_then(|v| v.parse::<u8>().ok()) {
+            ui.layout = l % 3;
+        }
     }
     let n = ui.cams.len();
     let t = ctx.input(|i| i.time) as f32;

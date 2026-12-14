@@ -2419,7 +2419,19 @@ fn entry_apron(c: &Ctx) -> CamPose {
     let u = [-f[1], f[0]];
     const STANDS: [f32; 6] = [78.0, 60.0, 100.0, -78.0, -60.0, 130.0];
     let cam = |i: usize, run: f32| p3(xz_add(xz_add(st.gate, f, STANDS[i]), u, run), 3.0);
-    let i = st.pick(4, STANDS.len(), &|i| [-80.0f32, 0.0, 80.0].iter().map(|&r| st.cam_cost(cam(i, r))).sum::<f32>() * 3.0 + 0.01 * i as f32);
+    let aim_at = |i: usize, run: f32| xz_add(xz_add(st.gate, f, -14.0), u, run * 0.45 + 30.0);
+    let i = st.pick(4, STANDS.len(), &|i| {
+        [-80.0f32, -40.0, 0.0, 40.0, 80.0]
+            .iter()
+            .map(|&r| {
+                let p = cam(i, r);
+                // the view must also run clear of walls: a facade filling the frame ruins the dolly
+                let blocked = !st.solids.los_clear(p, p3(aim_at(i, r), 5.2), 0.5) || st.solids.top_near(p[0] + 0.0, p[2], 12.0) > 6.0;
+                st.cam_cost(p) * 3.0 + if blocked { 2.0 } else { 0.0 }
+            })
+            .sum::<f32>()
+            + 0.01 * i as f32
+    });
     let run = lerp(-80.0, 80.0, c.ks);
     let pos = p3(xz_add(xz_add(st.gate, f, STANDS[i]), u, run), lerp(2.4, 3.4, c.ks));
     let aim = xz_add(xz_add(st.gate, f, -14.0), u, run * 0.45 + 30.0);

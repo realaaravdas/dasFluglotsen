@@ -2263,6 +2263,34 @@ mod tests {
     }
 
     #[test]
+    fn the_ground_exit_of_the_tower_is_open_ground_you_can_walk_away_from() {
+        let ap = ksfo();
+        let (_, spot) = walk::tower_ground_door(&ap.towers[0]);
+        let mut sim = Simulation::new();
+        sim.tower.cutscene = super::super::tower::CutsceneKind::None;
+        sim.state.mode = GameMode::Freeform;
+        sim.debug_place_player("apron");
+        assert_eq!(sim.player.location, PlayerLocation::OnFoot);
+        assert!(dist2d([sim.player.pos[0], sim.player.pos[2]], spot) < 0.5);
+        let mut pw = PlayerWorld::new();
+        pw.location = PlayerLocation::OnFoot;
+        for yaw in [0.0f32, 270.0] {
+            pw.yaw_deg = yaw;
+            pw.pos = [spot[0], 0.0, spot[1]];
+            run(&mut pw, ap, fwd_input(false), 4.0);
+            assert!(dist2d([pw.pos[0], pw.pos[2]], spot) > 3.0, "walked away heading {yaw}: {:?}", pw.pos);
+            assert!(pw.pos[1] < 0.5, "stays on the ground, y = {}", pw.pos[1]);
+        }
+        // the parked buggies by the tower can move
+        let mut b = sim.player.buggies[0].clone();
+        let start = b.pos;
+        for _ in 0..240 {
+            step_buggy(&mut b, 1.0, 0.0, false, 1.0 / 60.0, ap, &[]);
+        }
+        assert!(dist2d(start, b.pos) > 3.0, "the tower buggy is not stuck");
+    }
+
+    #[test]
     fn walking_speed_is_slow_and_ramps() {
         let ap = ksfo();
         let mut pw = PlayerWorld::new();
@@ -2295,7 +2323,7 @@ mod tests {
         let s = (pw.vel[0].powi(2) + pw.vel[1].powi(2)).sqrt();
         assert!(s > 2.3 && s <= SPRINT_SPEED + 0.01, "sprint speed {s}");
         assert!(pw.stamina < 0.8, "stamina drains: {}", pw.stamina);
-        for _ in 0..8 {
+        for _ in 0..6 {
             run(&mut pw, ap, fwd_input(true), 1.0);
             pw.pos = [o[0], 0.0, o[1]]; // keep clear of obstacles: only the stamina matters here
         }

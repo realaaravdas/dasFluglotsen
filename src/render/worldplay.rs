@@ -42,7 +42,7 @@ pub fn push_world_play(b: &mut SceneBatches, sim: &Simulation, time_s: f32, nigh
     }
 }
 
-fn push_buggy(b: &mut SceneBatches, bg: &Buggy, mine: bool, cam: Vec3, time_s: f32, night: f32) {
+fn push_buggy(b: &mut SceneBatches, bg: &Buggy, _mine: bool, cam: Vec3, time_s: f32, night: f32) {
     let pos = Vec3::new(bg.pos[0], 0.0, bg.pos[1]);
     let xf = make_transform(pos, bg.heading_deg, 0.0, 0.0, Vec3::ONE);
     // body: the shared crew buggy model, tinted by the paint of this unit through its livery stand-in (plain model)
@@ -76,17 +76,17 @@ fn push_buggy(b: &mut SceneBatches, bg: &Buggy, mine: bool, cam: Vec3, time_s: f
     let amber = airlights::SODIUM;
     let blink = (time_s * 2.4 + bg.id as f32 * 0.37).fract() < 0.42 || bg.speed_mps.abs() > 0.5;
     let bar_e = if blink { 1.8 } else { 0.25 };
-    lamp_box(b, at(0.2, 0.0, roof_y + 0.12), Vec3::new(0.7, 0.08, 0.14), amber, bar_e);
+    lamp_box(b, at(0.2, 0.0, roof_y + 0.1), Vec3::new(0.5, 0.05, 0.09), amber, bar_e * 0.6);
     airlights::vehicle_lights(b, pos, bg.heading_deg, 0.82, 1.55, roof_y - 0.1, bg.speed_mps.abs() > 0.2 || bg.occupied, false, true, bg.id, false);
     // driver (left hand seat); in first person only a steering wheel is drawn
     if bg.occupied {
         let eye = bg.eye();
-        let first_person = mine || (Vec3::new(eye[0], eye[1], eye[2]) - cam).length() < 1.0;
+        let first_person = (Vec3::new(eye[0], eye[1], eye[2]) - cam).length() < 0.9;
         if !first_person {
             let look = crate::render::crew::RAMP;
             crate::render::crew::driver(b, "crew_buggy", pos, bg.heading_deg, 0.0, &look, bg.steer, false, time_s, bg.id as f32 * 2.1, night);
         } else {
-            let wheel_c = at(0.72, -0.30, 0.92);
+            let wheel_c = at(0.55, -0.30, 1.06);
             let tilt = make_transform(wheel_c, bg.heading_deg, -52.0, bg.steer * 70.0, Vec3::new(0.32, 0.03, 0.32));
             b.push(MeshKind::Cylinder, inst(tilt, [0.07, 0.07, 0.08], 1.0, [0.0; 3], 0.0, 0.6, 0.0, 0.0, false), false);
             let hub = make_transform(wheel_c, bg.heading_deg, -52.0, bg.steer * 70.0, Vec3::new(0.09, 0.05, 0.09));
@@ -151,7 +151,8 @@ fn push_elevator_shell(b: &mut SceneBatches, sim: &Simulation, night: f32, time_
     slab(b, o + Vec3::new(0.0, h * 0.5, d * 0.5 + t * 0.5), Vec3::new(w + 0.2, h, t), steel, 0.35, 0.3, 0.8, false);
     // front (north) doors: two panels with a thin centre gap
     for sg in [-1.0f32, 1.0] {
-        slab(b, o + Vec3::new(sg * (w * 0.25 + 0.005), h * 0.5, -d * 0.5 - t * 0.5), Vec3::new(w * 0.5 - 0.01, h, t), [0.62, 0.64, 0.67], 0.4, 0.25, 0.85, false);
+        let zoff = if sg > 0.0 { 0.012 } else { 0.0 };
+        slab(b, o + Vec3::new(sg * (w * 0.25 - 0.01), h * 0.5, -d * 0.5 - t * 0.5 + zoff), Vec3::new(w * 0.5 + 0.02, h, t), [0.62, 0.64, 0.67], 0.4, 0.25, 0.85, false);
     }
     // handrails and a mirror-dark band
     for sg in [-1.0f32, 1.0] {

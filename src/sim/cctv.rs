@@ -171,7 +171,7 @@ pub fn build_cameras(ap: &AirportDef) -> Vec<CctvCam> {
                 id: "APR1".into(),
                 name: "RAMP - GATE AREA".into(),
                 kind: CamKind::Apron,
-                mount: CamMount::Fixed { pos: [tw.pos[0] + d[0] * off, 24.0, tw.pos[2] + d[1] * off], look: [tw.pos[0] + d[0] * (off + 170.0), 2.0, tw.pos[2] + d[1] * (off + 170.0)], fov: 70.0, sweep_deg: 30.0 },
+                mount: CamMount::Fixed { pos: [tw.pos[0] + d[0] * off, 24.0, tw.pos[2] + d[1] * off], look: [tw.pos[0] + d[0] * (off + 110.0), 0.0, tw.pos[2] + d[1] * (off + 110.0)], fov: 66.0, sweep_deg: 30.0 },
             });
         }
     }

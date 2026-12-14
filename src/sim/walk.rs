@@ -233,6 +233,12 @@ pub fn tower_podium(tw: &crate::data::airports::TowerDef) -> Shape {
     Shape::Obb { c: [tw.pos[0], tw.pos[2]], rt: [1.0, 0.0], fw: [0.0, -1.0], half: [base_w * 0.5 + 0.25, base_w * 0.85 * 0.5 + 0.25] }
 }
 
+/// A room only counts for a body whose feet are within this height of its floor (rooms stacked over open ground, such as
+/// the raised concourse above the tower plaza, do not exist for someone walking underneath).
+const ROOM_REACH: f32 = 1.5;
+/// Ground around a tower is an open plaza even where the (coarse) terminal footprint polygon covers it.
+const PLAZA_R: f32 = 44.0;
+
 /// Where the ground-level lobby door of a tower is (north face of the podium) and a standing spot just outside it.
 pub fn tower_ground_door(tw: &crate::data::airports::TowerDef) -> ([f32; 2], [f32; 2]) {
     let base_w = tw.cab_radius_m * 2.35;
@@ -354,6 +360,12 @@ impl StaticWorld {
 
     /// True when `p` lies inside a terminal footprint.
     pub fn in_terminal(&self, p: [f32; 2]) -> bool {
+        if self.podiums.iter().any(|pod| match pod {
+            Shape::Obb { c, .. } => (p[0] - c[0]).powi(2) + (p[1] - c[1]).powi(2) < PLAZA_R * PLAZA_R,
+            _ => false,
+        }) {
+            return false;
+        }
         let mut ids = Vec::new();
         self.tgrid.near(p, 0.5, &mut ids);
         ids.iter().any(|&i| {
@@ -506,7 +518,7 @@ impl Walk {
         for (ri, r) in m.rooms.iter().enumerate() {
             let bbs = &self.idx.room_bb[ri];
             let hit = r.polys.iter().zip(bbs.iter()).any(|(poly, bb)| p[0] >= bb[0] && p[0] <= bb[2] && p[1] >= bb[1] && p[1] <= bb[3] && point_in_poly(p, poly));
-            if hit && best.map_or(true, |b| (r.floor_y - y_ref).abs() < (b - y_ref).abs()) {
+            if hit && (r.floor_y - y_ref).abs() <= ROOM_REACH && best.map_or(true, |b| (r.floor_y - y_ref).abs() < (b - y_ref).abs()) {
                 best = Some(r.floor_y);
             }
         }
@@ -522,7 +534,7 @@ impl Walk {
         for (ri, r) in self.map.rooms.iter().enumerate() {
             let bbs = &self.idx.room_bb[ri];
             let hit = r.polys.iter().zip(bbs.iter()).any(|(poly, bb)| p[0] >= bb[0] && p[0] <= bb[2] && p[1] >= bb[1] && p[1] <= bb[3] && point_in_poly(p, poly));
-            if hit && best.map_or(true, |b| (r.floor_y - y_ref).abs() < (b.1 - y_ref).abs()) {
+            if hit && (r.floor_y - y_ref).abs() <= ROOM_REACH && best.map_or(true, |b| (r.floor_y - y_ref).abs() < (b.1 - y_ref).abs()) {
                 best = Some((r.id, r.floor_y));
             }
         }

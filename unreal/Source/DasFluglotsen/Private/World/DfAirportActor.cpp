@@ -148,6 +148,11 @@ void ADfAirportActor::BuildAll()
 		TArray<float> H; H.SetNumUninitialized(N * N);
 		for (int32 j = 0; j < N; ++j) { for (int32 i = 0; i < N; ++i) { H[j * N + i] = Ter.Ground(Axis[i], Axis[j]) - 0.14f; } }
 
+		{
+			float Lo = TNumericLimits<float>::Max(), Hi = -TNumericLimits<float>::Max(); int32 Above100 = 0;
+			for (float V : H) { Lo = FMath::Min(Lo, V); Hi = FMath::Max(Hi, V); if (V > 100.f) { ++Above100; } }
+			UE_LOG(LogDfl, Log, TEXT("%s terrain heights: min %.1f m, max %.1f m, %d vertices above 100 m (field elevation %.1f m)"), *Icao, Lo, Hi, Above100, ElevM);
+		}
 		FSection& T = S[SecTerrain];
 		T.V.Reserve(N * N); T.N.Reserve(N * N); T.C.Reserve(N * N); T.UV.Reserve(N * N); T.T.Reserve((N - 1) * (N - 1) * 6);
 		for (int32 j = 0; j < N; ++j)

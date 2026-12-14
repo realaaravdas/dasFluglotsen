@@ -2,10 +2,10 @@
 #include "DasFluglotsen.h"
 #include "Core/DfFlyPawn.h"
 #include "Data/DfDatabase.h"
-#include "Engine/DirectionalLight.h"
-#include "Engine/ExponentialHeightFog.h"
-#include "Engine/SkyAtmosphere.h"
-#include "Engine/SkyLight.h"
+#include "Components/DirectionalLightComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
+#include "Components/SkyAtmosphereComponent.h"
+#include "Components/SkyLightComponent.h"
 #include "Engine/StaticMeshActor.h"
 #include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
@@ -43,7 +43,15 @@ void ADfGameMode::StartPlay()
 		for (TActorIterator<AActor> It(World); It; ++It)
 		{
 			AActor* A = *It;
-			if (A->IsA<ADirectionalLight>() || A->IsA<ASkyAtmosphere>() || A->IsA<ASkyLight>() || A->IsA<AExponentialHeightFog>()) { Doomed.Add(A); continue; }
+			if (A->IsA<ADfEnvironmentActor>()) { continue; }
+			// Catches plain light/sky actors and Blueprint rigs such as the starter level's "SunSky".
+			if (A->FindComponentByClass<UDirectionalLightComponent>() || A->FindComponentByClass<USkyAtmosphereComponent>()
+				|| A->FindComponentByClass<USkyLightComponent>() || A->FindComponentByClass<UExponentialHeightFogComponent>())
+			{
+				UE_LOG(LogDfl, Log, TEXT("Removing starter-level actor %s (%s)"), *A->GetName(), *A->GetClass()->GetName());
+				Doomed.Add(A);
+				continue;
+			}
 #if WITH_EDITOR
 			if (Cast<AStaticMeshActor>(A) && A->GetActorLabel().Contains(TEXT("Floor"))) { Doomed.Add(A); }
 #endif

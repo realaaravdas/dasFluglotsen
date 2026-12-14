@@ -3,6 +3,7 @@
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
+#include "Components/VolumetricCloudComponent.h"
 
 ADfEnvironmentActor::ADfEnvironmentActor()
 {
@@ -27,6 +28,9 @@ ADfEnvironmentActor::ADfEnvironmentActor()
 
 	Fog = CreateDefaultSubobject<UExponentialHeightFogComponent>(TEXT("Fog"));
 	Fog->SetupAttachment(Root);
+
+	Clouds = CreateDefaultSubobject<UVolumetricCloudComponent>(TEXT("Clouds"));
+	Clouds->SetupAttachment(Root);
 }
 
 FVector ADfEnvironmentActor::SunDirectionForHour(float Hour)

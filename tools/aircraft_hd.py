@@ -1094,6 +1094,11 @@ def build_airliner(name, S):
         axis=ah,
         len=L,
         span=S["span"],
+        fus_w=W,
+        win_y=S.get("win_y", 0.30),
+        doors=[float(x) for x in S.get("doors", [])],
+        wing_t=float(S["wing_x"]),
+        cargo=bool(S.get("cargo")),
         beacon_top=[0, ah + fus.H / 2 + fus.hump + 0.15, -L / 2 + L * 0.42],
         beacon_bottom=[0, ah - fus.H / 2 - 0.1, -L / 2 + L * 0.40],
     )

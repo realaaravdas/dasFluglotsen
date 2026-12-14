@@ -5,8 +5,9 @@
 //!   `livery_body` / `livery_tail` / `livery_trim`  tinted with the airline colours
 //!   `<name>|gear`                                  landing-gear part, hidden when retracted
 use crate::render::mesh::{MeshData, Vertex, MESH_COUNT};
-use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 /// Animation channel driving a part (see `tools/make_models.py` `Model.group`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -90,7 +91,26 @@ pub struct Part {
     pub emissive: [f32; 3],
     /// index into SceneBatches / renderer meshes
     pub kind: usize,
+    /// Cheaper clustered copy of the mesh for distant draws (`kind` of its own), if the part is heavy enough to bother.
+    pub lod: Option<PartLod>,
+    /// Triangle count of the full-detail mesh.
+    pub tris: u32,
+    /// Tiny surface detail (panel-line ribbons, seals, soot decals ...) that is dropped beyond a few hundred metres.
+    pub detail: bool,
+    /// GLB-embedded PBR texture set: `< 0` none, `0..FUS_BASE` tile family layer, `>= FUS_BASE` per-aircraft fuselage layer.
+    pub mtex: i32,
+    /// Metres per texture repeat for object-space (triplanar) tile families; 0 = use the mesh UVs.
+    pub mtile: f32,
 }
+
+pub struct PartLod {
+    pub kind: usize,
+    pub mesh: MeshData,
+    pub tris: u32,
+}
+
+/// First fuselage layer id (tile families use `0..FUS_BASE`).
+pub const FUS_BASE: i32 = 32;
 
 #[derive(Default, Clone)]
 pub struct ModelMeta {
@@ -112,7 +132,33 @@ pub struct ModelDef {
 pub struct ModelLib {
     pub models: HashMap<String, ModelDef>,
     pub parts_total: usize,
+    /// Number of extra LOD meshes (kinds `MESH_COUNT + parts_total ..`).
+    pub lods_total: usize,
+    pub tex: ModelTexLib,
 }
+
+/// One GLB texture set repacked for the GPU: sRGB base colour + linear (normal.xy, roughness/0.8, metallic).
+pub struct TexSet {
+    pub name: String,
+    pub w: u32,
+    pub h: u32,
+    pub base: Vec<u8>,
+    pub nrm: Vec<u8>,
+}
+
+#[derive(Default)]
+pub struct ModelTexLib {
+    /// Tileable families (all `TILE_RES` square): ids `0..`.
+    pub tiles: Vec<TexSet>,
+    /// Per-aircraft fuselage atlases (all `FUS_W x FUS_H`): ids `FUS_BASE..`.
+    pub fus: Vec<TexSet>,
+}
+
+pub const TILE_RES: u32 = 512;
+pub const FUS_W: u32 = 2048;
+pub const FUS_H: u32 = 1024;
+pub const MAX_TILE_LAYERS: usize = 12;
+pub const MAX_FUS_LAYERS: usize = 16;
 
 static LIB: OnceLock<ModelLib> = OnceLock::new();
 
@@ -122,80 +168,410 @@ fn v3(j: &serde_json::Value) -> [f32; 3] {
     [g(0), g(1), g(2)]
 }
 
+struct Decoded {
+    w: u32,
+    h: u32,
+    rgba: Vec<u8>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn decode_image(bytes: &[u8], mime: &str) -> Option<Decoded> {
+    use std::io::Cursor;
+    if mime.contains("png") {
+        let mut dec = png::Decoder::new(Cursor::new(bytes));
+        dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+        let mut r = dec.read_info().ok()?;
+        let mut buf = vec![0u8; r.output_buffer_size()];
+        let info = r.next_frame(&mut buf).ok()?;
+        let n = (info.width * info.height) as usize;
+        let mut rgba = vec![255u8; n * 4];
+        match info.color_type {
+            png::ColorType::Rgba => rgba.copy_from_slice(&buf[..n * 4]),
+            png::ColorType::Rgb => (0..n).for_each(|i| rgba[i * 4..i * 4 + 3].copy_from_slice(&buf[i * 3..i * 3 + 3])),
+            png::ColorType::Grayscale => (0..n).for_each(|i| rgba[i * 4..i * 4 + 3].fill(buf[i])),
+            png::ColorType::GrayscaleAlpha => (0..n).for_each(|i| {
+                rgba[i * 4..i * 4 + 3].fill(buf[i * 2]);
+                rgba[i * 4 + 3] = buf[i * 2 + 1];
+            }),
+            _ => return None,
+        }
+        Some(Decoded { w: info.width, h: info.height, rgba })
+    } else {
+        let mut dec = jpeg_decoder::Decoder::new(Cursor::new(bytes));
+        let px = dec.decode().ok()?;
+        let info = dec.info()?;
+        let n = info.width as usize * info.height as usize;
+        let mut rgba = vec![255u8; n * 4];
+        match info.pixel_format {
+            jpeg_decoder::PixelFormat::RGB24 => (0..n).for_each(|i| rgba[i * 4..i * 4 + 3].copy_from_slice(&px[i * 3..i * 3 + 3])),
+            jpeg_decoder::PixelFormat::L8 => (0..n).for_each(|i| rgba[i * 4..i * 4 + 3].fill(px[i])),
+            _ => return None,
+        }
+        Some(Decoded { w: info.width as u32, h: info.height as u32, rgba })
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn decode_image(_bytes: &[u8], _mime: &str) -> Option<Decoded> {
+    None
+}
+
+/// Bilinear resample of an RGBA8 image (used only when an embedded map is not at the atlas resolution).
+fn resize(img: &Decoded, w: u32, h: u32) -> Vec<u8> {
+    if img.w == w && img.h == h {
+        return img.rgba.clone();
+    }
+    let mut out = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        let fy = ((y as f32 + 0.5) * img.h as f32 / h as f32 - 0.5).max(0.0);
+        let y0 = (fy as u32).min(img.h - 1);
+        let y1 = (y0 + 1).min(img.h - 1);
+        let ty = fy - y0 as f32;
+        for x in 0..w {
+            let fx = ((x as f32 + 0.5) * img.w as f32 / w as f32 - 0.5).max(0.0);
+            let x0 = (fx as u32).min(img.w - 1);
+            let x1 = (x0 + 1).min(img.w - 1);
+            let tx = fx - x0 as f32;
+            for c in 0..4 {
+                let p = |xx: u32, yy: u32| img.rgba[((yy * img.w + xx) * 4) as usize + c] as f32;
+                let v = (p(x0, y0) * (1.0 - tx) + p(x1, y0) * tx) * (1.0 - ty) + (p(x0, y1) * (1.0 - tx) + p(x1, y1) * tx) * ty;
+                out[((y * w + x) * 4) as usize + c] = v.round() as u8;
+            }
+        }
+    }
+    out
+}
+
+/// Metres per texture repeat for object-space mapped tile families (0 = use the mesh UVs).
+fn tile_metres(key: &str) -> f32 {
+    match key {
+        "alu_panel" => 2.4,
+        "steel_rust" => 0.8,
+        "rubber" => 0.5,
+        "paint_veh" => 1.2,
+        "paint_air" => 3.2,
+        "tyre" => 0.0,
+        _ => 1.0,
+    }
+}
+
+/// Parts whose geometry is sub-pixel surface decoration far away.
+fn is_detail_slot(slot: &str) -> bool {
+    matches!(slot, "panel_line" | "dirt" | "soot" | "rubber_seal" | "boot" | "hose" | "brake" | "seat_dark" | "seat_fabric" | "panel_glow" | "plate" | "mesh_dark")
+}
+
+/// Vertex-clustering decimation: snap vertices to a `cell` grid, average position / normal / uv per cell and drop the
+/// collapsed triangles.  Keeps silhouettes and shading of distant parts at a fraction of the triangle count.
+fn cluster_decimate(m: &MeshData, cell: f32) -> Option<MeshData> {
+    let nv = m.vertices.len();
+    if nv < 64 {
+        return None;
+    }
+    let mut mn = [f32::MAX; 3];
+    for v in &m.vertices {
+        for k in 0..3 {
+            mn[k] = mn[k].min(v.pos[k]);
+        }
+    }
+    let inv = 1.0 / cell;
+    let mut ids: HashMap<(i32, i32, i32), u32> = HashMap::with_capacity(nv / 3);
+    let mut acc: Vec<([f32; 3], [f32; 3], [f32; 2], f32)> = Vec::new();
+    let mut remap = vec![0u32; nv];
+    for (i, v) in m.vertices.iter().enumerate() {
+        let key = (((v.pos[0] - mn[0]) * inv) as i32, ((v.pos[1] - mn[1]) * inv) as i32, ((v.pos[2] - mn[2]) * inv) as i32);
+        let id = *ids.entry(key).or_insert_with(|| {
+            acc.push(([0.0; 3], [0.0; 3], [0.0; 2], 0.0));
+            (acc.len() - 1) as u32
+        });
+        let a = &mut acc[id as usize];
+        for k in 0..3 {
+            a.0[k] += v.pos[k];
+            a.1[k] += v.normal[k];
+        }
+        a.2[0] += v.uv[0];
+        a.2[1] += v.uv[1];
+        a.3 += 1.0;
+        remap[i] = id;
+    }
+    if acc.len() > u16::MAX as usize {
+        return None;
+    }
+    let vertices: Vec<Vertex> = acc
+        .iter()
+        .map(|(p, n, uv, c)| {
+            let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-6);
+            Vertex { pos: [p[0] / c, p[1] / c, p[2] / c], normal: [n[0] / l, n[1] / l, n[2] / l], uv: [uv[0] / c, uv[1] / c] }
+        })
+        .collect();
+    let mut indices: Vec<u16> = Vec::with_capacity(m.indices.len() / 2);
+    let mut seen: HashSet<[u32; 3]> = HashSet::new();
+    for t in m.indices.chunks_exact(3) {
+        let (a, b, c) = (remap[t[0] as usize], remap[t[1] as usize], remap[t[2] as usize]);
+        if a == b || b == c || a == c {
+            continue;
+        }
+        // same triangle (either winding is kept once per orientation): rotate to the smallest index first
+        let mut key = [a, b, c];
+        let r = (0..3).min_by_key(|&i| key[i]).unwrap_or(0);
+        key.rotate_left(r);
+        if seen.insert(key) {
+            indices.extend_from_slice(&[a as u16, b as u16, c as u16]);
+        }
+    }
+    (indices.len() * 10 < m.indices.len() * 6 && indices.len() >= 9).then_some(MeshData { vertices, indices })
+}
+
+struct RawPart {
+    chain: Vec<Anim>,
+    mesh: MeshData,
+    slot: String,
+    gear: bool,
+    base: [f32; 3],
+    rough: f32,
+    metal: f32,
+    emissive: [f32; 3],
+    /// base-colour image name of the material's texture set
+    tex: Option<String>,
+}
+
+struct Parsed {
+    name: String,
+    parts: Vec<RawPart>,
+    meta: ModelMeta,
+    images: HashMap<String, Decoded>,
+}
+
+fn parse_file(path: &std::path::Path, meta_json: &serde_json::Value, claimed: &Mutex<HashSet<String>>) -> Option<Parsed> {
+    let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+    let bytes = std::fs::read(path).ok()?;
+    let g = gltf::Gltf::from_slice(&bytes).ok()?;
+    let blob = g.blob.clone();
+    let mut parts = Vec::new();
+    let mut images: HashMap<String, Decoded> = HashMap::new();
+    // decode every distinct image once across the whole library (names are global: "alu_panel_base", "fuselage_A320_nrm" ...)
+    let want = |tex: Option<gltf::texture::Texture>, images: &mut HashMap<String, Decoded>| -> Option<String> {
+        let t = tex?;
+        let img = t.source();
+        let iname = img.name()?.to_string();
+        if let gltf::image::Source::View { view, mime_type } = img.source() {
+            let first = claimed.lock().ok()?.insert(iname.clone());
+            if first && !images.contains_key(&iname) {
+                let off = view.offset();
+                let data = blob.as_deref()?.get(off..off + view.length())?;
+                if let Some(d) = decode_image(data, mime_type) {
+                    images.insert(iname.clone(), d);
+                }
+            }
+        }
+        Some(iname)
+    };
+    for node in g.document.nodes() {
+        let Some(mesh) = node.mesh() else { continue };
+        let chain = node.name().map(parse_chain).unwrap_or_default();
+        for prim in mesh.primitives() {
+            let reader = prim.reader(|b| if b.index() == 0 { blob.as_deref() } else { None });
+            let (Some(pos), Some(idx)) = (reader.read_positions(), reader.read_indices()) else { continue };
+            let pos: Vec<[f32; 3]> = pos.collect();
+            if pos.len() > u16::MAX as usize {
+                // indices are u16: a bigger primitive would wrap and tear holes in the model, so refuse it loudly
+                eprintln!("model {name}: primitive with {} vertices exceeds the u16 index range, skipped", pos.len());
+                continue;
+            }
+            let nor: Vec<[f32; 3]> = reader.read_normals().map(|n| n.collect()).unwrap_or_else(|| vec![[0.0, 1.0, 0.0]; pos.len()]);
+            let uv: Vec<[f32; 2]> = reader.read_tex_coords(0).map(|t| t.into_f32().collect()).unwrap_or_else(|| vec![[0.0, 0.0]; pos.len()]);
+            let verts: Vec<Vertex> = (0..pos.len()).map(|i| Vertex { pos: pos[i], normal: nor[i], uv: uv[i] }).collect();
+            let indices: Vec<u16> = idx.into_u32().map(|i| i as u16).collect();
+            let mat = prim.material();
+            let full = mat.name().unwrap_or("steel").to_string();
+            let (slot, gear) = match full.split_once('|') {
+                Some((s, f)) => (s.to_string(), f == "gear"),
+                None => (full.clone(), false),
+            };
+            let pbr = mat.pbr_metallic_roughness();
+            let bc = pbr.base_color_factor();
+            let tb = want(pbr.base_color_texture().map(|i| i.texture()), &mut images);
+            let _ = want(pbr.metallic_roughness_texture().map(|i| i.texture()), &mut images);
+            let _ = want(mat.normal_texture().map(|i| i.texture()), &mut images);
+            parts.push(RawPart {
+                chain: chain.clone(),
+                mesh: MeshData { vertices: verts, indices },
+                slot,
+                gear,
+                base: [bc[0], bc[1], bc[2]],
+                rough: pbr.roughness_factor(),
+                metal: pbr.metallic_factor(),
+                emissive: mat.emissive_factor(),
+                tex: tb,
+            });
+        }
+    }
+    let mj = &meta_json[&name];
+    let meta = ModelMeta {
+        tip: v3(&mj["tip"]),
+        engines: mj["engines"].as_array().map(|a| a.iter().map(v3).collect()).unwrap_or_default(),
+        nose: v3(&mj["nose"]),
+        tail: v3(&mj["tail"]),
+        height: mj["height"].as_f64().unwrap_or(5.0) as f32,
+        axis: mj["axis"].as_f64().unwrap_or(3.0) as f32,
+        beacon_top: v3(&mj["beacon_top"]),
+        beacon_bottom: v3(&mj["beacon_bottom"]),
+    };
+    Some(Parsed { name, parts, meta, images })
+}
+
+/// Repack the three glTF maps of a set (`<key>_base`, `<key>_mr`, `<key>_normal`) into the GPU layout at `w x h`.
+fn pack_set(key: &str, imgs: &HashMap<String, Decoded>, w: u32, h: u32) -> Option<TexSet> {
+    let base = imgs.get(&format!("{key}_base"))?;
+    let base_px = resize(base, w, h);
+    let mr = imgs.get(&format!("{key}_mr")).map(|i| resize(i, w, h));
+    let nm = imgs.get(&format!("{key}_normal")).map(|i| resize(i, w, h));
+    let n = (w * h) as usize;
+    let mut nrm = vec![0u8; n * 4];
+    for i in 0..n {
+        let (nx, ny) = nm.as_ref().map(|m| (m[i * 4], m[i * 4 + 1])).unwrap_or((128, 128));
+        let (r, mt) = mr.as_ref().map(|m| (m[i * 4 + 1], m[i * 4 + 2])).unwrap_or((204, 255));
+        nrm[i * 4..i * 4 + 4].copy_from_slice(&[nx, ny, r, mt]);
+    }
+    Some(TexSet { name: key.to_string(), w, h, base: base_px, nrm })
+}
+
 fn load() -> ModelLib {
-    let mut models = HashMap::new();
-    let mut parts_total = 0usize;
+    let t0 = std::time::Instant::now();
+    let lib = load_inner();
+    if std::env::var("DFL_DBG").is_ok() {
+        let full: u64 = lib.models.values().flat_map(|m| m.parts.iter()).map(|p| p.tris as u64).sum();
+        let lod: u64 = lib.models.values().flat_map(|m| m.parts.iter()).filter_map(|p| p.lod.as_ref()).map(|l| l.tris as u64).sum();
+        eprintln!(
+            "models: {} loaded in {:.2}s, {} parts, {} LOD meshes, {} tris (LOD copies {} tris), {} tile + {} fuselage texture sets",
+            lib.models.len(), t0.elapsed().as_secs_f32(), lib.parts_total, lib.lods_total, full, lod, lib.tex.tiles.len(), lib.tex.fus.len()
+        );
+    }
+    lib
+}
+
+fn load_inner() -> ModelLib {
+    let empty = |models| ModelLib { models, parts_total: 0, lods_total: 0, tex: ModelTexLib::default() };
     let dir = crate::data::real::geo::assets_root().map(|r| r.join("models"));
-    let Some(dir) = dir else { return ModelLib { models, parts_total } };
+    let Some(dir) = dir else { return empty(HashMap::new()) };
     let meta_json: serde_json::Value = std::fs::read(dir.join("models.json"))
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or(serde_json::Value::Null);
     let mut files: Vec<_> = std::fs::read_dir(&dir).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
     files.sort();
-    for path in files {
-        if path.extension().and_then(|e| e.to_str()) != Some("glb") {
-            continue;
-        }
-        let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
-        let Ok(bytes) = std::fs::read(&path) else { continue };
-        let Ok(g) = gltf::Gltf::from_slice(&bytes) else { continue };
-        let blob = g.blob.clone();
-        let mut parts = Vec::new();
-        for node in g.document.nodes() {
-            let Some(mesh) = node.mesh() else { continue };
-            let chain = node.name().map(parse_chain).unwrap_or_default();
-            let anim = chain.first().copied();
-            for prim in mesh.primitives() {
-                let reader = prim.reader(|b| if b.index() == 0 { blob.as_deref() } else { None });
-                let (Some(pos), Some(idx)) = (reader.read_positions(), reader.read_indices()) else { continue };
-                let pos: Vec<[f32; 3]> = pos.collect();
-                if pos.len() > u16::MAX as usize {
-                    // indices are u16: a bigger primitive would wrap and tear holes in the model, so refuse it loudly
-                    eprintln!("model {name}: primitive with {} vertices exceeds the u16 index range, skipped", pos.len());
-                    continue;
-                }
-                let nor: Vec<[f32; 3]> = reader.read_normals().map(|n| n.collect()).unwrap_or_else(|| vec![[0.0, 1.0, 0.0]; pos.len()]);
-                let uv: Vec<[f32; 2]> = reader.read_tex_coords(0).map(|t| t.into_f32().collect()).unwrap_or_else(|| vec![[0.0, 0.0]; pos.len()]);
-                let verts: Vec<Vertex> = (0..pos.len()).map(|i| Vertex { pos: pos[i], normal: nor[i], uv: uv[i] }).collect();
-                let indices: Vec<u16> = idx.into_u32().map(|i| i as u16).collect();
-                let mat = prim.material();
-                let full = mat.name().unwrap_or("steel").to_string();
-                let (slot, gear) = match full.split_once('|') {
-                    Some((s, f)) => (s.to_string(), f == "gear"),
-                    None => (full.clone(), false),
-                };
-                let pbr = mat.pbr_metallic_roughness();
-                let bc = pbr.base_color_factor();
-                parts.push(Part {
-                    anim,
-                    chain: chain.clone(),
-                    mesh: MeshData { vertices: verts, indices },
-                    slot,
-                    gear,
-                    base: [bc[0], bc[1], bc[2]],
-                    rough: pbr.roughness_factor(),
-                    metal: pbr.metallic_factor(),
-                    emissive: mat.emissive_factor(),
-                    kind: MESH_COUNT + parts_total,
+    files.retain(|p| p.extension().and_then(|e| e.to_str()) == Some("glb"));
+
+    let claimed = Mutex::new(HashSet::new());
+    #[cfg(not(target_arch = "wasm32"))]
+    let parsed: Vec<Option<Parsed>> = {
+        // model files are independent (and the fuselage JPEGs are big): parse + decode them on all cores
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let slots: Vec<Mutex<Option<Parsed>>> = files.iter().map(|_| Mutex::new(None)).collect();
+        let nt = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 8);
+        std::thread::scope(|sc| {
+            for _ in 0..nt {
+                sc.spawn(|| loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    if i >= files.len() {
+                        break;
+                    }
+                    let r = parse_file(&files[i], &meta_json, &claimed);
+                    if let Ok(mut g) = slots[i].lock() {
+                        *g = r;
+                    }
                 });
-                parts_total += 1;
+            }
+        });
+        slots.into_iter().map(|m| m.into_inner().ok().flatten()).collect()
+    };
+    #[cfg(target_arch = "wasm32")]
+    let parsed: Vec<Option<Parsed>> = files.iter().map(|p| parse_file(p, &meta_json, &claimed)).collect();
+
+    // global image table + texture-set ids (stable: sorted by name)
+    let mut images: HashMap<String, Decoded> = HashMap::new();
+    for p in parsed.iter().flatten() {
+        for (k, v) in &p.images {
+            images.entry(k.clone()).or_insert_with(|| Decoded { w: v.w, h: v.h, rgba: v.rgba.clone() });
+        }
+    }
+    let mut keys: Vec<String> = parsed
+        .iter()
+        .flatten()
+        .flat_map(|p| p.parts.iter().filter_map(|r| r.tex.as_ref()))
+        .filter_map(|n| n.strip_suffix("_base").map(str::to_string))
+        .filter(|k| images.contains_key(&format!("{k}_base")))
+        .collect();
+    keys.sort();
+    keys.dedup();
+    let mut tex = ModelTexLib::default();
+    let mut ids: HashMap<String, i32> = HashMap::new();
+    for k in &keys {
+        if k.starts_with("fuselage") {
+            if tex.fus.len() < MAX_FUS_LAYERS {
+                if let Some(s) = pack_set(k, &images, FUS_W, FUS_H) {
+                    ids.insert(k.clone(), FUS_BASE + tex.fus.len() as i32);
+                    tex.fus.push(s);
+                }
+            }
+        } else if tex.tiles.len() < MAX_TILE_LAYERS {
+            if let Some(s) = pack_set(k, &images, TILE_RES, TILE_RES) {
+                ids.insert(k.clone(), tex.tiles.len() as i32);
+                tex.tiles.push(s);
             }
         }
-        let mj = &meta_json[&name];
-        let meta = ModelMeta {
-            tip: v3(&mj["tip"]),
-            engines: mj["engines"].as_array().map(|a| a.iter().map(v3).collect()).unwrap_or_default(),
-            nose: v3(&mj["nose"]),
-            tail: v3(&mj["tail"]),
-            height: mj["height"].as_f64().unwrap_or(5.0) as f32,
-            axis: mj["axis"].as_f64().unwrap_or(3.0) as f32,
-            beacon_top: v3(&mj["beacon_top"]),
-            beacon_bottom: v3(&mj["beacon_bottom"]),
-        };
+    }
+    drop(images);
+
+    let mut models = HashMap::new();
+    let mut parts_total = 0usize;
+    let mut all: Vec<(String, Vec<Part>, ModelMeta)> = Vec::new();
+    for p in parsed.into_iter().flatten() {
+        let mut parts = Vec::new();
+        for r in p.parts {
+            let anim = r.chain.first().copied();
+            let key = r.tex.as_deref().and_then(|n| n.strip_suffix("_base"));
+            let mtex = key.and_then(|k| ids.get(k).copied()).unwrap_or(-1);
+            let mtile = key.map(tile_metres).unwrap_or(0.0);
+            let tris = (r.mesh.indices.len() / 3) as u32;
+            let detail = is_detail_slot(&r.slot);
+            parts.push(Part {
+                anim,
+                chain: r.chain,
+                mesh: r.mesh,
+                detail,
+                tris,
+                lod: None,
+                mtex,
+                mtile,
+                slot: r.slot,
+                gear: r.gear,
+                base: r.base,
+                rough: r.rough,
+                metal: r.metal,
+                emissive: r.emissive,
+                kind: MESH_COUNT + parts_total,
+            });
+            parts_total += 1;
+        }
+        all.push((p.name, parts, p.meta));
+    }
+    // LOD meshes get their kinds after every full-detail part
+    let mut lods_total = 0usize;
+    for (_, parts, _) in all.iter_mut() {
+        for part in parts.iter_mut() {
+            if part.tris >= 600 {
+                if let Some(m) = cluster_decimate(&part.mesh, 0.42) {
+                    let tris = (m.indices.len() / 3) as u32;
+                    part.lod = Some(PartLod { kind: MESH_COUNT + parts_total + lods_total, mesh: m, tris });
+                    lods_total += 1;
+                }
+            }
+        }
+    }
+    for (name, parts, meta) in all {
         models.insert(name, ModelDef { parts, meta });
     }
-    ModelLib { models, parts_total }
+    ModelLib { models, parts_total, lods_total, tex }
 }
 
 pub fn lib() -> &'static ModelLib {
@@ -203,11 +579,55 @@ pub fn lib() -> &'static ModelLib {
 }
 
 pub fn total_kinds() -> usize {
-    MESH_COUNT + lib().parts_total
+    MESH_COUNT + lib().parts_total + lib().lods_total
+}
+
+/// Every authored mesh in `kind` order starting at `MESH_COUNT` (full-detail parts, then the LOD copies).
+pub fn all_meshes() -> Vec<&'static MeshData> {
+    let l = lib();
+    let mut v: Vec<(usize, &'static MeshData)> = Vec::with_capacity(l.parts_total + l.lods_total);
+    for m in l.models.values() {
+        for p in &m.parts {
+            v.push((p.kind, &p.mesh));
+            if let Some(lod) = &p.lod {
+                v.push((lod.kind, &lod.mesh));
+            }
+        }
+    }
+    v.sort_by_key(|(k, _)| *k);
+    v.into_iter().map(|(_, m)| m).collect()
 }
 
 pub fn get(name: &str) -> Option<&'static ModelDef> {
     lib().models.get(name)
+}
+
+// ---- per-frame triangle statistics (debug / perf notes) ----
+static TRIS_FULL: AtomicU64 = AtomicU64::new(0);
+static TRIS_LOD: AtomicU64 = AtomicU64::new(0);
+static TRIS_SKIP: AtomicU64 = AtomicU64::new(0);
+
+pub fn count_tris(tris: u32, lod: bool) {
+    (if lod { &TRIS_LOD } else { &TRIS_FULL }).fetch_add(tris as u64, Ordering::Relaxed);
+}
+pub fn count_skipped(tris: u32) {
+    TRIS_SKIP.fetch_add(tris as u64, Ordering::Relaxed);
+}
+/// (full-detail triangles queued, LOD triangles queued, triangles skipped by LOD) since the last call.
+pub fn take_tri_stats() -> (u64, u64, u64) {
+    (TRIS_FULL.swap(0, Ordering::Relaxed), TRIS_LOD.swap(0, Ordering::Relaxed), TRIS_SKIP.swap(0, Ordering::Relaxed))
+}
+
+impl Part {
+    /// `tex_params` for an instance of this part; `base_layer`/`blend` are the livery-array layer (layers 11-15) and blend.
+    pub fn tex_params(&self, base_layer: u32, blend: f32) -> [f32; 4] {
+        static OFF: OnceLock<bool> = OnceLock::new();
+        if self.mtex < 0 || *OFF.get_or_init(|| std::env::var("DFL_NO_MTEX").is_ok()) {
+            [base_layer as f32, 1.0, 1.0, blend]
+        } else {
+            [base_layer as f32, -(1.0 + self.mtex as f32), self.mtile, blend]
+        }
+    }
 }
 
 #[cfg(test)]
@@ -232,6 +652,35 @@ mod tests {
                     l > 0.5 && l < 1.5
                 }), "{n}: non-unit normal");
             }
+        }
+    }
+
+    #[test]
+    fn lods_and_textures_are_consistent() {
+        let lib = super::lib();
+        let mut lods = 0;
+        for (n, m) in &lib.models {
+            for p in &m.parts {
+                if let Some(l) = &p.lod {
+                    lods += 1;
+                    let nv = l.mesh.vertices.len();
+                    assert!(l.mesh.indices.iter().all(|&i| (i as usize) < nv), "{n}: LOD index out of range");
+                    assert!(l.tris < p.tris, "{n}: LOD not smaller");
+                    assert!(l.kind >= crate::render::mesh::MESH_COUNT + lib.parts_total, "{n}: LOD kind overlaps full-detail kinds");
+                }
+                if p.mtex >= 0 {
+                    let ok = if p.mtex >= super::FUS_BASE { ((p.mtex - super::FUS_BASE) as usize) < lib.tex.fus.len() } else { (p.mtex as usize) < lib.tex.tiles.len() };
+                    assert!(ok, "{n}: texture id {} out of range", p.mtex);
+                }
+            }
+        }
+        assert_eq!(lods, lib.lods_total);
+        assert_eq!(super::all_meshes().len(), lib.parts_total + lib.lods_total);
+        for s in lib.tex.tiles.iter() {
+            assert_eq!((s.w, s.h), (super::TILE_RES, super::TILE_RES), "{} tile size", s.name);
+        }
+        for s in lib.tex.fus.iter() {
+            assert_eq!((s.w, s.h), (super::FUS_W, super::FUS_H), "{} fuselage size", s.name);
         }
     }
 }

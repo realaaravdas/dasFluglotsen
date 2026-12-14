@@ -146,8 +146,10 @@ def fus_normals(fus, ts, ths, e_t=2e-4, e_a=2e-3):
     return N
 
 
-def fus_grid(m, fus, ts, ths, cls, closed_ring=False):
-    """Emit a fuselage patch over stations ts and angles ths; cls(tc, thc) -> material or None per cell.  UV = (t, theta/2pi)."""
+def fus_grid(m, fus, ts, ths, cls, closed_ring=False, refine=0):
+    """Emit a fuselage patch over stations ts and angles ths; cls(tc, thc) -> material or None per cell.  UV = (t, theta/2pi).
+    refine = k > 1: every cell whose 8-neighbourhood contains another material is re-emitted as a k x k sub-grid classified
+    individually, so pane / frame / paint boundaries are k times finer than the base grid (crisp, not stair-stepped)."""
     ts, ths = np.asarray(ts), np.asarray(ths)
     P = np.array([[fus.point(t, th) for th in ths] for t in ts])
     UV = np.zeros(P.shape[:2] + (2,))
@@ -155,7 +157,29 @@ def fus_grid(m, fus, ts, ths, cls, closed_ring=False):
     UV[:, :, 1] = (ths / (2 * math.pi))[None, :]
     N = fus_normals(fus, ts, ths)
     cm = [[cls(0.5 * (ts[i] + ts[i + 1]), 0.5 * (ths[j] + ths[j + 1])) for j in range(len(ths) - 1)] for i in range(len(ts) - 1)]
+    sub = []
+    if refine and refine > 1:
+        ni, nj = len(ts) - 1, len(ths) - 1
+        for i in range(ni):
+            for j in range(nj):
+                c0 = cm[i][j]
+                nb = [cm[ii][jj] for (ii, jj) in ((i - 1, j), (i + 1, j), (i, j - 1), (i, j + 1)) if 0 <= ii < ni and 0 <= jj < nj]
+                if any(c != c0 for c in nb) and ({c0} | set(nb)) & {"glass", "rubber_seal"}:
+                    sub.append((i, j))
+        for (i, j) in sub:
+            cm[i][j] = None
     emit_cells(m, P, UV, cm, None, closed=False, normals=N)
+    for (i, j) in sub:
+        k = refine
+        tsub = np.linspace(ts[i], ts[i + 1], k + 1)
+        asub = np.linspace(ths[j], ths[j + 1], k + 1)
+        Ps = np.array([[fus.point(t, th) for th in asub] for t in tsub])
+        UVs = np.zeros(Ps.shape[:2] + (2,))
+        UVs[:, :, 0] = tsub[:, None]
+        UVs[:, :, 1] = (asub / (2 * math.pi))[None, :]
+        Ns = fus_normals(fus, tsub, asub)
+        cms = [[cls(0.5 * (tsub[a_] + tsub[a_ + 1]), 0.5 * (asub[b_] + asub[b_ + 1])) for b_ in range(k)] for a_ in range(k)]
+        emit_cells(m, Ps, UVs, cms, None, closed=False, normals=Ns)
 
 
 def st_at(st, u):

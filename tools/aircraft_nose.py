@@ -158,7 +158,7 @@ class Cockpit:
         coarse = np.linspace(a_f1, twopi - a_f1, max(8, int((twopi - 2 * a_f1) / math.radians(7))))
         bands = [fine, coarse, twopi - fine[::-1]]
         for cols in bands:
-            fus_grid(m, fus, rows, cols, self.classify)
+            fus_grid(m, fus, rows, cols, self.classify, refine=3)
         # lightning-diverter strips on the radome (thin metal ridges)
         for deg in (0, 90, 180, 270):
             a = math.radians(deg)

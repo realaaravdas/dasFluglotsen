@@ -7,8 +7,10 @@ use crate::state::story::WeatherType;
 use crate::state::GameMode;
 use egui::{Align, Color32, CornerRadius, FontId, Layout, Pos2, RichText, Stroke, Vec2};
 
+mod cctv;
 mod computer;
 mod hud;
+mod world;
 mod ops;
 pub mod radar;
 pub mod theme;
@@ -75,6 +77,8 @@ pub struct DesktopUiState {
     pub requests: Vec<UiReq>,
     pub want_computer: bool,
     pub hud_actions_open: bool,
+    /// security-camera viewer (selected channel / layout)
+    pub cctv: cctv::CctvUi,
 }
 
 impl Default for DesktopUiState {
@@ -105,6 +109,7 @@ impl Default for DesktopUiState {
             requests: Vec::new(),
             want_computer: false,
             hud_actions_open: true,
+            cctv: cctv::CctvUi::default(),
         }
     }
 }
@@ -169,8 +174,10 @@ fn drain_requests(sim: &mut Simulation, st: &mut DesktopUiState, ctx: &egui::Con
     if st.want_computer {
         st.want_computer = false;
         if sim.state.mode != GameMode::Landing {
-            sim.tower.computer_open = true;
             sim.tower.cutscene = CutsceneKind::None;
+            if !sim.tower.computer_open {
+                sim.try_open_computer();
+            }
         }
     }
 }
@@ -194,7 +201,9 @@ pub fn draw_desktop_ui(
     let snap = sim.ui_snapshot_with_aspect(aspect);
 
     // 1. Top bar
-    hud::menubar(root_ui, sim, ui_state, &snap, fps);
+    if !sim.tower.cctv_open {
+        hud::menubar(root_ui, sim, ui_state, &snap, fps);
+    }
 
     // 2. Globe (startup + in-game airport picker)
     if snap.mode == GameMode::Landing || ui_state.globe_open {
@@ -238,9 +247,12 @@ pub fn draw_desktop_ui(
     // 3. Anamorphic 2.39:1 cinema cutscene overlay
     if snap.cutscene != CutsceneKind::None {
         draw_cutscene(root_ui, &ctx, sim, &snap);
-    } else if !snap.computer_open {
+    } else if !snap.computer_open && !sim.tower.cctv_open {
         // 4. First-person tower HUD
-        hud::draw_tower_hud(&ctx, sim, ui_state, &snap);
+        if !sim.player.is_away() {
+            hud::draw_tower_hud(&ctx, sim, ui_state, &snap);
+        }
+        world::draw(&ctx, sim, &snap);
         crate::tutorial::draw(&ctx, &mut ui_state.tutorial, sim.tower.computer_open);
     }
 
@@ -249,6 +261,9 @@ pub fn draw_desktop_ui(
         computer::draw_atc_computer(&ctx, sim, ui_state, &snap, save_disk_fn, load_disk_fn);
         crate::tutorial::draw(&ctx, &mut ui_state.tutorial, true);
     }
+
+    // 5b. Security camera (CCTV) viewer
+    cctv::draw(&ctx, sim, ui_state, &snap);
 
     // 6. Story ending modal
     if snap.story_ending_triggered && !ui_state.ending_dismissed {
@@ -282,7 +297,7 @@ pub fn draw_desktop_ui(
     }
 
     // 7. captions, toast, pause
-    if !ui_state.pause_open {
+    if !ui_state.pause_open && !sim.tower.cctv_open {
         hud::captions(&ctx, &snap);
     }
     hud::toast(&ctx, ui_state);

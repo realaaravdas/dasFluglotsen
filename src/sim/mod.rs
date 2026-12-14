@@ -4,8 +4,10 @@ pub mod colleague;
 pub mod disasters;
 pub mod environment;
 pub mod ground;
+pub mod player;
 pub mod taxinet;
 pub mod tower;
+pub mod walk;
 
 use crate::data::airports::{find_airport, AirportDef};
 use crate::state::captions::CaptionCategory;
@@ -159,6 +161,7 @@ pub struct Simulation {
     pub drone_cd: f32,
     pub taxinet: taxinet::TaxiNet,
     pub relief: colleague::ReliefState,
+    pub player: player::PlayerWorld,
     pub ground_conflict_cd: f32,
     pub spawn_timer_s: f32,
     pub disaster_timer_s: f32,
@@ -181,6 +184,7 @@ impl Simulation {
             drone_cd: 0.0,
             taxinet: taxinet::TaxiNet::default(),
             relief: colleague::ReliefState::default(),
+            player: player::PlayerWorld::new(),
             ground_conflict_cd: 0.0,
             spawn_timer_s: 2.0,
             disaster_timer_s: 55.0,
@@ -206,6 +210,7 @@ impl Simulation {
         self.env.init_for_airport(ap);
         self.tower = TowerSim::default();
         self.tower.sync_to_airport(ap, self.state.current_tower_idx);
+        self.reset_player_for_airport();
 
         // Populate initial lively traffic: 1 Close Final + 1 Mid Approach + 1 Active Taxiing + 1 Takeoff Hold/Roll + 3 Parked Jets
         let mut used_gates: Vec<String> = Vec::new();
@@ -376,6 +381,9 @@ impl Simulation {
     }
 
     pub fn interact_focused(&mut self) {
+        if self.world_interact() {
+            return;
+        }
         if let Some(id) = self.tower.focused_interactable {
             self.interact_with(id);
         }
@@ -385,7 +393,9 @@ impl Simulation {
         let ap = self.current_airport();
         match id {
             InteractableId::AtcComputer => {
-                self.tower.computer_open = !self.tower.computer_open;
+                if !self.try_open_computer() {
+                    return;
+                }
                 if self.tower.computer_open {
                     self.state.push_caption(
                         "ATC Console",
@@ -432,14 +442,7 @@ impl Simulation {
                 );
             }
             InteractableId::Elevator => {
-                self.tower.elevator_riding_s = 3.0;
-                self.state.push_caption(
-                    "Tower Elevator",
-                    "LIFT",
-                    CaptionCategory::System,
-                    "Elevator cycle triggered — riding shaft and reopening cab doors.",
-                    3.5,
-                );
+                self.open_elevator_menu(player::Level::Cab);
             }
             InteractableId::Binoculars => {
                 self.tower.binoculars_zoom = !self.tower.binoculars_zoom;
@@ -621,6 +624,10 @@ impl Simulation {
             }
             InteractableId::ShuttleCall => {
                 self.call_shuttle();
+            }
+            InteractableId::SecurityPc => {
+                self.tower.cctv_open = true;
+                self.tower.computer_open = false;
             }
         }
     }
@@ -1054,6 +1061,7 @@ impl Simulation {
         }
         self.aim_at_tracked();
         self.step_relief(dt);
+        self.step_player(dt);
 
         // Advance daylight cycle & shifts when not on Landing screen
         if self.state.mode != GameMode::Landing {
@@ -1335,6 +1343,8 @@ impl Simulation {
         // a camera drone parked in someone's way: aircraft stop in their tracks (or go around) and the crew lets rip
         let drone_pos = if self.tower.drone.active && !auto_mode { Some(self.tower.drone.pos) } else { None };
         let mut drone_hits: Vec<String> = Vec::new();
+        let player_hazards = self.player.hazards.clone();
+        let mut player_hits: Vec<player::Hit> = Vec::new();
         let net = &self.taxinet;
         let diff = self.state.difficulty;
         let mut ground_blocked: Vec<String> = Vec::new();
@@ -1396,6 +1406,13 @@ impl Simulation {
                         }
                         _ => {}
                     }
+                }
+            }
+            // the controller (or a buggy) in the way on the ground: brake hard, reject, go around
+            if !player_hazards.is_empty() && !auto_mode {
+                if let Some((kind, buggy, on_runway)) = player::react_to_hazards(ac, &player_hazards, dt) {
+                    player_hits.push(player::Hit { callsign: ac.radio_callsign.clone(), kind, buggy, on_runway });
+                    continue;
                 }
             }
             // a stationary aircraft that is waiting on the tower: escalate while ignored
@@ -1808,6 +1825,7 @@ impl Simulation {
                 self.state.log_event(LogKind::Warning, &cs, "Holding for traffic ahead on the taxiway — resolve the conflict (hold or re-route one of them)");
             }
         }
+        self.handle_player_hits(player_hits, dt);
         self.drone_cd = (self.drone_cd - dt).max(0.0);
         if let Some(cs) = drone_hits.first().cloned() {
             if self.drone_cd <= 0.0 {
@@ -2092,8 +2110,12 @@ impl Simulation {
             alertness: self.state.profile.alertness,
             unlocked_airports: unlocked,
             upgrades,
-            focused_prompt: self.tower.focused_interactable.map(|id| id.prompt().to_string()),
-            focused_id: self.tower.focused_interactable,
+            focused_prompt: if self.player.is_away() {
+                self.player.prompt.clone()
+            } else {
+                self.world_prompt().or_else(|| self.tower.focused_interactable.map(|id| id.prompt().to_string()))
+            },
+            focused_id: if self.player.is_away() { None } else { self.tower.focused_interactable },
             computer_open: self.tower.computer_open,
             computer_zoom: self.tower.computer_zoom,
             seated_in_chair: self.tower.seated_in_chair,

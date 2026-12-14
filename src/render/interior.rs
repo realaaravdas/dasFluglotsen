@@ -19,7 +19,7 @@ use super::{SceneBatches, TEX_CONCRETE, TEX_WOOD};
 use crate::data::airports::AirportDef;
 use crate::data::real::geo::{self, L_ROAD_MAJOR, L_ROAD_MINOR, L_RUNWAY, L_TAXIWAY, P_APRON, P_TERMINAL};
 use crate::render::crew::{self, PaxPose};
-use crate::render::mesh::{inst, inst_tex, MeshKind};
+use crate::render::mesh::{inst, inst_tex, make_transform, MeshKind};
 use glam::{Mat4, Vec2, Vec3};
 use std::sync::OnceLock;
 
@@ -113,6 +113,10 @@ pub(crate) const K_SECURITY: u8 = 10;
 pub(crate) const K_FOOD: u8 = 11;
 pub(crate) const K_WALK: u8 = 12;
 pub(crate) const K_TALK: u8 = 13;
+pub(crate) const K_CLEAN: u8 = 14;
+pub(crate) const K_GUARD: u8 = 15;
+pub(crate) const K_KIDS: u8 = 16;
+pub(crate) const K_LOST: u8 = 17;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Prop {
@@ -635,10 +639,18 @@ fn finish_world(ap: &AirportDef, mut bays: Vec<Bay>, nterms: usize) -> World {
                         (K_FIDS, c, f, Vec2::new(0.6, 0.3))
                     } else if r < 0.78 {
                         (K_ADVERT, c, f, Vec2::new(0.8, 0.2))
-                    } else if r < 0.9 {
+                    } else if r < 0.855 {
                         (K_WALK, c, f, Vec2::ZERO)
-                    } else {
+                    } else if r < 0.895 {
                         (K_TALK, c, f, Vec2::ZERO)
+                    } else if r < 0.93 {
+                        (K_CLEAN, c, f, Vec2::ZERO)
+                    } else if r < 0.96 {
+                        (K_GUARD, c, f, Vec2::ZERO)
+                    } else if r < 0.98 {
+                        (K_KIDS, c, f, Vec2::ZERO)
+                    } else {
+                        (K_LOST, c, f, Vec2::ZERO)
                     }
                 };
                 if !pip_pts(&poly, p) || edge_dist(&poly, p) < 2.6 {
@@ -1251,6 +1263,9 @@ fn land_bay(e: &mut E, st: &Style, tier: u8) {
         e.case(cx, 5.8, fy + 0.2, sd + 300);
         e.case(cx + 0.05, 6.15, fy + 0.2, sd + 301);
     }
+    if e.door & D_CURB != 0 {
+        curb_scene(e, tier);
+    }
     // departures board hanging from the soffit
     if sd % 4 == 1 && tier == 0 {
         let by = if st.vault { 3.6 } else { hh - 1.0 };
@@ -1289,6 +1304,168 @@ fn land_bay(e: &mut E, st: &Style, tier: u8) {
             e.cyl(-2.9 + i as f32 * 0.45, fy + 0.45, 6.3, 0.4, 0.9, *c, 0.5, 0.1);
         }
     }
+}
+
+/// Kerbside outside a curb entrance: a parked taxi / shuttle / car, passengers with luggage walking in from the vehicle.
+fn curb_scene(e: &mut E, tier: u8) {
+    let sd = e.seed;
+    let pi = std::f32::consts::PI;
+    if sd % 2 == 0 {
+        let kinds = ["car_taxi", "airport_shuttle_coach", "car_suv", "car_sedan", "van_delivery"];
+        let kind = kinds[(hash(sd + 61) % 5) as usize];
+        let pos = e.f.at(-5.5 + h01(sd + 62) * 2.0, 0.0, LAND_D + 5.2);
+        let dir = if hash(sd + 63) & 1 == 0 { e.f.t } else { -e.f.t };
+        let lv = super::Livery { primary: SIGNS[(hash(sd + 64) % 8) as usize], secondary: [0.9, 0.9, 0.92], tail: [0.9, 0.9, 0.92], pattern: 0 };
+        let paint = if kind == "car_taxi" { [0.95, 0.74, 0.08] } else if kind == "airport_shuttle_coach" { [0.92, 0.92, 0.95] } else { dim(lv.primary, 0.55) };
+        let lv = super::Livery { primary: paint, secondary: paint, tail: paint, pattern: 0 };
+        super::push_model(e.b, kind, make_transform(pos, e.f.hdg(dir), 0.0, 0.0, Vec3::ONE), Some(&lv), &super::Pose::STATIC, e.night);
+        // trunk open: a passenger lifting bags out
+        let bx = pos - dir * 3.2;
+        let pxz = (bx - e.f.p).dot(e.f.t);
+        if tier == 0 {
+            e.pax(pxz, 0.0, LAND_D + 5.6, pi, PaxPose::Stand, sd + 65, 0.0);
+            e.case(pxz + 0.7, LAND_D + 5.3, 0.0, sd + 66);
+        }
+    }
+    // arrivals: families rolling bags to the doors
+    if tier < 2 {
+        for i in 0..3u32 {
+            let id = sd.wrapping_add(700 + i * 17);
+            let period = 15.0 + h01(id) * 5.0;
+            let u = ((e.t / period + h01(id + 1)) % 1.0 + 1.0) % 1.0;
+            let z = LAND_D + 13.0 - u * 16.0;
+            let x = -3.0 + 3.0 * i as f32 + (u * 9.0 + i as f32).sin() * 0.6;
+            let y = if z < LAND_D { LAND_FY } else { 0.0 };
+            e.pax(x, y, z, pi, PaxPose::Walk, id, e.t * 6.0 + h01(id + 2) * 6.0);
+            e.case(x + 0.45, z + 0.2, y, id + 5);
+            if i == 1 {
+                e.pax(x - 0.9, y, z + 0.5, pi, PaxPose::Walk, id + 40, e.t * 6.0 + 1.0);
+            }
+        }
+    }
+}
+
+/// A surveillance camera position inside / in front of a terminal, derived from the real footprints so interior feeds
+/// always sit inside the walkable concourse outline.
+pub struct CctvSpot {
+    pub entrance: bool,
+    pub label: String,
+    pub pos: [f32; 3],
+    pub look: [f32; 3],
+    pub fov: f32,
+    pub sweep_deg: f32,
+}
+
+pub fn cctv_spots(ap: &AirportDef) -> Vec<CctvSpot> {
+    let Some(world) = world_for(ap) else { return vec![] };
+    let solids: Vec<PolyB> = geo::load_geo(ap.icao)
+        .map(|g| g.polys.iter().filter(|p| p.kind != P_APRON && p.pts.len() >= 3).map(|p| mk_poly(&p.pts)).collect())
+        .unwrap_or_default();
+    // elevated roadways / ramps (a pole camera sitting in a flyover deck would see only concrete)
+    let flyovers: Vec<(Vec<Vec2>, f32)> = geo::load_geo(ap.icao)
+        .map(|g| g.lines.iter().filter(|l| l.level > 0).map(|l| (l.pts.iter().map(|q| Vec2::new(q[0], q[1])).collect(), l.width * 0.5 + 5.0)).collect())
+        .unwrap_or_default();
+    let near_flyover = |q: Vec2| flyovers.iter().any(|(pl, hw)| pl.windows(2).any(|w| seg_dist(q, w[0], w[1]) < *hw));
+    let mut order: Vec<usize> = (0..world.terms.len()).filter(|i| world.terms[*i].cells.len() >= 40).collect();
+    order.sort_by_key(|i| std::cmp::Reverse(world.terms[*i].cells.len()));
+    let names = ["INTERNATIONAL TERMINAL", "TERMINAL 1", "TERMINAL 2", "TERMINAL 3", "CONCOURSE"];
+    let mut used: Vec<u8> = Vec::new();
+    let mut out = Vec::new();
+    for &ti in order.iter().take(4) {
+        let tc = &world.terms[ti];
+        let base = names[(tc.style as usize).min(4)];
+        let dup = used.iter().filter(|s| **s == tc.style).count();
+        used.push(tc.style);
+        let label = if dup == 0 { base.to_string() } else { format!("{} ({})", base, dup + 1) };
+        // curb entrance: a landside bay with a kerb door, camera on a pole out on the forecourt with a clear line to the doors
+        let mut best: Option<(i32, Vec2, Vec2, f32)> = None;
+        for b in world.bays.iter().filter(|b| b.term as usize == ti && !b.air && b.pav && b.door & D_CURB != 0) {
+            for d in [15.0f32, 19.0, 24.0] {
+                let t = Vec2::new(b.o.y, -b.o.x);
+                let cp = b.p + b.o * (LAND_D + d) + t * 3.0;
+                if solids.iter().any(|s| s.contains(cp) || s.contains(b.p + b.o * (LAND_D + d * 0.5))) {
+                    continue;
+                }
+                if (0..=4).any(|k| near_flyover(b.p + b.o * (LAND_D + d * k as f32 / 4.0) + t * 3.0 * (k as f32 / 4.0))) {
+                    continue;
+                }
+                let score = (hash(b.seed + 5) % 100) as i32 + if d < 20.0 { 40 } else { 0 };
+                if best.map_or(true, |(bs, ..)| score > bs) {
+                    best = Some((score, b.p, b.o, d));
+                }
+            }
+        }
+        if let Some((_, p, o, d)) = best {
+            let t = Vec2::new(o.y, -o.x);
+            let cp = p + o * (LAND_D + d) + t * 3.0;
+            let lp = p + o * (LAND_D + 0.5) - t * 1.0;
+            out.push(CctvSpot { entrance: true, label: format!("{} - CURB ENTRANCE", label), pos: [cp.x, 6.8, cp.y], look: [lp.x, 1.7, lp.y], fov: 58.0, sweep_deg: 14.0 });
+        }
+        // two ceiling cameras: pick the spot and heading that see the most people / furniture
+        let weight = |k: u8| -> f32 {
+            match k {
+                K_WALK | K_TALK | K_CLEAN | K_GUARD | K_KIDS | K_LOST => 4.0,
+                K_SECURITY | K_FOOD | K_CAROUSEL => 3.0,
+                K_SEATS | K_SHOP | K_INFO => 2.0,
+                K_FIDS | K_ADVERT => 1.0,
+                _ => 0.0,
+            }
+        };
+        let mut picks: Vec<(f32, Vec2, Vec2)> = Vec::new();
+        let step = (tc.cells.len() / 260).max(1);
+        for c in tc.cells.iter().step_by(step) {
+            if edge_dist(&tc.poly, *c) < 7.0 || (world.elev.is_some_and(|(ec, _, et)| et as usize == ti && ec.distance(*c) < 6.0)) {
+                continue;
+            }
+            for k in 0..12 {
+                let a = k as f32 / 12.0 * std::f32::consts::TAU;
+                let dir = Vec2::new(a.cos(), a.sin());
+                let mut sc = 0.0f32;
+                let mut ped = 0.0f32;
+                for p in &tc.props {
+                    let r = p.p - *c;
+                    let d = r.length();
+                    if d < 3.0 || d > 30.0 {
+                        continue;
+                    }
+                    if r.dot(dir) / d > 0.62 {
+                        sc += weight(p.kind) * (1.0 - d / 36.0);
+                        if matches!(p.kind, K_WALK | K_TALK | K_CLEAN | K_GUARD | K_KIDS | K_LOST | K_SEATS | K_SECURITY) {
+                            ped += 1.0;
+                        }
+                    }
+                }
+                // a long clear sight line inside the footprint reads better than staring at a wall
+                let far = *c + dir * 24.0;
+                if !pip_pts(&tc.poly, far) {
+                    sc *= 0.55;
+                }
+                picks.push((sc + ped * 0.4, *c, dir));
+            }
+        }
+        picks.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        let mut chosen: Vec<(f32, Vec2, Vec2)> = Vec::new();
+        for pk in picks {
+            if chosen.len() >= 2 {
+                break;
+            }
+            if chosen.iter().all(|c| c.1.distance(pk.1) > 28.0) && pk.0 > 0.5 {
+                chosen.push(pk);
+            }
+        }
+        for (i, (_, c, dir)) in chosen.iter().enumerate() {
+            let look = *c + *dir * 16.0;
+            out.push(CctvSpot {
+                entrance: false,
+                label: format!("{} - {}", label, if i == 0 { "CONCOURSE" } else { "GATE LOUNGE" }),
+                pos: [c.x, CON_FY + 3.3, c.y],
+                look: [look.x, CON_FY + 0.9, look.y],
+                fov: 76.0,
+                sweep_deg: 24.0,
+            });
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1848,6 +2025,77 @@ fn prop_draw(e: &mut E, p: &Prop, st: &Style, tier: u8) {
             }
             e.case(-0.9, -0.3, 0.0, sd + 5);
             e.case(0.9, 0.3, 0.0, sd + 6);
+        }
+        K_CLEAN => {
+            if tier >= 2 {
+                return;
+            }
+            // cleaner pushing a janitor cart along the concourse, a wet-floor sign left behind
+            let (x, dir) = pingpong(e.t * 0.032 + h01(sd + 1));
+            let wx = x * 5.5;
+            let face = if dir > 0.0 { std::f32::consts::FRAC_PI_2 } else { -std::f32::consts::FRAC_PI_2 };
+            e.pax(wx - dir * 0.15, 0.0, 0.0, face, PaxPose::Walk, sd + 7, e.t * 4.2 + h01(sd) * 6.0);
+            let cx = wx + dir * 0.95;
+            e.bxm(cx, 0.52, 0.0, 0.95, 0.55, 0.55, [0.16, 0.30, 0.55], 0.5, 0.2);
+            e.bx(cx - dir * 0.1, 0.92, 0.0, 0.5, 0.28, 0.45, [0.10, 0.10, 0.12], 0.7);
+            e.bxm(cx + dir * 0.52, 0.78, 0.0, 0.05, 0.9, 0.5, [0.7, 0.72, 0.75], 0.3, 0.8);
+            e.cyl(cx - dir * 0.42, 0.62, 0.0, 0.07, 1.25, [0.55, 0.38, 0.2], 0.6, 0.0);
+            let sx = (wx - dir * 3.4).clamp(-6.2, 6.2);
+            e.bx(sx, 0.32, 0.5, 0.34, 0.62, 0.12, [0.98, 0.82, 0.08], 0.5);
+            e.bx(sx, 0.34, 0.56, 0.2, 0.22, 0.02, [0.08, 0.08, 0.08], 0.6);
+            // a wet patch the cleaner has just mopped
+            e.raw(MeshKind::Cylinder, sx + dir * 1.2, 0.012, 0.5, 2.4, 0.015, 1.4, [0.35, 0.37, 0.40], 0.05, 0.2, [0.0; 3], 0.0);
+        }
+        K_GUARD => {
+            if tier >= 2 {
+                return;
+            }
+            // security guard on a slow patrol: dark uniform, hi-vis stripe, now and then stopping to scan the hall
+            let (x, dir) = pingpong(e.t * 0.02 + h01(sd + 1));
+            let wx = x * 8.0;
+            let face = if dir > 0.0 { std::f32::consts::FRAC_PI_2 } else { -std::f32::consts::FRAC_PI_2 };
+            e.pax(wx, 0.0, 0.0, face, PaxPose::Walk, sd + 7, e.t * 5.2 + h01(sd) * 6.0);
+            e.raw(MeshKind::Box, wx, 1.18, 0.0, 0.30, 0.58, 0.50, [0.04, 0.06, 0.15], 0.7, 0.0, [0.0; 3], 0.0);
+            e.raw(MeshKind::Box, wx, 1.36, 0.0, 0.33, 0.07, 0.52, [0.95, 0.85, 0.15], 0.4, 0.0, [0.5, 0.45, 0.05], 0.4);
+            e.raw(MeshKind::Box, wx, 1.77, 0.0, 0.24, 0.07, 0.26, [0.04, 0.06, 0.15], 0.7, 0.0, [0.0; 3], 0.0);
+        }
+        K_KIDS => {
+            if tier >= 2 {
+                return;
+            }
+            // two kids chasing each other in circles while a parent waits with the bags
+            let (cx, cz) = (0.0f32, 0.0f32);
+            let rad = 2.6;
+            let spd = 1.1 + h01(sd) * 0.5;
+            for k in 0..2u32 {
+                let a = e.t * spd * 0.9 + h01(sd + 3) * 6.3 - k as f32 * 0.85;
+                let (px, pz) = (cx + a.cos() * rad, cz + a.sin() * rad * 0.8);
+                let (dx, dz) = (-a.sin() * rad, a.cos() * rad * 0.8);
+                let face = dx.atan2(dz);
+                crew::set_pax_scale(if k == 0 { 0.60 } else { 0.68 });
+                e.pax(px, 0.0, pz, face, PaxPose::Walk, sd + 31 + k, e.t * 11.0 * spd + k as f32 * 2.0);
+                crew::set_pax_scale(0.0);
+            }
+            e.pax(0.4, 0.0, 0.2, 0.0, PaxPose::Phone, sd + 5, 0.0);
+            e.case(-0.4, 0.4, 0.0, sd + 6);
+            e.case(0.0, 0.7, 0.0, sd + 8);
+            e.raw(MeshKind::Box, 0.9, 0.38, 0.5, 0.4, 0.7, 0.3, [0.2, 0.55, 0.85], 0.5, 0.0, [0.0; 3], 0.0);
+        }
+        K_LOST => {
+            // an unattended bag: cones, a guard on the radio, a worried passenger pointing it out
+            e.case(0.0, 0.0, 0.0, sd + 1);
+            e.case(0.35, 0.15, 0.0, sd + 2);
+            for (cx, cz) in [(-0.9f32, -0.9f32), (0.9, -0.9), (-0.9, 0.9), (0.9, 0.9)] {
+                e.raw(MeshKind::Cone, cx, 0.3, cz, 0.30, 0.6, 0.30, [1.0, 0.38, 0.06], 0.6, 0.0, [0.0; 3], 0.0);
+                e.raw(MeshKind::Box, cx, 0.34, cz, 0.20, 0.08, 0.20, [0.95, 0.95, 0.95], 0.5, 0.0, [0.0; 3], 0.0);
+            }
+            if tier < 2 {
+                e.pax(-2.0, 0.0, 0.5, std::f32::consts::FRAC_PI_2, PaxPose::Phone, sd + 3, 0.0);
+                e.pax(2.1, 0.0, -0.3, -std::f32::consts::FRAC_PI_2, PaxPose::Stand, sd + 4, 0.0);
+                e.raw(MeshKind::Box, 2.1, 1.16, -0.3, 0.30, 0.56, 0.50, [0.04, 0.06, 0.15], 0.7, 0.0, [0.0; 3], 0.0);
+                e.raw(MeshKind::Box, 2.1, 1.34, -0.3, 0.33, 0.07, 0.52, [0.95, 0.85, 0.15], 0.4, 0.0, [0.5, 0.45, 0.05], 0.4);
+                e.pax(-1.4, 0.0, -1.9, 0.0, PaxPose::Stand, sd + 9, 0.0);
+            }
         }
         _ => {}
     }

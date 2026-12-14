@@ -1518,6 +1518,12 @@ const PAX_HAIR: [[f32; 3]; 6] = [[0.07, 0.06, 0.05], [0.24, 0.15, 0.08], [0.50, 
 thread_local! {
     static PAX_FULL: Cell<i32> = const { Cell::new(0) };
     static PAX_LOW: Cell<i32> = const { Cell::new(0) };
+    static PAX_SCALE: Cell<f32> = const { Cell::new(0.0) };
+}
+
+/// Override the height scale of the next terminal passengers (children); 0 restores the per-person random scale.
+pub fn set_pax_scale(s: f32) {
+    PAX_SCALE.with(|c| c.set(s));
 }
 
 /// Reset the per-frame passenger budgets (full-rig figures / low-poly figures).
@@ -1558,7 +1564,8 @@ fn pax_rig(pose: PaxPose, t: f32, seed: f32, phase: f32) -> Rig {
 pub fn pax(b: &mut SceneBatches, pos: Vec3, hdg: f32, pose: PaxPose, seed: u32, t: f32, phase: f32, night: f32) -> bool {
     let d = cam_dist(pos);
     let h = hash_u(seed.wrapping_mul(2654435761).wrapping_add(11));
-    let sc = 0.90 + (h & 0xff) as f32 / 255.0 * 0.17;
+    let sc = PAX_SCALE.with(|c| c.get()).max(0.0);
+    let sc = if sc > 0.01 { sc } else { 0.90 + (h & 0xff) as f32 / 255.0 * 0.17 };
     let shirt = PAX_SHIRT[(h >> 8) as usize % PAX_SHIRT.len()];
     let trou = PAX_TROUSERS[(h >> 12) as usize % PAX_TROUSERS.len()];
     let skin = PAX_SKIN[(h >> 16) as usize % PAX_SKIN.len()];

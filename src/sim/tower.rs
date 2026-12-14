@@ -16,6 +16,8 @@ pub fn cab_obstacles(r: f32) -> Vec<[f32; 4]> {
         // briefing podium and utility pillar
         [2.05, r * 0.46 - 1.35, 0.6, 0.5],
         [r * 0.42, r * 0.32, 0.35, 0.35],
+        // security (CCTV) desk against the west glass line
+        [-r * 0.84, r * 0.19, 0.5, 1.15],
     ];
     // equipment racks
     for a_deg in [118.0_f32, 142.0, 218.0, 242.0] {
@@ -123,6 +125,7 @@ pub enum InteractableId {
     DonutBox,
     StickyNotes,
     ShuttleCall,
+    SecurityPc,
 }
 
 impl InteractableId {
@@ -142,13 +145,14 @@ impl InteractableId {
             "donuts" => Some(Self::DonutBox),
             "notes" => Some(Self::StickyNotes),
             "shuttle" => Some(Self::ShuttleCall),
+            "security" => Some(Self::SecurityPc),
             _ => None,
         }
     }
 
     pub fn prompt(self) -> &'static str {
         match self {
-            Self::Elevator => "[E] Ride Tower Elevator (Lobby Preview / Cab)",
+            Self::Elevator => "[E] Call the Tower Elevator (terminal / apron)",
             Self::CoffeeMachine => "[E] Brew Fresh Espresso (+Alertness)",
             Self::OfficeChair => "[E] Sit / Stand & Spin Office Chair",
             Self::AtcComputer => "[E] Use Yosemite ATC Computer",
@@ -162,6 +166,7 @@ impl InteractableId {
             Self::DonutBox => "[E] Grab a Glazed Donut (+Morale)",
             Self::StickyNotes => "[E] Read Runway Sticky Notes",
             Self::ShuttleCall => "[E] Board Airside Shuttle to Other Tower",
+            Self::SecurityPc => "[E] Security cameras (CCTV)",
         }
     }
 }
@@ -278,6 +283,14 @@ pub struct TowerSim {
     pub drone: DroneState,
     pub computer_open: bool,
     pub computer_zoom: f32, // 0.0 normal cab view .. 1.0 zoomed into center iMac monitor
+    /// security-camera (CCTV) viewer open; `cctv_pose` is the selected feed's (eye, look-at, fov) or None = no signal
+    pub cctv_open: bool,
+    /// camera pose of the world player (elevator / on foot / buggy) set by `sim::player`; None = in the cab
+    pub world_cam: Option<crate::sim::player::WorldCam>,
+    pub cctv_pose: Option<([f32; 3], [f32; 3], f32)>,
+    /// per-camera noise seed and whether the selected camera is inside a lit terminal (no night-vision gain)
+    pub cctv_seed: f32,
+    pub cctv_indoor: bool,
     pub blinds_tint: f32,   // 0.0 clear .. 0.65 tinted
     pub coffee_brewing_s: f32,
     pub elevator_door_open: f32, // 0..1
@@ -323,6 +336,7 @@ impl Default for TowerSim {
             CabInteractable { id: InteractableId::WallClock, local_pos: [2.5, 2.1, 4.2], radius: 2.4 },
             CabInteractable { id: InteractableId::StickyNotes, local_pos: [-0.8, 1.2, -4.45], radius: 1.6 },
             CabInteractable { id: InteractableId::ShuttleCall, local_pos: [-1.6, 1.25, 4.9], radius: 2.2 },
+            CabInteractable { id: InteractableId::SecurityPc, local_pos: [-7.5, 1.1, 1.7], radius: 2.2 },
         ];
 
         let colleagues = vec![
@@ -370,6 +384,11 @@ impl Default for TowerSim {
             drone: DroneState::default(),
             computer_open: false,
             computer_zoom: 0.0,
+            cctv_open: false,
+            world_cam: None,
+            cctv_pose: None,
+            cctv_seed: 0.0,
+            cctv_indoor: false,
             blinds_tint: 0.0,
             coffee_brewing_s: 0.0,
             elevator_door_open: 0.0,
@@ -425,6 +444,7 @@ impl TowerSim {
                 InteractableId::WindowBlinds => [edge_r * 0.82, 1.5, -edge_r * 0.45],
                 InteractableId::WallClock => [cab_radius * 0.25, 2.1, cab_radius * 0.42],
                 InteractableId::ShuttleCall => [-1.6, 1.25, cab_radius * 0.44],
+                InteractableId::SecurityPc => [-cab_radius * 0.835, 1.1, cab_radius * 0.19],
             };
         }
 
@@ -719,6 +739,9 @@ impl TowerSim {
     }
 
     pub fn move_player(&mut self, fwd: f32, right: f32, yaw_delta: f32, pitch_delta: f32, cab_radius: f32, dt: f32) {
+        if self.cctv_open {
+            return; // the security monitor owns the screen
+        }
         if self.tracking_ac.is_some() && (yaw_delta.abs() > 0.01 || pitch_delta.abs() > 0.01) {
             // the player grabbed the view: release the tracking camera and its zoom
             self.tracking_ac = None;
@@ -749,7 +772,7 @@ impl TowerSim {
             return;
         }
 
-        if self.cutscene != CutsceneKind::None || self.computer_open {
+        if self.cutscene != CutsceneKind::None || self.computer_open || self.cctv_open {
             return;
         }
 
@@ -917,6 +940,14 @@ impl TowerSim {
     pub fn camera_world_pose(&self, ap: &AirportDef, tower_idx: usize) -> ([f32; 3], [f32; 3], f32, f32) {
         let t = &ap.towers[tower_idx % ap.towers.len()];
         let cab_y = t.cab_height_m;
+        if let (true, Some((p, l, fov))) = (self.cctv_open, self.cctv_pose) {
+            return (p, l, fov, 0.0);
+        }
+        if let (Some(wc), CutsceneKind::None) = (self.world_cam, self.cutscene) {
+            if !self.drone.active {
+                return (wc.pos, wc.look, wc.fov, wc.roll);
+            }
+        }
         if self.drone.active && self.cutscene == CutsceneKind::None {
             let yr = self.drone.yaw_deg.to_radians();
             let pr = self.drone.pitch_deg.to_radians();
@@ -2518,16 +2549,25 @@ fn shuttle_descent(c: &Ctx) -> CamPose {
     let (vp, vf, vr) = van_frame(c, c.tt);
     let from_t = c.tw0;
     let st = c.st;
-    let ex = hdg_of([vp[0] - from_t.pos[0], vp[2] - from_t.pos[2]]);
     let cab_r = from_t.cab_radius_m.max(4.8);
-    let start = [from_t.pos[0] + hdg_fwd(ex)[0] * cab_r * 2.3, from_t.cab_height_m + 2.0, from_t.pos[2] + hdg_fwd(ex)[1] * cab_r * 2.3];
-    const SIDES: [(f32, f32); 4] = [(1.0, 10.0), (-1.0, 10.0), (1.0, 7.0), (-1.0, 7.0)];
-    let end = |i: usize| [vp[0] + vr[0] * SIDES[i].0 * SIDES[i].1 - vf[0] * 8.0, 3.4, vp[2] + vr[1] * SIDES[i].0 * SIDES[i].1 - vf[1] * 8.0];
+    const SIDES: [(f32, f32); 4] = [(1.0, 20.0), (-1.0, 20.0), (1.0, 15.0), (-1.0, 15.0)];
+    let end = |i: usize| [vp[0] + vr[0] * SIDES[i].0 * SIDES[i].1 - vf[0] * 8.0, 4.5, vp[2] + vr[1] * SIDES[i].0 * SIDES[i].1 - vf[1] * 8.0];
     let i = st.pick(20, SIDES.len(), &|i| ground_cost(st, end(i), cab_r * 0.9, [from_t.pos[0], from_t.pos[2]]) * 3.0 + 0.01 * i as f32);
     let e = end(i);
+    // the crane starts on the same side of the van as it ends, so the van is never passed straight underneath
+    let sb = hdg_of([e[0] - from_t.pos[0], e[2] - from_t.pos[2]]);
+    let sr = (cab_r * 2.6).max(36.0);
+    let start = [from_t.pos[0] + hdg_fwd(sb)[0] * sr, from_t.cab_height_m + 2.0, from_t.pos[2] + hdg_fwd(sb)[1] * sr];
     let mid = [lerp(start[0], e[0], 0.5), lerp(start[1], e[1], 0.5) + 6.0, lerp(start[2], e[2], 0.5)];
     let pos = spline(&[start, mid, e], c.ks);
-    let look = swing_aim(pos, [vp[0] + vf[0] * 40.0, from_t.cab_height_m * 0.2, vp[2] + vf[1] * 40.0], [vp[0] + vf[0] * 4.0, 1.4, vp[2] + vf[1] * 4.0], seg(c.k, 0.0, 1.0));
+    let look = {
+        // open on the horizon beyond the van (a view out over the apron), then tilt down onto the crew as the crane descends
+        // (fixed bearing from the crane's start, so the opening view does not whip as the camera nears the van)
+        let (dx, dz) = (vp[0] - start[0], vp[2] - start[2]);
+        let dl = (dx * dx + dz * dz).sqrt().max(1.0);
+        let far = [pos[0] + dx / dl * 220.0, pos[1] - 12.0, pos[2] + dz / dl * 220.0];
+        swing_aim(pos, far, [vp[0] + vf[0] * 4.0, 1.4, vp[2] + vf[1] * 4.0], seg(c.k, 0.1, 1.0))
+    };
     pose(pos, look, lerp(50.0, 40.0, c.ks), 0.0)
 }
 
@@ -2609,15 +2649,38 @@ fn shuttle_windshield(c: &Ctx) -> CamPose {
 
 /// 6. Van arrives at the base; the camera waits beside the stop point and tilts up the shaft.
 fn shuttle_arrival(c: &Ctx) -> CamPose {
-    let (vp, vf, vr) = van_frame(c, c.tt);
+    let (vp, _, _) = van_frame(c, c.tt);
+    let (sp, sf, sr) = van_frame(c, SH_STOP_T);
     let st = c.st1;
-    let tp = [c.tw1.pos[0], c.tw1.pos[2]];
-    let make = |side: f32| -> V3 { [vp[0] + vf[0] * 5.0 + vr[0] * side * 6.5, 1.0, vp[2] + vf[1] * 5.0 + vr[1] * side * 6.5] };
-    let i = st.pick(23, 2, &|i| ground_cost(st, make(if i == 0 { 1.0 } else { -1.0 }), c.tw1.cab_radius_m * 0.8 + 2.0, tp));
-    let pos = make(if i == 0 { 1.0 } else { -1.0 });
+    let tower_mid = [c.tw1.pos[0], c.tw1.cab_height_m * 0.5, c.tw1.pos[2]];
+    // a fixed camera beside the stop point: the van drives into frame, parks, and the view swings up to the tower
+    const FWD: [f32; 3] = [6.0, 14.0, -2.0];
+    const SIDE: [f32; 4] = [8.0, -8.0, 13.0, -13.0];
+    let make = |i: usize| -> V3 { [sp[0] + sf[0] * FWD[i / 4] + sr[0] * SIDE[i % 4], 1.25, sp[2] + sf[1] * FWD[i / 4] + sr[1] * SIDE[i % 4]] };
+    let i = st.pick(23, FWD.len() * SIDE.len(), &|i| {
+        let pos = make(i);
+        let mut cost = st.cam_cost(pos) * 3.0;
+        let mut foliage = 0.0;
+        for (tgt, n_max) in [([sp[0], 1.3, sp[2]], 8usize), (tower_mid, 8usize)] {
+            let d = v_sub(tgt, pos);
+            let dl = v_len(d).max(1.0);
+            for k in 1..=n_max {
+                let q = v_add(pos, v_mul(d, (k as f32 * 2.5 / dl).min(1.0)));
+                if !st.solids.tree_free(q[0], q[2]) {
+                    foliage += 1.0;
+                }
+            }
+        }
+        cost += foliage * 0.35;
+        if !st.solids.los_clear(pos, tower_mid, 1.0) {
+            cost += 2.0;
+        }
+        cost + 0.02 * i as f32
+    });
+    let pos = make(i);
     let e = seg(c.k, 0.04, 1.0);
     // swing between the two aims by angle (not by blending points, which whips past the camera)
-    let look = swing_aim(pos, [vp[0], 1.3, vp[2]], [c.tw1.pos[0], c.tw1.cab_height_m * 0.5, c.tw1.pos[2]], e);
+    let look = swing_aim(pos, [vp[0], 1.3, vp[2]], tower_mid, e);
     pose(pos, look, lerp(32.0, 46.0, e), 0.0)
 }
 
@@ -2731,12 +2794,13 @@ fn ending_ramp(c: &Ctx) -> CamPose {
     let f = st.gate_fwd;
     let u = [-f[1], f[0]];
     let (w0, wd) = shot_window(ENDING_SHOTS, 6);
-    const SPOTS: [(f32, f32); 8] = [(22.0, 0.0), (-22.0, 0.0), (30.0, 18.0), (30.0, -18.0), (60.0, 0.0), (90.0, 0.0), (60.0, 40.0), (60.0, -40.0)];
+    const SPOTS: [(f32, f32); 14] = [(22.0, 0.0), (-22.0, 0.0), (30.0, 18.0), (30.0, -18.0), (60.0, 0.0), (90.0, 0.0), (60.0, 40.0), (60.0, -40.0), (120.0, 0.0), (150.0, 40.0), (150.0, -40.0), (-60.0, 0.0), (-90.0, 0.0), (120.0, 70.0)];
     let at = |i: usize| xz_add(xz_add(st.gate, f, SPOTS[i].0), u, SPOTS[i].1);
     let i = st.pick(42, SPOTS.len(), &|i| {
         let p = p3(at(i), 1.4);
         let blocked = [0.0f32, 0.5, 1.0].iter().filter(|&&k| !st.solids.los_clear(p, lead_of(st, w0 + wd * k), 0.0)).count();
-        st.cam_cost(p) * 3.0 + blocked as f32 * 2.0 + 0.01 * i as f32
+        // stay clear of facades: a wall filling the frame is the usual failure on a terminal apron
+        st.cam_cost(p) * 3.0 + blocked as f32 * 2.0 + st.solids.top_near(p[0], p[2], 28.0) * 0.06 + 0.01 * i as f32
     });
     let pos = p3(at(i), lerp(1.3, 1.6, c.ks));
     let g = |t: f32| lead_of(st, t);

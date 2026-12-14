@@ -87,6 +87,13 @@ impl SceneBatches {
 
 pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
     batches.clear();
+    {
+        // authored-model triangle statistics of the previous frame (DFL_DBG=1)
+        let (full, lod, skipped) = crate::render::models::take_tri_stats();
+        if std::env::var("DFL_DBG").is_ok() && (full + lod) > 0 {
+            eprintln!("models: {full} tris full-detail, {lod} tris LOD, {skipped} tris skipped by LOD/detail cull");
+        }
+    }
     crate::render::crew::begin_frame(sim);
     airlights::begin_frame(sim, sim.env.night_factor, time_s);
     let ap = sim.current_airport();
@@ -852,6 +859,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
     // 11. People (Passengers, Marshals, Tempelhof Joggers & Kite Flyers). Everybody except kite flyers is an articulated
     // worker drawn by `crew::sim_crew` together with the seated drivers, fuelling and baggage choreography.
     crate::render::crew::sim_crew(batches, sim, time_s, night);
+    crate::render::worldplay::push_world_play(batches, sim, time_s, night);
     for p in &sim.ground.people {
         if !p.active {
             continue;
@@ -3426,6 +3434,93 @@ fn push_tower_structure(batches: &mut SceneBatches, tw: &crate::data::airports::
     }
 }
 
+/// Security (CCTV) workstation against the west glass line: a desk, a bank of small camera monitors on a rack, a main
+/// CRT, a PTZ joystick and a chair. The monitors show flickering green-tinted feeds with a REC LED.
+fn push_security_desk(batches: &mut SceneBatches, origin: Vec3, r: f32, time_s: f32, night: f32) {
+    let base = make_transform(origin + Vec3::new(-0.84 * r, 0.0, 0.19 * r), 270.0, 0.0, 0.0, Vec3::ONE);
+    let bx = |b: &mut SceneBatches, p: [f32; 3], sz: [f32; 3], rgb: [f32; 3], rough: f32, metal: f32| {
+        b.push(MeshKind::Box, inst(base * make_transform(Vec3::from(p), 0.0, 0.0, 0.0, Vec3::from(sz)), rgb, 1.0, [0.0; 3], 0.0, rough, metal, 0.0, false), false);
+    };
+    let em = |b: &mut SceneBatches, xf: Mat4, rgb: [f32; 3], k: f32| {
+        b.push(MeshKind::Box, inst(xf, [rgb[0] * 0.25, rgb[1] * 0.25, rgb[2] * 0.25], 1.0, rgb, k, 0.15, 0.0, 0.0, true), false);
+    };
+    // desk carcass, top, kick plate, keyboard shelf
+    bx(batches, [0.0, 0.36, 0.0], [2.30, 0.70, 0.90], [0.10, 0.11, 0.13], 0.55, 0.3);
+    bx(batches, [0.0, 0.73, 0.02], [2.36, 0.05, 0.96], [0.05, 0.055, 0.065], 0.35, 0.2);
+    bx(batches, [0.0, 0.05, 0.46], [2.20, 0.10, 0.04], [0.02, 0.02, 0.02], 0.8, 0.0);
+    // equipment rack behind the desk: side cheeks and a back panel carrying the monitor wall
+    bx(batches, [0.0, 1.55, -0.40], [2.36, 1.30, 0.07], [0.05, 0.055, 0.06], 0.45, 0.4);
+    for sg in [-1.0f32, 1.0] {
+        bx(batches, [sg * 1.17, 1.15, -0.2], [0.06, 2.15, 0.46], [0.08, 0.085, 0.09], 0.5, 0.4);
+    }
+    bx(batches, [0.0, 2.27, -0.2], [2.4, 0.06, 0.46], [0.08, 0.085, 0.09], 0.5, 0.4);
+    // 2 x 4 wall of small camera monitors
+    for row in 0..2 {
+        for col in 0..4 {
+            let k = (row * 4 + col) as f32;
+            let (cx, cy) = (-0.84 + col as f32 * 0.56, 1.30 + row as f32 * 0.52);
+            let mxf = base * make_transform(Vec3::new(cx, cy, -0.355), 0.0, 0.0, 0.0, Vec3::new(0.52, 0.40, 0.05));
+            batches.push(MeshKind::Box, inst(mxf, [0.03, 0.03, 0.035], 1.0, [0.0; 3], 0.0, 0.4, 0.2, 0.0, false), false);
+            // each screen has its own flicker / roll; a few drop out now and then
+            let fl = 0.78 + 0.22 * (time_s * (7.0 + k * 1.3) + k).sin() * (time_s * 2.1 + k * 2.0).sin();
+            let drop = ((time_s * 0.31 + k * 1.7).sin() > 0.93) as i32 as f32;
+            let tint = if (row + col) % 3 == 0 { [0.20, 0.85, 0.60] } else if (row + col) % 3 == 1 { [0.30, 0.80, 0.42] } else { [0.18, 0.70, 0.72] };
+            let g = (0.55 + 0.35 * (1.0 - night * 0.3)) * fl * (1.0 - 0.8 * drop);
+            let sxf = base * make_transform(Vec3::new(cx, cy, -0.326), 0.0, 0.0, 0.0, Vec3::new(0.46, 0.34, 0.012));
+            em(batches, sxf, tint, g * 1.0);
+            // scanline roll bar across the glass
+            let roll = (time_s * (0.35 + 0.05 * k) + k * 0.31).fract();
+            let bxf = base * make_transform(Vec3::new(cx, cy - 0.17 + roll * 0.34, -0.318), 0.0, 0.0, 0.0, Vec3::new(0.46, 0.035, 0.012));
+            em(batches, bxf, [tint[0] * 0.5, tint[1] * 0.5, tint[2] * 0.5], 0.9);
+            // REC LED
+            let on = ((time_s * 0.9 + k * 0.37).fract() < 0.55) as i32 as f32;
+            let lxf = base * make_transform(Vec3::new(cx + 0.21, cy + 0.16, -0.318), 0.0, 0.0, 0.0, Vec3::new(0.025, 0.025, 0.012));
+            em(batches, lxf, [1.0, 0.1, 0.08], 0.3 + 2.4 * on);
+        }
+    }
+    // main CRT on the desk (beige tube body, angled glass) with the selected-feed picture
+    bx(batches, [0.0, 0.76, -0.12], [0.34, 0.04, 0.30], [0.14, 0.14, 0.15], 0.6, 0.3);
+    bx(batches, [0.0, 1.00, -0.14], [0.70, 0.46, 0.42], [0.62, 0.60, 0.55], 0.6, 0.0);
+    bx(batches, [0.0, 0.98, -0.30], [0.60, 0.40, 0.18], [0.55, 0.53, 0.49], 0.6, 0.0);
+    let mfl = 0.85 + 0.15 * (time_s * 11.0).sin() * (time_s * 3.3).sin();
+    let main = base * make_transform(Vec3::new(0.0, 1.00, 0.0705), 0.0, -4.0, 0.0, Vec3::new(0.52, 0.34, 0.012));
+    em(batches, main, [0.28, 0.95, 0.62], 1.7 * mfl);
+    let sweep = (time_s * 0.4).fract();
+    let sw = base * make_transform(Vec3::new(0.0, 1.17 - sweep * 0.34, 0.077), 0.0, -4.0, 0.0, Vec3::new(0.52, 0.04, 0.012));
+    em(batches, sw, [0.14, 0.5, 0.33], 1.0);
+    // keyboard, mouse pad, PTZ joystick with its button pad, mug
+    bx(batches, [0.0, 0.765, 0.28], [0.52, 0.02, 0.17], [0.07, 0.07, 0.08], 0.6, 0.1);
+    bx(batches, [0.5, 0.757, 0.26], [0.22, 0.006, 0.19], [0.03, 0.05, 0.09], 0.9, 0.0);
+    bx(batches, [-0.62, 0.77, 0.22], [0.26, 0.04, 0.26], [0.10, 0.10, 0.11], 0.5, 0.4);
+    bx(batches, [-0.62, 0.84, 0.22], [0.05, 0.12, 0.05], [0.04, 0.04, 0.045], 0.5, 0.2);
+    batches.push(MeshKind::Cylinder, inst(base * make_transform(Vec3::new(-0.62, 0.915, 0.22), 0.0, 0.0, 0.0, Vec3::new(0.07, 0.07, 0.07)), [0.10, 0.10, 0.11], 1.0, [0.0; 3], 0.0, 0.4, 0.1, 0.0, false), false);
+    for (i, c) in [[0.2, 0.9, 0.3], [0.95, 0.75, 0.15], [0.9, 0.2, 0.15]].iter().enumerate() {
+        em(batches, base * make_transform(Vec3::new(-0.72 + i as f32 * 0.08, 0.797, 0.30), 0.0, 0.0, 0.0, Vec3::new(0.035, 0.012, 0.035)), *c, 0.6 + 0.8 * ((time_s * 1.7 + i as f32).sin() > 0.0) as i32 as f32);
+    }
+    batches.push(MeshKind::Cylinder, inst(base * make_transform(Vec3::new(0.9, 0.82, 0.14), 0.0, 0.0, 0.0, Vec3::new(0.085, 0.14, 0.085)), [0.92, 0.92, 0.9], 1.0, [0.0; 3], 0.0, 0.4, 0.0, 0.0, false), false);
+    // pixel-font SECURITY plate over the monitor wall, legible from the operator side
+    let text = "SECURITY";
+    let px = 0.032;
+    let mut cx = -(text.len() as f32 * 6.0 - 1.0) * px * 0.5;
+    for ch in text.chars() {
+        for (ry, bits) in airlights::glyph(ch).iter().enumerate() {
+            for c in 0..5 {
+                if bits & (1 << (4 - c)) != 0 {
+                    let xf = base * make_transform(Vec3::new(cx + c as f32 * px, 2.12 - ry as f32 * px, -0.16), 0.0, 0.0, 0.0, Vec3::new(px * 0.95, px * 0.95, 0.02));
+                    em(batches, xf, [0.25, 0.95, 0.55], 1.3);
+                }
+            }
+        }
+        cx += 6.0 * px;
+    }
+    // swivel chair pulled up to the desk (slightly turned)
+    put_model_local(batches, "tower_chair", base * make_transform(Vec3::new(-0.15, 0.0, 1.05), 15.0, 0.0, 0.0, Vec3::ONE), night);
+}
+
+fn put_model_local(batches: &mut SceneBatches, name: &str, xf: Mat4, night: f32) {
+    push_model(batches, name, xf, None, &Pose::STATIC, night);
+}
+
 /// Control tower cab interior. The static furniture lives in `assets/models/tower_*.glb` (authored by
 /// `tools/tower_models.py` at a reference cab radius of 9 m and stretched in the horizontal plane by `r / 9`); this
 /// function places those models and draws the live parts (windows, ATC screens, LEDs, coffee, donuts, light-gun
@@ -3628,6 +3723,8 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         put(batches, "tower_lbl_supv", make_transform(sp, 12.0, 0.0, 0.0, Vec3::ONE));
         put(batches, "tower_island", make_transform(origin + Vec3::new(3.3 * s, 0.0, -0.9 * s), -12.0, 0.0, 0.0, Vec3::ONE));
     }
+
+    push_security_desk(batches, origin, r, time_s, night);
 
     // --- task chairs (the centre one follows the seated player's swivel) ---
     let center_chair_yaw = if sim.tower.seated_in_chair { sim.tower.yaw_deg + sim.tower.chair_spin_deg } else { 0.0 };
@@ -5044,6 +5141,8 @@ impl Pose {
 pub(crate) fn push_model(batches: &mut SceneBatches, name: &str, xf: Mat4, livery: Option<&Livery>, pose: &Pose, night: f32) -> bool {
     use crate::render::models::Ch;
     let Some(md) = crate::render::models::get(name) else { return false };
+    // distance LOD: far parts switch to a clustered copy of the mesh, sub-pixel surface detail is dropped
+    let cam_d = (xf.w_axis.truncate() - crate::render::crew::cam_pos()).length();
     for part in &md.parts {
         let mut pxf = xf;
         if let Some(a) = &part.anim {
@@ -5110,16 +5209,32 @@ pub(crate) fn push_model(batches: &mut SceneBatches, name: &str, xf: Mat4, liver
         if part.slot == "glass" {
             rough = 0.03;
             metal = 0.9;
+            // coated glass reflects ~10 % of the sky: lift the near-black authored tint so panes show reflections, not holes
+            base = [base[0].max(0.075), base[1].max(0.09), base[2].max(0.105)];
         }
         let clear = part.slot == "glass" && crate::render::crew::glass_clear_at(&xf);
+        if part.detail && cam_d > 320.0 {
+            crate::render::models::count_skipped(part.tris);
+            continue;
+        }
         let item = InstanceRaw {
             model: xf.to_cols_array_2d(),
             base_color_alpha: [base[0], base[1], base[2], if clear { 0.22 } else { 1.0 }],
             emissive_rgb_str: [emissive[0], emissive[1], emissive[2], estr],
             material_params: [rough, metal, 0.0, 0.0],
-            tex_params: [layer as f32, 1.0, 1.0, blend],
+            tex_params: part.tex_params(layer, blend),
         };
-        batches.push_idx(part.kind, item, clear);
+        match &part.lod {
+            Some(l) if cam_d > 520.0 && !clear => {
+                crate::render::models::count_tris(l.tris, true);
+                crate::render::models::count_skipped(part.tris - l.tris.min(part.tris));
+                batches.push_idx(l.kind, item, clear);
+            }
+            _ => {
+                crate::render::models::count_tris(part.tris, false);
+                batches.push_idx(part.kind, item, clear);
+            }
+        }
     }
     true
 }

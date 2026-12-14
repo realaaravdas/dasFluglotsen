@@ -10,6 +10,7 @@
 
 pub mod ambience;
 pub mod bank;
+pub mod foley;
 pub mod fx;
 pub mod normalise;
 pub mod spatial;
@@ -211,6 +212,7 @@ mod output {
         radio: Sink,
         local: Sink,
         _amb: Sink,
+        foley: Sink,
         pub amb_params: Arc<Mutex<AmbParams>>,
     }
 
@@ -221,9 +223,10 @@ mod output {
             let radio = Sink::connect_new(stream.mixer());
             let local = Sink::connect_new(stream.mixer());
             let amb = Sink::connect_new(stream.mixer());
+            let foley = Sink::connect_new(stream.mixer());
             let amb_params = Arc::new(Mutex::new(AmbParams::default()));
             amb.append(AmbSource { synth: AmbSynth::new(AMB_RATE), shared: amb_params.clone(), buf: vec![0.0; 1024], pos: 1024 });
-            Some(Self { _stream: stream, radio, local, _amb: amb, amb_params })
+            Some(Self { _stream: stream, radio, local, _amb: amb, foley, amb_params })
         }
         pub fn set_voice_volume(&self, v: f32) {
             self.radio.set_volume(v);
@@ -236,6 +239,14 @@ mod output {
                 sink.skip_one();
             }
             sink.append(SamplesBuffer::new(channels, rate, samples));
+        }
+        /// Player foley (footsteps, breath, UI clicks): mono one-shots on their own sink.
+        pub fn play_foley(&self, samples: Vec<f32>, rate: u32, volume: f32) {
+            while self.foley.len() > 6 {
+                self.foley.skip_one();
+            }
+            self.foley.set_volume(volume);
+            self.foley.append(SamplesBuffer::new(1, rate, samples));
         }
         pub fn stop_voices(&self) {
             while self.radio.len() > 0 {
@@ -257,7 +268,7 @@ pub fn listener_from_sim(sim: &crate::sim::Simulation) -> spatial::Listener {
     let t = &ap.towers[idx % ap.towers.len()];
     let lp = sim.tower.player_local_pos;
     let inside = (lp[0] * lp[0] + lp[2] * lp[2]).sqrt() < t.cab_radius_m * 0.84;
-    let outdoors = sim.tower.drone.active || !inside;
+    let outdoors = if sim.player.is_away() { !sim.player.indoors } else { sim.tower.drone.active || !inside };
     spatial::Listener { pos, yaw_deg: yaw, outdoors }
 }
 
@@ -408,6 +419,7 @@ pub struct AudioEngine {
     out: Option<output::Output>,
     amb_slots: [Option<u32>; ambience::MAX_EMITTERS],
     amb_timer: f32,
+    foley_seed: u32,
     pub verbose: bool,
 }
 
@@ -423,6 +435,7 @@ impl AudioEngine {
             out: None,
             amb_slots: [None; ambience::MAX_EMITTERS],
             amb_timer: 0.0,
+            foley_seed: 1,
             verbose: false,
         }
     }
@@ -515,6 +528,24 @@ impl AudioEngine {
         let _ = stereo;
     }
 
+    /// Footsteps, breathing and other world-player sounds queued by `sim::player` since the last frame.
+    fn play_foley_events(&mut self, sim: &mut crate::sim::Simulation) {
+        let events = std::mem::take(&mut sim.player.audio_events);
+        if events.is_empty() || self.wav.is_some() || self.settings.muted {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(o) = &self.out {
+            let vol = self.settings.ambience_gain().max(self.settings.voice_gain() * 0.6);
+            for e in &events {
+                self.foley_seed = self.foley_seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                o.play_foley(foley::render(e, self.foley_seed), foley::RATE, vol);
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = events;
+    }
+
     /// Where a local (cab) voice comes from, in world coordinates.
     fn local_source(sim: &crate::sim::Simulation, tx: &StartedTx) -> ([f32; 3], bool) {
         let ap = sim.current_airport();
@@ -550,6 +581,7 @@ impl AudioEngine {
             o.set_voice_volume(self.settings.voice_gain());
         }
         let listener = listener_from_sim(sim);
+        self.play_foley_events(sim);
         for tx in started {
             let dist = Self::radio_distance(sim, &tx);
             match render_tx(&mut self.registry, &tx, dist) {

@@ -7,6 +7,7 @@ pub mod landmarks;
 pub mod mesh;
 pub mod models;
 pub mod scene;
+pub mod worldplay;
 pub mod textures;
 
 mod gpu {
@@ -66,6 +67,8 @@ mod gpu {
         cab_light_pos: [f32; 4], // xyz = active tower cab ceiling light pos, w = radius
         geo_params: [f32; 4],    // x = land-cover half extent (0 = none), y = sea level y, z = real-world airport flag
         cab_params: [f32; 4],    // x = camera_sheltered (1 inside the cab glass line), y = glass-line radius, z = cab floor y, w = cab roof y
+        flash_pos: [f32; 4],     // handheld flashlight: xyz = source, w = intensity (0 = off)
+        flash_dir: [f32; 4],     // xyz = beam direction, w = cos(outer cone)
     }
 
     struct GpuGeo {
@@ -147,6 +150,8 @@ mod gpu {
         shadow_tint: [f32; 4],
         high_tint: [f32; 4],
         screen: [f32; 4],
+        cctv: [f32; 4],
+        cctv2: [f32; 4],
     }
 
     /// Decode an IEEE half float (debug read-back of the exposure state).
@@ -193,6 +198,7 @@ mod gpu {
         bg_layout: wgpu::BindGroupLayout,
         albedo_view: wgpu::TextureView,
         pbr_view: wgpu::TextureView,
+        model_tex: crate::render::textures::ModelTexGpu,
         albedo_sampler: wgpu::Sampler,
         shadow_sampler: wgpu::Sampler,
         geo_icao: String,
@@ -623,6 +629,11 @@ mod gpu {
             };
             let albedo_view = create_tex_array("pbr_albedo_array", &albedo_bytes);
             let pbr_view = create_tex_array("pbr_normal_rough_ao_array", &pbr_bytes);
+            // GLB-embedded PBR sets of the authored aircraft / vehicles (base sRGB + packed normal/rough/metal), see models.rs
+            let model_tex = crate::render::textures::upload_model_textures(&device, &queue, if quality.downlevel_limits { 1 } else { 0 });
+            if std::env::var("DFL_DBG").is_ok() {
+                eprintln!("model textures: {:.1} MB on the GPU", model_tex.bytes as f32 / 1.048576e6);
+            }
             let albedo_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("painterly_sampler"),
                 address_mode_u: wgpu::AddressMode::Repeat,
@@ -637,7 +648,10 @@ mod gpu {
 
             let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("dasFluglotsen_shader"),
-                source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+                // DFL_SHADER_SRC=<path> hot-loads the world shader (dev iteration without a rebuild)
+                source: wgpu::ShaderSource::Wgsl(
+                    std::env::var("DFL_SHADER_SRC").ok().and_then(|p| std::fs::read_to_string(p).ok()).map(Into::into).unwrap_or_else(|| include_str!("shader.wgsl").into()),
+                ),
             });
 
             let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -792,6 +806,46 @@ mod gpu {
                         },
                         count: None,
                     },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 7,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2Array,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 8,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2Array,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 9,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2Array,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 10,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2Array,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
                 ],
             });
             let lc_view = {
@@ -846,6 +900,10 @@ mod gpu {
                         binding: 6,
                         resource: wgpu::BindingResource::TextureView(&lc_view),
                     },
+                    wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&model_tex.tile_base) },
+                    wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&model_tex.tile_nrm) },
+                    wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&model_tex.fus_base) },
+                    wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&model_tex.fus_nrm) },
                 ],
             });
 
@@ -964,15 +1022,9 @@ mod gpu {
 
             let mut meshes: Vec<GpuMesh> = build_all_meshes().into_iter().map(|data| upload_mesh(data, "mesh")).collect();
             {
-                // authored model parts, in global part order (kind = MESH_COUNT + n)
-                let mut parts: Vec<(usize, &crate::render::models::Part)> = crate::render::models::lib()
-                    .models
-                    .values()
-                    .flat_map(|m| m.parts.iter().map(|p| (p.kind, p)))
-                    .collect();
-                parts.sort_by_key(|(k, _)| *k);
-                for (_, p) in parts {
-                    meshes.push(upload_mesh(MeshData { vertices: p.mesh.vertices.clone(), indices: p.mesh.indices.clone() }, "model-part"));
+                // authored model parts (and their LOD copies), in global kind order (kind = MESH_COUNT + n)
+                for m in crate::render::models::all_meshes() {
+                    meshes.push(upload_mesh(MeshData { vertices: m.vertices.clone(), indices: m.indices.clone() }, "model-part"));
                 }
             }
 
@@ -1009,6 +1061,7 @@ mod gpu {
                 bg_layout,
                 albedo_view,
                 pbr_view,
+                model_tex,
                 albedo_sampler,
                 shadow_sampler,
                 geo_icao: String::new(),
@@ -1098,6 +1151,10 @@ mod gpu {
                     wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.shadow_sampler) },
                     wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.pbr_view) },
                     wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&lc_view) },
+                    wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&self.model_tex.tile_base) },
+                    wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&self.model_tex.tile_nrm) },
+                    wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&self.model_tex.fus_base) },
+                    wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&self.model_tex.fus_nrm) },
                 ],
             });
         }
@@ -1241,13 +1298,20 @@ mod gpu {
             // camera_sheltered: 1 when the eye is inside the glass line of the active tower cab (or its shaft), 0 on the
             // balcony / outside. Fades rain / snow particles, mist and wet response that must not exist under cover.
             let cab_edge_r = (active_tw.cab_radius_m * 0.84).max(4.4);
-            let sheltered = {
+            let sheltered = if sim.player.is_away() {
+                // on foot / in a buggy / in the elevator: shelter comes from the player state (terminal roof, elevator shell)
+                sim.player.shelter.clamp(0.0, 1.0)
+            } else {
                 let dx = cam_pos[0] - active_tw.pos[0];
                 let dz = cam_pos[2] - active_tw.pos[2];
                 let d = (dx * dx + dz * dz).sqrt();
                 let rad_k = 1.0 - ((d - (cab_edge_r - 0.55)) / 0.5).clamp(0.0, 1.0);
                 let h_k = 1.0 - ((cam_pos[1] - (active_tw.cab_height_m + 3.45)) / 0.4).clamp(0.0, 1.0);
                 rad_k * rad_k * (3.0 - 2.0 * rad_k) * h_k
+            };
+            let flash_u = match sim.player.flash_beam() {
+                Some((p, d, k)) => ([p[0], p[1], p[2], k], [d[0], d[1], d[2], 0.80f32]),
+                None => ([0.0; 4], [0.0, -1.0, 0.0, 1.0]),
             };
             let uniforms = Uniforms {
                 view_proj: view_proj.to_cols_array_2d(),
@@ -1267,6 +1331,8 @@ mod gpu {
                 cab_light_pos: [active_tw.pos[0], active_tw.cab_height_m + 3.0, active_tw.pos[2] - 1.8, (active_tw.cab_radius_m * 1.45).max(12.0)],
                 geo_params: self.geo_params,
                 cab_params: [sheltered, cab_edge_r, active_tw.cab_height_m, active_tw.cab_height_m + 3.85],
+                flash_pos: flash_u.0,
+                flash_dir: flash_u.1,
             };
             self.queue
                 .write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
@@ -1355,6 +1421,14 @@ mod gpu {
                     shadow_tint: [sh_tint[0], sh_tint[1], sh_tint[2], 0.30 + 0.15 * night],
                     high_tint: [hi_tint[0], hi_tint[1], hi_tint[2], 0.30],
                     screen: [sw, sh, 1.0 / sw, 1.0 / sh],
+                    // security-camera viewer: filter on, signal present, per-camera seed, indoor
+                    cctv: [
+                        if sim.tower.cctv_open { 1.0 } else { 0.0 },
+                        if sim.tower.cctv_pose.is_some() { 1.0 } else { 0.0 },
+                        sim.tower.cctv_seed,
+                        if sim.tower.cctv_indoor { 1.0 } else { 0.0 },
+                    ],
+                    cctv2: [1.0, 0.0, 0.0, 0.0],
                 };
                 self.queue.write_buffer(&self.post_params_buf, 0, bytemuck::bytes_of(&post));
             }

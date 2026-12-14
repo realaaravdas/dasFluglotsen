@@ -677,3 +677,135 @@ pub fn build_mip_chain(data: &[u8], size: u32, layers: u32) -> Vec<Vec<u8>> {
     }
     levels
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// GLB-embedded model textures (aircraft / vehicles / tower shell), see render/models.rs
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// GPU arrays for the GLB texture sets.  `*_base` is sRGB (hardware decodes before filtering), `*_nrm` is linear
+/// RGBA = (normal.x, normal.y, roughness / 0.8, metallic).  `tile_*` hold the tileable families (square), `fus_*` the
+/// per-aircraft fuselage maps in (t along, angle around) space.
+pub struct ModelTexGpu {
+    pub tile_base: wgpu::TextureView,
+    pub tile_nrm: wgpu::TextureView,
+    pub fus_base: wgpu::TextureView,
+    pub fus_nrm: wgpu::TextureView,
+    pub bytes: usize,
+}
+
+fn srgb_to_lin_lut() -> [f32; 256] {
+    let mut t = [0.0f32; 256];
+    for (i, v) in t.iter_mut().enumerate() {
+        let c = i as f32 / 255.0;
+        *v = if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+    }
+    t
+}
+
+fn lin_to_srgb_u8(l: f32) -> u8 {
+    let c = l.clamp(0.0, 1.0);
+    let s = if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+    (s * 255.0 + 0.5) as u8
+}
+
+/// Box-filtered mip chain of a layer-major RGBA8 array (`w x h` per layer); `srgb` averages the colour channels in linear light.
+fn mip_chain_rgba(data: Vec<u8>, w: usize, h: usize, layers: usize, srgb: bool) -> Vec<(usize, usize, Vec<u8>)> {
+    let lut = srgb_to_lin_lut();
+    let mut levels = vec![(w, h, data)];
+    let (mut cw, mut ch) = (w, h);
+    while cw > 1 || ch > 1 {
+        let (nw, nh) = ((cw / 2).max(1), (ch / 2).max(1));
+        let prev = &levels.last().unwrap().2;
+        let mut next = vec![0u8; nw * nh * 4 * layers];
+        for l in 0..layers {
+            let pb = l * cw * ch * 4;
+            let nb = l * nw * nh * 4;
+            for y in 0..nh {
+                let y0 = (2 * y).min(ch - 1);
+                let y1 = (2 * y + 1).min(ch - 1);
+                for x in 0..nw {
+                    let x0 = (2 * x).min(cw - 1);
+                    let x1 = (2 * x + 1).min(cw - 1);
+                    for c in 0..4 {
+                        let px = [pb + (y0 * cw + x0) * 4 + c, pb + (y0 * cw + x1) * 4 + c, pb + (y1 * cw + x0) * 4 + c, pb + (y1 * cw + x1) * 4 + c];
+                        let o = nb + (y * nw + x) * 4 + c;
+                        if srgb && c < 3 {
+                            let s: f32 = px.iter().map(|&i| lut[prev[i] as usize]).sum::<f32>() * 0.25;
+                            next[o] = lin_to_srgb_u8(s);
+                        } else {
+                            next[o] = ((px.iter().map(|&i| prev[i] as u32).sum::<u32>() + 2) / 4) as u8;
+                        }
+                    }
+                }
+            }
+        }
+        levels.push((nw, nh, next));
+        cw = nw;
+        ch = nh;
+    }
+    levels
+}
+
+fn upload_array(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    sets: &[&[u8]],
+    w: u32,
+    h: u32,
+    srgb: bool,
+    skip_mips: u32,
+    bytes: &mut usize,
+) -> wgpu::TextureView {
+    let layers = sets.len().max(1);
+    let (w, h) = (w as usize, h as usize);
+    let mut data = Vec::with_capacity(w * h * 4 * layers);
+    for s in sets {
+        data.extend_from_slice(s);
+    }
+    if sets.is_empty() {
+        data = if srgb { vec![255u8; w * h * 4] } else { [128u8, 128, 204, 255].repeat(w * h) };
+    }
+    let chain = mip_chain_rgba(data, w, h, layers, srgb);
+    let skip = (skip_mips as usize).min(chain.len().saturating_sub(1));
+    let chain = &chain[skip..];
+    let (tw, th) = (chain[0].0 as u32, chain[0].1 as u32);
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width: tw, height: th, depth_or_array_layers: layers as u32 },
+        mip_level_count: chain.len() as u32,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: if srgb { wgpu::TextureFormat::Rgba8UnormSrgb } else { wgpu::TextureFormat::Rgba8Unorm },
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for (lvl, (lw, lh, px)) in chain.iter().enumerate() {
+        *bytes += px.len();
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: lvl as u32, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            px,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(*lw as u32 * 4), rows_per_image: Some(*lh as u32) },
+            wgpu::Extent3d { width: *lw as u32, height: *lh as u32, depth_or_array_layers: layers as u32 },
+        );
+    }
+    tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() })
+}
+
+/// Upload every texture set found in the GLB library.  `skip_mips` drops that many top mip levels (low-memory targets).
+pub fn upload_model_textures(device: &wgpu::Device, queue: &wgpu::Queue, skip_mips: u32) -> ModelTexGpu {
+    use crate::render::models::{lib, FUS_H, FUS_W, TILE_RES};
+    let t = &lib().tex;
+    let mut bytes = 0usize;
+    let tb: Vec<&[u8]> = t.tiles.iter().map(|s| s.base.as_slice()).collect();
+    let tn: Vec<&[u8]> = t.tiles.iter().map(|s| s.nrm.as_slice()).collect();
+    let fb: Vec<&[u8]> = t.fus.iter().map(|s| s.base.as_slice()).collect();
+    let fn_: Vec<&[u8]> = t.fus.iter().map(|s| s.nrm.as_slice()).collect();
+    let tr = if tb.is_empty() { 4 } else { TILE_RES };
+    let (fw, fh) = if fb.is_empty() { (4, 4) } else { (FUS_W, FUS_H) };
+    let tile_base = upload_array(device, queue, "model_tile_base", &tb, tr, tr, true, skip_mips, &mut bytes);
+    let tile_nrm = upload_array(device, queue, "model_tile_nrm", &tn, tr, tr, false, skip_mips, &mut bytes);
+    let fus_base = upload_array(device, queue, "model_fus_base", &fb, fw, fh, true, skip_mips, &mut bytes);
+    let fus_nrm = upload_array(device, queue, "model_fus_nrm", &fn_, fw, fh, false, skip_mips, &mut bytes);
+    ModelTexGpu { tile_base, tile_nrm, fus_base, fus_nrm, bytes }
+}

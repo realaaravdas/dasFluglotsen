@@ -139,6 +139,11 @@ impl DesktopApp {
             use das_fluglotsen::desktop_ui::LandingTab;
             ui_state.landing_tab = match t.as_str() { "free" => LandingTab::Freeform, "load" => LandingTab::Load, _ => LandingTab::Story };
         }
+        // DFL_CCTV=<camera index> starts with the security-camera viewer open on that channel
+        if let Some(i) = std::env::var("DFL_CCTV").ok().and_then(|v| v.parse::<usize>().ok()) {
+            sim.tower.cctv_open = true;
+            ui_state.cctv.sel = i;
+        }
         if std::env::var("DFL_PAUSE").is_ok() {
             ui_state.pause_open = true;
         }
@@ -229,14 +234,29 @@ impl DesktopApp {
             let ap = self.sim.current_airport();
             ap.towers[self.sim.state.current_tower_idx % ap.towers.len()].cab_radius_m
         };
-        self.sim.tower.move_player(
-            fwd,
-            right,
-            self.pending_yaw,
-            self.pending_pitch,
-            cab_radius,
-            dt,
-        );
+        if self.sim.player.cab_camera_active() {
+            self.sim.tower.move_player(
+                fwd,
+                right,
+                self.pending_yaw,
+                self.pending_pitch,
+                cab_radius,
+                dt,
+            );
+        } else {
+            // walking / driving / riding the elevator: the world player consumes the input in `Simulation::tick`
+            let typing = self.egui_ctx.egui_wants_keyboard_input();
+            let held = |k: KeyCode| !typing && self.keys.contains(&k);
+            self.sim.player.input = das_fluglotsen::sim::player::PlayerInput {
+                fwd,
+                right,
+                sprint: held(KeyCode::ShiftLeft) || held(KeyCode::ShiftRight),
+                crouch: held(KeyCode::ControlLeft) || held(KeyCode::KeyC),
+                brake: held(KeyCode::Space),
+                yaw_delta: self.pending_yaw,
+                pitch_delta: self.pending_pitch,
+            };
+        }
         self.pending_yaw = 0.0;
         self.pending_pitch = 0.0;
 
@@ -380,8 +400,32 @@ impl DesktopApp {
                     let mut t = 0.0;
                     while t < ff { self.sim.tick(0.25); t += 0.25; }
                 }
-                if let Ok(v) = std::env::var("DFL_YAW") { if let Ok(y) = v.parse::<f32>() { self.sim.tower.yaw_deg = y; } }
-                if let Ok(v) = std::env::var("DFL_PITCH") { if let Ok(y) = v.parse::<f32>() { self.sim.tower.pitch_deg = y; } }
+                // DFL_CCTV_AUTO=takeoff|land: clear traffic automatically until an aircraft is rolling / on final, so the
+                // aircraft-mounted security cameras have a subject to show
+                if let Ok(mode) = std::env::var("DFL_CCTV_AUTO") {
+                    use das_fluglotsen::sim::aircraft::FlightPhase as P;
+                    use das_fluglotsen::sim::AtcCommand as C;
+                    let mut t = 0.0;
+                    while t < 4000.0 {
+                        let cmds: Vec<C> = self.sim.aircraft.iter().filter_map(|a| match a.phase {
+                            P::InboundApproach | P::FinalApproach if !a.cleared_to_land => Some(C::ClearLand { aircraft_id: a.id, runway_idx: None }),
+                            P::LineUpAndWait | P::HoldShort if !a.cleared_for_takeoff => Some(C::ClearTakeoff { aircraft_id: a.id }),
+                            P::TaxiToGate if !a.taxi_cleared => Some(C::TaxiToGate { aircraft_id: a.id }),
+                            P::TaxiToRunway if !a.taxi_cleared => Some(C::TaxiToRunway { aircraft_id: a.id, runway_idx: a.assigned_runway }),
+                            _ => None,
+                        }).collect();
+                        for c in cmds { let _ = self.sim.issue_command(c); }
+                        self.sim.tick(0.25);
+                        t += 0.25;
+                        let hit = self.sim.aircraft.iter().any(|a| if mode == "land" { a.phase == P::LandingRollout || a.phase == P::FinalApproach } else { a.phase == P::TakeoffRoll && a.speed_kts > 60.0 });
+                        if hit { break; }
+                    }
+                    println!("CCTV_AUTO {} after {:.0}s, {} aircraft", mode, t, self.sim.aircraft.len());
+                }
+                // DFL_LOC=terminal|apron|buggy|buggy_out|elevator|cab puts the world player there (flashlight + radio in hand)
+                if let Ok(loc) = std::env::var("DFL_LOC") { self.sim.debug_place_player(&loc); for b in &self.sim.player.buggies { println!("BUGGY {} pos {:?} hdg {}", b.id, b.pos, b.heading_deg); } if std::env::var("DFL_FLASH").map(|v| v == "0").unwrap_or(false) { self.sim.player.flash_on = false; } }
+                if let Ok(v) = std::env::var("DFL_YAW") { if let Ok(y) = v.parse::<f32>() { self.sim.tower.yaw_deg = y; self.sim.player.yaw_deg = y; } }
+                if let Ok(v) = std::env::var("DFL_PITCH") { if let Ok(y) = v.parse::<f32>() { self.sim.tower.pitch_deg = y; self.sim.player.pitch_deg = y; } }
             }
             // UI debug: DFL_OPENPC=radar|strips|atis|upgrades|log|comms|save opens the ATC computer on a tab.
             // DFL_ROUTEDEMO=1 fast-forwards until an aircraft needs taxi instructions, selects it and opens the route
@@ -596,9 +640,34 @@ impl ApplicationHandler for DesktopApp {
 
                     if pressed && !event.repeat && !self.egui_ctx.egui_wants_keyboard_input() {
                         match code {
-                            KeyCode::KeyE => self.sim.interact_focused(),
+                            // the security-camera viewer owns Tab / Esc while it is open
+                            KeyCode::Tab | KeyCode::Escape if self.sim.tower.cctv_open => {
+                                self.sim.tower.cctv_open = false;
+                                self.sim.tower.cctv_pose = None;
+                            }
+                            KeyCode::KeyE => {
+                                if self.sim.player.fids_open.is_some() {
+                                    self.sim.player.fids_open = None;
+                                } else {
+                                    self.sim.interact_focused();
+                                }
+                            }
+                            KeyCode::KeyF => self.sim.toggle_flashlight(),
+                            KeyCode::KeyG => self.sim.drop_held_item(),
+                            KeyCode::KeyR => self.sim.toggle_radio_menu(),
+                            KeyCode::KeyH => self.sim.relief_hotkey(),
+                            KeyCode::Digit1 | KeyCode::Digit2 | KeyCode::Digit3 | KeyCode::Digit4 | KeyCode::Digit5 => {
+                                let n = match code {
+                                    KeyCode::Digit1 => 1,
+                                    KeyCode::Digit2 => 2,
+                                    KeyCode::Digit3 => 3,
+                                    KeyCode::Digit4 => 4,
+                                    _ => 5,
+                                };
+                                self.sim.player_menu_key(n);
+                            }
                             KeyCode::KeyX => self.sim.stop_tracking(),
-                            KeyCode::KeyB => self.sim.toggle_drone(),
+                            KeyCode::KeyB if !self.sim.player.is_away() => self.sim.toggle_drone(),
                             KeyCode::KeyM => {
                                 let muted = self.audio.toggle_mute();
                                 let txt = if muted { "Radio audio muted (M)" } else { "Radio audio on (M)" };
@@ -606,13 +675,19 @@ impl ApplicationHandler for DesktopApp {
                             }
                             KeyCode::Tab => {
                                 if self.sim.state.mode != GameMode::Landing {
-                                    self.sim.tower.computer_open = !self.sim.tower.computer_open;
+                                    self.sim.try_open_computer();
                                 }
                             }
                             KeyCode::Escape => {
                                 if self.sim.state.mode == GameMode::Landing {
                                 } else if self.ui_state.pause_open {
                                     self.ui_state.pause_open = false;
+                                } else if self.sim.player.fids_open.is_some() {
+                                    self.sim.player.fids_open = None;
+                                } else if self.sim.player.radio_open {
+                                    self.sim.player.radio_open = false;
+                                } else if self.sim.player.ride.map(|r| r.phase == das_fluglotsen::sim::player::RidePhase::Menu).unwrap_or(false) {
+                                    self.sim.elevator_cancel();
                                 } else if self.sim.tower.computer_open {
                                     self.sim.tower.computer_open = false;
                                 } else if self.ui_state.globe_open {

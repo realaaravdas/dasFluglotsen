@@ -14,7 +14,7 @@ Usage: python3 tools/make_models.py
 import contextlib, json, math, os, struct, sys
 import numpy as np
 
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "models")
+OUT = os.environ.get("DFL_MODELS_OUT") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "models")
 
 # name -> (rgba, roughness, metallic, emissive rgb)
 MATS = {
@@ -350,6 +350,7 @@ class Model:
         "paint_car_a": ("paint_veh", 1.0), "paint_car_b": ("paint_veh", 1.0), "paint_car_c": ("paint_veh", 1.0), "paint_car_d": ("paint_veh", 1.0),
         "paint_car_e": ("paint_veh", 1.0), "paint_car_f": ("paint_veh", 1.0),
     }
+    PAINT_AIR_MATS = ("livery_tail", "livery_trim", "radome", "spinner_white")
     FUSELAGE_MATS = ("livery_body",)   # keep the engine's UVs (t, theta/2pi); fuselage atlas embedded when meta has len
 
     @staticmethod
@@ -378,20 +379,22 @@ class Model:
             offset += len(raw) + pad
             return len(views) - 1
 
-        def tex_index(fam, kind, data, mime):
-            key = (fam, kind)
-            if key not in tex_ids:
-                images.append({"bufferView": add_blob(data), "mimeType": mime, "name": "%s_%s" % (fam, kind)})
-                textures.append({"sampler": 0, "source": len(images) - 1, "name": "%s_%s" % (fam, kind)})
-                tex_ids[key] = len(textures) - 1
-            return tex_ids[key]
+        def tex_index(key, kind, data, mime):
+            # image names are global keys for the engine loader ("<key>_base|mr|normal"): identical names are decoded once
+            k = (key, kind)
+            if k not in tex_ids:
+                images.append({"bufferView": add_blob(data), "mimeType": mime, "name": "%s_%s" % (key, kind)})
+                textures.append({"sampler": 0, "source": len(images) - 1, "name": "%s_%s" % (key, kind)})
+                tex_ids[k] = len(textures) - 1
+            return tex_ids[k]
 
-        def tex_set(fam, **kw):
+        def tex_set(fam, key=None, **kw):
             import texgen
+            key = key or fam
             e = texgen.encoded(fam, **kw)
-            return dict(baseColorTexture={"index": tex_index(fam, "base", e["base"], "image/jpeg")},
-                        mr={"index": tex_index(fam, "mr", e["mr"], "image/jpeg")},
-                        normal={"index": tex_index(fam, "normal", e["normal"], "image/jpeg")})
+            return dict(baseColorTexture={"index": tex_index(key, "base", e["base"], e["base_mime"])},
+                        mr={"index": tex_index(key, "mr", e["mr"], e["mr_mime"])},
+                        normal={"index": tex_index(key, "normal", e["normal"], e["normal_mime"])})
         sets = [(self.name, None, self.prims)] + [(n, info, pr) for n, (info, pr) in self.groups.items()]
         for gname, info, prim_dict in sets:
             prims = []
@@ -415,7 +418,11 @@ class Model:
                     elif base == "tyre":
                         ts = tex_set("tyre")
                     elif base in self.FUSELAGE_MATS and is_air:
-                        ts = tex_set("fuselage", L=float(self.meta["len"]), pitch=4.2 if self.meta["len"] > 50 else 3.4, eng_t=0.40, seed=sum(map(ord, self.name)))
+                        ts = tex_set("fuselage", key="fuselage_" + self.name, L=float(self.meta["len"]), D=float(self.meta.get("fus_w", 3.5)),
+                                     seed=sum(map(ord, self.name)), cargo=bool(self.meta.get("cargo", False)),
+                                     win_y=float(self.meta.get("win_y", 0.30)), doors=tuple(self.meta.get("doors", ())), wing_t=float(self.meta.get("wing_t", 0.4)))
+                    elif base in self.PAINT_AIR_MATS and is_air:
+                        ts = tex_set("paint_air")
                     if ts:
                         mat["pbrMetallicRoughness"]["baseColorTexture"] = ts["baseColorTexture"]
                         mat["pbrMetallicRoughness"]["metallicRoughnessTexture"] = ts["mr"]

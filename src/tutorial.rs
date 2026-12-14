@@ -28,6 +28,12 @@ pub const STEPS: &[Step] = &[
         wait_computer_open: false,
     },
     Step {
+        title: "Leave the tower",
+        body: "The elevator in the cab takes you down to the terminal concourse or the apron, where you can walk (Shift to sprint, C to crouch, F for the flashlight) and drive the electric buggies (E to get in). Before you go, ask a colleague to cover the console [H]. The handheld radio [R] clears the longest-waiting aircraft. Leave without cover and aircraft keep waiting - whatever goes wrong is on you.",
+        hint: "Elevator  |  H ask cover  |  R radio  |  E interact",
+        wait_computer_open: false,
+    },
+    Step {
         title: "Find your traffic",
         body: "Floating tags sit over each aircraft. A tag with a coloured outline and a short status (WAIT TAXI, HOLD XING, REQ LAND...) is waiting on you; the 'waiting on you' card on the left lists them too. Click a tag to select that aircraft; the clearance bar at the bottom shows what you can do with it.",
         hint: "Click a tag  |  clearance bar",

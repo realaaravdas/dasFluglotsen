@@ -32,6 +32,8 @@ struct PostParams {
     shadow_tint: vec4<f32>,  // rgb, w = amount
     high_tint: vec4<f32>,    // rgb, w = amount
     screen: vec4<f32>,       // w, h, 1/w, 1/h
+    cctv: vec4<f32>,         // x = security-camera filter on, y = signal (0 = static), z = camera seed, w = indoor (1) / outdoor (0)
+    cctv2: vec4<f32>,        // x = glitch rate scale, y = rain on lens, z/w spare
 };
 @group(0) @binding(3) var<uniform> pp: PostParams;
 @group(0) @binding(4) var t_depth: texture_depth_2d;
@@ -745,8 +747,108 @@ fn ldr_at(p: vec2<i32>, o: vec2<i32>, dims: vec2<i32>) -> vec3<f32> {
     return textureLoad(t0, clamp(p + o, vec2<i32>(0), dims - vec2<i32>(1)), 0).rgb;
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// security-camera look (found-footage CCTV): barrel lens, green-teal mono grade, scanlines, line jitter, noise bars,
+// RGB split, occasional signal glitch, vignette and night-vision grain.  Text overlays are drawn by the UI.
+// ---------------------------------------------------------------------------------------------------------------
+fn cctv_final(in: PostOut) -> vec4<f32> {
+    let pix = in.clip_pos.xy;
+    let dims = pp.screen.xy;
+    var uv = pix * pp.screen.zw;
+    let t = pp.misc.x;
+    let night = pp.misc.y;
+    let seed = pp.cctv.z;
+    let aspect = dims.x / dims.y;
+
+    // --- no signal: tearing static
+    if (pp.cctv.y < 0.5) {
+        let row = floor(pix.y / 2.0);
+        let tt = floor(t * 24.0);
+        let tear = (hash12(vec2<f32>(row * 0.31, tt)) - 0.5) * step(0.93, hash12(vec2<f32>(row * 0.07, tt * 1.3)));
+        let q = vec2<f32>(pix.x + tear * 160.0, pix.y);
+        let n = hash12(floor(q / vec2<f32>(2.0, 1.0)) + vec2<f32>(tt * 17.0, 0.0));
+        let n2 = hash12(q * 0.5 + vec2<f32>(0.0, tt * 3.7));
+        var v = mix(n, n2, 0.35);
+        v = v * v * 0.95 + 0.04;
+        let roll = smoothstep(0.0, 0.02, abs(fract(uv.y * 0.9 - t * 0.35) - 0.5) - 0.46) ;
+        v = v * (0.75 + 0.25 * roll) * (0.86 + 0.14 * sin(pix.y * 2.1));
+        let vg = 1.0 - smoothstep(0.45, 1.2, length((uv - 0.5) * vec2<f32>(aspect, 1.0))) * 0.7;
+        return vec4<f32>(vec3<f32>(v * 0.72, v * 0.86, v * 0.78) * vg, 1.0);
+    }
+
+    // --- barrel distortion
+    var c = (uv - 0.5) * 2.0;
+    let rr = dot(c * vec2<f32>(0.62, 1.0), c * vec2<f32>(0.62, 1.0));
+    c = c * (1.0 + 0.085 * rr);
+    uv = c * 0.5 + 0.5;
+    var edge = 1.0;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { edge = 0.0; }
+    uv = clamp(uv, vec2<f32>(0.001), vec2<f32>(0.999));
+
+    // --- line jitter: constant micro wobble, rolling noise bar, and rare full glitch bursts
+    let line = floor(uv.y * dims.y * 0.5);
+    let frame = floor(t * 25.0);
+    var dx = sin(uv.y * 47.0 + t * 2.3 + seed) * 0.0005 + (hash12(vec2<f32>(line, frame)) - 0.5) * 0.0016;
+    let bar_y = fract(t * 0.045 + seed * 0.37);
+    let in_bar = smoothstep(0.0, 0.01, 0.055 - abs(uv.y - bar_y));
+    dx += in_bar * (hash12(vec2<f32>(line, frame + 9.0)) - 0.5) * 0.012;
+    // glitch burst: ~0.35 s once every ~11 s per camera
+    let gp = fract(t / (9.0 + seed * 1.7) + seed * 0.173);
+    let burst = (1.0 - smoothstep(0.0, 0.035, gp)) * pp.cctv2.x;
+    let band = floor(uv.y * 22.0);
+    let bh = hash12(vec2<f32>(band, floor(t * 18.0)));
+    dx += burst * step(0.55, bh) * (bh - 0.75) * 0.20;
+    uv.x = clamp(uv.x + dx, 0.001, 0.999);
+    let ca = 0.0011 + burst * 0.006 + 0.0012 * rr;
+    let cr = textureSampleLevel(t0, s_linear, vec2<f32>(uv.x + ca, uv.y), 0.0).r;
+    let cg = textureSampleLevel(t0, s_linear, uv, 0.0).g;
+    let cb = textureSampleLevel(t0, s_linear, vec2<f32>(uv.x - ca, uv.y), 0.0).b;
+    var col = vec3<f32>(cr, cg, cb);
+    // soft lens: blend a few neighbours
+    let px = pp.screen.zw * 1.4;
+    let soft = (textureSampleLevel(t0, s_linear, uv + vec2<f32>(px.x, 0.0), 0.0).rgb + textureSampleLevel(t0, s_linear, uv - vec2<f32>(px.x, 0.0), 0.0).rgb
+        + textureSampleLevel(t0, s_linear, uv + vec2<f32>(0.0, px.y), 0.0).rgb + textureSampleLevel(t0, s_linear, uv - vec2<f32>(0.0, px.y), 0.0).rgb) * 0.25;
+    col = mix(col, soft, 0.30);
+
+    // --- grade: mostly monochrome with a green-teal cast, lifted blacks, mild S-curve; night = amplified low light
+    var luma = dot(col, LUMA);
+    let gain = 1.0 + night * 0.65 * (1.0 - pp.cctv.w) + 0.5 * pp.cctv.w;
+    luma = clamp(luma * gain, 0.0, 1.0);
+    luma = pow(luma, 1.2);
+    luma = luma * luma * (3.0 - 2.0 * luma) * 0.35 + luma * 0.65;
+    var g = mix(vec3<f32>(luma), col * gain, 0.20);
+    g = g * vec3<f32>(0.70, 1.0, 0.80) + vec3<f32>(0.010, 0.030, 0.022);
+    // blown highlights bloom toward white-green
+
+    // --- scanlines + fine pixel mask
+    let sl = 0.88 + 0.12 * sin(pix.y * 2.094);
+    let sl2 = 0.97 + 0.03 * sin(pix.x * 2.5);
+    g *= sl * sl2;
+    // slow rolling brightness band
+    g *= 1.0 + 0.045 * sin(uv.y * 9.0 - t * 1.6);
+    // bright noise bar (head-switching)
+    g += vec3<f32>(0.05, 0.07, 0.06) * in_bar * hash12(vec2<f32>(floor(pix.x * 0.5), frame));
+
+    // --- grain: stronger in the dark / at night, plus glitch speckle
+    let n1 = hash12(pix + vec2<f32>(frame * 13.7, frame * 5.1));
+    let n2 = hash12(pix * 0.5 + vec2<f32>(frame * 3.3, frame * 9.9));
+    let grain = (n1 + n2 - 1.0) * (0.055 + 0.075 * night + burst * 0.25) * (1.0 - luma * 0.55);
+    g += vec3<f32>(grain * 0.8, grain, grain * 0.85);
+    g = mix(g, vec3<f32>(n1 * 0.9, n1, n1 * 0.9), burst * step(0.5, bh) * 0.6);
+
+    // --- vignette and soft corners
+    let v = length((in.clip_pos.xy * pp.screen.zw - 0.5) * vec2<f32>(aspect * 0.78, 1.0));
+    g *= 1.0 - smoothstep(0.30, 0.95, v) * 0.78;
+    g *= edge;
+    let dither = (ign(pix) - 0.5) / 255.0;
+    return vec4<f32>(clamp(g + vec3<f32>(dither), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+}
+
 @fragment
 fn fs_final(in: PostOut) -> @location(0) vec4<f32> {
+    if (pp.cctv.x > 0.5) {
+        return cctv_final(in);
+    }
     let p = vec2<i32>(in.clip_pos.xy);
     let dims = vec2<i32>(textureDimensions(t0));
     let e = ldr_at(p, vec2<i32>(0, 0), dims);

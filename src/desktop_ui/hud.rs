@@ -42,7 +42,7 @@ pub fn menubar(
                 ui.add_space(10.0);
                 let pc = if snap.computer_open { Kind::Primary } else { Kind::Ghost };
                 if btn(ui, "ATC Computer  [Tab]", pc).clicked() {
-                    sim.tower.computer_open = !sim.tower.computer_open;
+                    sim.try_open_computer();
                 }
                 let gl = if st.globe_open { "Close globe" } else { "Globe" };
                 if btn(ui, gl, Kind::Ghost).clicked() {

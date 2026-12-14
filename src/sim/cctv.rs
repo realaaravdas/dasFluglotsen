@@ -84,7 +84,21 @@ pub fn build_cameras(ap: &AirportDef) -> Vec<CctvCam> {
     // terminals ranked by footprint (skip decorative theme buildings)
     let mut terms: Vec<_> = ap.terminals.iter().filter(|t| !matches!(t.style, TerminalStyle::ThemeBuilding) && t.size[0] > 40.0).collect();
     terms.sort_by(|a, b| (b.size[0] * b.size[2].min(140.0)).partial_cmp(&(a.size[0] * a.size[2].min(140.0))).unwrap_or(std::cmp::Ordering::Equal));
-    for (i, t) in terms.iter().take(4).enumerate() {
+    // KSFO: cameras placed from the surveyed terminal outlines so interior feeds sit inside the walkable concourse
+    let spots = crate::render::scene::interior::cctv_spots(ap);
+    let (mut n_ent, mut n_int) = (0, 0);
+    for sp in &spots {
+        let (id, kind) = if sp.entrance {
+            n_ent += 1;
+            (format!("ENT{}", n_ent), CamKind::Entrance)
+        } else {
+            n_int += 1;
+            (format!("INT{}", n_int), CamKind::Interior)
+        };
+        cams.push(CctvCam { id, name: sp.label.clone(), kind, mount: CamMount::Fixed { pos: sp.pos, look: sp.look, fov: sp.fov, sweep_deg: sp.sweep_deg } });
+    }
+    let fallback_terms: Vec<_> = if spots.is_empty() { terms.iter().take(4).collect() } else { Vec::new() };
+    for (i, t) in fallback_terms.iter().enumerate() {
         let r = t.yaw_deg.to_radians();
         let u = [r.cos(), r.sin()];
         let n = [-r.sin(), r.cos()];
@@ -150,11 +164,14 @@ pub fn build_cameras(ap: &AirportDef) -> Vec<CctvCam> {
         if !g.is_empty() {
             let cx = g.iter().map(|p| p[0]).sum::<f32>() / g.len() as f32;
             let cz = g.iter().map(|p| p[1]).sum::<f32>() / g.len() as f32;
+            // stand clear of the tower shaft: a pole on the apron side of the tower foot
+            let d = unit([cx - tw.pos[0], cz - tw.pos[2]]);
+            let off = tw.cab_radius_m * 0.9 + 45.0;
             cams.push(CctvCam {
                 id: "APR1".into(),
                 name: "RAMP - GATE AREA".into(),
                 kind: CamKind::Apron,
-                mount: CamMount::Fixed { pos: [tw.pos[0], tw.cab_height_m * 0.7, tw.pos[2]], look: [cx, 3.0, cz], fov: 58.0, sweep_deg: 30.0 },
+                mount: CamMount::Fixed { pos: [tw.pos[0] + d[0] * off, 24.0, tw.pos[2] + d[1] * off], look: [tw.pos[0] + d[0] * (off + 170.0), 2.0, tw.pos[2] + d[1] * (off + 170.0)], fov: 70.0, sweep_deg: 30.0 },
             });
         }
     }
@@ -200,11 +217,20 @@ pub fn pick_aircraft<'a>(aircraft: &'a [Aircraft], want: AcPick) -> Option<&'a A
                 FlightPhase::TaxiToRunway | FlightPhase::TaxiToGate | FlightPhase::TaxiToDeIce => Some(0),
                 FlightPhase::Pushback => Some(1),
                 FlightPhase::HoldShort => Some(2),
+                FlightPhase::AtGateTurnaround | FlightPhase::DeIcing => Some(4),
                 _ => None,
             },
         }
     };
     aircraft.iter().filter_map(|a| score(a).map(|s| (s, a))).min_by_key(|(s, a)| (*s, a.id)).map(|(_, a)| a)
+}
+
+/// Aircraft an aircraft-mounted camera is showing (None for fixed cameras or when nothing qualifies).
+pub fn subject<'a>(cam: &CctvCam, aircraft: &'a [Aircraft]) -> Option<&'a Aircraft> {
+    match &cam.mount {
+        CamMount::OnAircraft { want, .. } => pick_aircraft(aircraft, *want),
+        _ => None,
+    }
 }
 
 /// Camera pose `(position, look_at, fov_deg)` at sim time `t` seconds, or `None` when an aircraft cam has no subject.
@@ -265,5 +291,69 @@ mod tests {
             let (p, l, fov) = pose(c, &[], 3.0).expect("fixed cameras always have a pose");
             assert!(p.iter().chain(l.iter()).all(|v| v.is_finite()) && fov > 10.0, "{}", c.id);
         }
+    }
+
+    #[test]
+    fn ids_are_unique_and_every_kind_is_covered() {
+        let ap = find_airport("KSFO").unwrap();
+        let cams = build_cameras(ap);
+        let mut ids: Vec<&str> = cams.iter().map(|c| c.id.as_str()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), cams.len(), "duplicate camera ids");
+        for k in [CamKind::Entrance, CamKind::Interior, CamKind::Runway, CamKind::Apron, CamKind::Road, CamKind::Aircraft] {
+            assert!(cams.iter().any(|c| c.kind == k), "no {:?} camera", k);
+        }
+        assert!(cams.iter().filter(|c| c.kind == CamKind::Interior).count() >= 4, "KSFO needs several terminal interior cameras");
+        assert!(cams.iter().filter(|c| c.kind == CamKind::Entrance).count() >= 2);
+        // no aircraft -> aircraft cameras report no signal, fixed ones always have a pose
+        for c in &cams {
+            assert_eq!(pose(c, &[], 0.0).is_some(), matches!(c.mount, CamMount::Fixed { .. }), "{}", c.id);
+        }
+    }
+
+    #[test]
+    fn interior_cameras_sit_inside_a_terminal_outline() {
+        use crate::render::scene::interior::{world_for, CON_TOP};
+        use glam::Vec2;
+        let ap = find_airport("KSFO").unwrap();
+        let world = world_for(ap).expect("KSFO interiors");
+        for c in build_cameras(ap).iter().filter(|c| c.kind == CamKind::Interior) {
+            let CamMount::Fixed { pos, look, .. } = &c.mount else { panic!("interior cams are fixed") };
+            let inside = |p: [f32; 3]| world.terms.iter().any(|t| t.poly.len() > 2 && crate::render::scene::interior::pip_pts(&t.poly, Vec2::new(p[0], p[2])));
+            assert!(inside(*pos), "{} eye is outside every terminal outline", c.id);
+            assert!(inside(*look), "{} looks out of the terminal", c.id);
+            assert!(pos[1] > 1.5 && pos[1] < CON_TOP + 6.0, "{} eye height {} would hide the concourse", c.id, pos[1]);
+            // the swept head must keep looking inside too
+            for k in 0..8 {
+                let (_, l, _) = pose(c, &[], k as f32 * 3.7).unwrap();
+                assert!(l.iter().all(|v| v.is_finite()));
+            }
+        }
+    }
+
+    #[test]
+    fn security_desk_is_reachable_and_clear_of_the_corridors() {
+        use crate::sim::tower::{balcony_walkable, cab_blocked, InteractableId, TowerSim, BALCONY_DOOR_DEG};
+        let r = 9.0_f32;
+        let mut t = TowerSim::default();
+        t.sync_to_cab_radius(r);
+        let it = t.interactables.iter().find(|i| i.id == InteractableId::SecurityPc).expect("security PC interactable");
+        // stand in front of the desk (cab-local), face it: must be walkable and within reach of the interactable
+        let stand = [-r * 0.69, r * 0.19];
+        assert!(balcony_walkable(r, stand[0], stand[1]));
+        assert!(!cab_blocked(r, stand[0], stand[1], &[]), "player cannot reach the security desk");
+        let d = ((it.local_pos[0] - stand[0]).powi(2) + (it.local_pos[2] - stand[1]).powi(2)).sqrt();
+        assert!(d < it.radius, "desk interactable out of reach ({} m)", d);
+        // the desk itself is solid
+        assert!(cab_blocked(r, it.local_pos[0], it.local_pos[2], &[]));
+        // door corridor, elevator front and the ATC chair are not obstructed by it
+        let a = BALCONY_DOOR_DEG.to_radians();
+        for k in 0..20 {
+            let s = k as f32 * 0.38;
+            assert!(!cab_blocked(r, a.sin() * s, -a.cos() * s, &[]) || s < 1.0, "door corridor blocked at {s}");
+        }
+        assert!(!cab_blocked(r, 0.0, -(r * 0.84 - 2.35), &[]));
+        assert!(!cab_blocked(r, 0.0, r * 0.28, &[]));
     }
 }

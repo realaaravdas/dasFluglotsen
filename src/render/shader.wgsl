@@ -11,6 +11,8 @@ struct Uniforms {
     cab_light_pos: vec4<f32>,     // xyz = tower cab practical light pos, w = radius
     geo_params: vec4<f32>,        // x = land-cover half extent (0 = none), y = sea level y, z = real-world airport flag
     cab_params: vec4<f32>,        // x = camera_sheltered (1 inside the cab glass line, 0 on the balcony / outside), y = glass-line radius, z = cab floor y, w = cab roof y
+    flash_pos: vec4<f32>,         // handheld flashlight: xyz = source, w = intensity (0 = off)
+    flash_dir: vec4<f32>,         // xyz = beam direction, w = cos(outer cone)
 };
 
 @group(0) @binding(0)
@@ -27,6 +29,15 @@ var s_shadow: sampler_comparison;
 var t_pbr: texture_2d_array<f32>;
 @group(0) @binding(6)
 var t_landcover: texture_2d<f32>;
+// GLB-embedded model textures: tile families (base sRGB / packed normal.xy, rough/0.8, metal) and per-aircraft fuselage maps
+@group(0) @binding(7)
+var t_mt_base: texture_2d_array<f32>;
+@group(0) @binding(8)
+var t_mt_nrm: texture_2d_array<f32>;
+@group(0) @binding(9)
+var t_mf_base: texture_2d_array<f32>;
+@group(0) @binding(10)
+var t_mf_nrm: texture_2d_array<f32>;
 
 // Standing-water coverage of the current fragment (set by the pavement / ground shaders, read by the PBR stage)
 var<private> g_puddle: f32 = 0.0;
@@ -825,6 +836,8 @@ struct WorldOut {
     @location(5) material_params: vec4<f32>,
     @location(6) tex_params: vec4<f32>,
     @location(7) model_dim: vec2<f32>,
+    @location(8) obj_pos: vec3<f32>,
+    @location(9) obj_n: vec3<f32>,
 };
 
 @vertex
@@ -848,6 +861,8 @@ fn vs_world(v: VertexIn, inst: InstanceIn) -> WorldOut {
     out.tex_params = inst.tex_params;
     // exact box dimensions (x width, z length) for scaled unit boxes: stable pavement coordinates (derivative-based ones jitter far away)
     out.model_dim = vec2<f32>(length(inst.model_0.xyz), length(inst.model_2.xyz));
+    out.obj_pos = v.pos;
+    out.obj_n = v.normal;
     return out;
 }
 
@@ -891,6 +906,18 @@ fn perturb_normal(base_n: vec3<f32>, view_vec: vec3<f32>, uv: vec2<f32>, map_xy:
     let dp2 = dpdy(-view_vec);
     let duv1 = dpdx(uv);
     let duv2 = dpdy(uv);
+    let dp2perp = cross(dp2, base_n);
+    let dp1perp = cross(base_n, dp1);
+    let t_dir = dp2perp * duv1.x + dp1perp * duv2.x;
+    let b_dir = dp2perp * duv1.y + dp1perp * duv2.y;
+    let invmax = inverseSqrt(max(dot(t_dir, t_dir), dot(b_dir, b_dir)) + 1e-8);
+    let tbn = mat3x3<f32>(t_dir * invmax, b_dir * invmax, base_n);
+    return normalize(tbn * tn);
+}
+
+// Same cotangent frame, but from derivatives taken earlier in uniform control flow (usable inside branches)
+fn perturb_normal_d(base_n: vec3<f32>, dp1: vec3<f32>, dp2: vec3<f32>, duv1: vec2<f32>, duv2: vec2<f32>, map_xy: vec2<f32>, str_val: f32) -> vec3<f32> {
+    let tn = vec3<f32>(map_xy.x * str_val, map_xy.y * str_val, 1.0);
     let dp2perp = cross(dp2, base_n);
     let dp1perp = cross(base_n, dp1);
     let t_dir = dp2perp * duv1.x + dp1perp * duv2.x;
@@ -1157,13 +1184,26 @@ fn shade_ground(wp: vec3<f32>, dist: f32, base: vec3<f32>, n_in: vec3<f32>, wet:
         relief_amp = 0.7;
     } else {
         // Airfield mowed grass with ride-on-mower stripes
-        let stripe = 0.5 + 0.5 * sin(dot(p, vec2<f32>(0.9, 0.43)) * 0.42);
-        let mowed = vec3<f32>(0.31, 0.405, 0.185) * (0.90 + 0.17 * smoothstep(0.35, 0.65, stripe));
-        var airfield = mix(mowed, vec3<f32>(0.40, 0.43, 0.20), macro_n * 0.8);
-        // sun-cured straw patches and tawny hillside grass (strong where the ground rises towards the hills)
-        let dry_n = smoothstep(0.52, 0.80, vfbm(p * 0.0062 + vec2<f32>(9.0, 4.0)) + smoothstep(15.0, 140.0, wp.y) * 0.35);
-        airfield = mix(airfield, vec3<f32>(0.56, 0.50, 0.27) * (0.85 + 0.3 * meso_n), dry_n * 0.65);
-        airfield *= 0.92 + meso_n * 0.18 + micro_n * 0.06;
+        // Real airfield turf is not lime and not uniform: olive and straw tones in drifting patches (drainage, soil, last
+        // mow), lusher dark green in the damp lows by the bay, and faint mower passes whose heading wanders by region.
+        let sdir = vn(p * 0.0035 + vec2<f32>(2.0, 5.0)) * 3.14159;
+        let stripe = 0.5 + 0.5 * sin(dot(p, vec2<f32>(cos(sdir), sin(sdir))) * 0.36 + vn(p * 0.02) * 1.6);
+        let stripe_amt = 0.055 * (1.0 - smoothstep(120.0, 800.0, dist));
+        let pa = vfbm(p * 0.017 + vec2<f32>(3.0, 7.0));
+        let pb = vfbm(p * 0.071 + vec2<f32>(11.0, 2.0));
+        let pc = vn(p * 0.29 + vec2<f32>(5.0, 1.0));
+        let low = 1.0 - smoothstep(1.5, 9.0, wp.y);
+        let lush_c = vec3<f32>(0.205, 0.290, 0.100);
+        let mid_c = vec3<f32>(0.310, 0.365, 0.150);
+        let olive_c = vec3<f32>(0.440, 0.420, 0.210);
+        let straw_c = vec3<f32>(0.620, 0.550, 0.320);
+        var airfield = mix(lush_c, mid_c, smoothstep(0.28, 0.55, pa + low * 0.0));
+        airfield = mix(airfield, olive_c, smoothstep(0.48, 0.74, pa * 0.65 + pb * 0.55));
+        let dry_n = smoothstep(0.55, 0.82, vfbm(p * 0.0062 + vec2<f32>(9.0, 4.0)) + smoothstep(15.0, 140.0, wp.y) * 0.35);
+        airfield = mix(airfield, straw_c * (0.85 + 0.3 * meso_n), dry_n * 0.60);
+        airfield = mix(airfield, lush_c * 1.05, low * 0.30);
+        airfield *= (0.78 + 0.46 * pb) * (0.92 + 0.16 * pc) * (1.0 - stripe_amt + 2.0 * stripe_amt * stripe);
+        airfield *= 0.94 + meso_n * 0.12 + micro_n * 0.06;
 
         // Farmland: 6 crop families with row structure
         var f_col = vec3<f32>(0.19, 0.31, 0.11);
@@ -1249,17 +1289,25 @@ fn shade_ground(wp: vec3<f32>, dist: f32, base: vec3<f32>, n_in: vec3<f32>, wet:
     let veg_ok = select(1.0, 0.0, is_desert || is_snow) * (1.0 - rock_mask);
     let fb1 = dfade(0.03);
     let fb2 = dfade(0.10);
-    let blade = vn(p * 41.0) * 0.40 + vn(p * 15.0 + vec2<f32>(3.0, 1.0)) * 0.35 + vn(p * 5.3 + vec2<f32>(7.0, 2.0)) * 0.25;
-    col *= mix(1.0, 0.50 + 1.0 * blade, 0.85 * fb1 * veg_ok);
+    // blades lean in tuft-sized groups: sample the speckle in a locally rotated frame, stretched along the blade
+    let lean = vn(p * 0.9 + vec2<f32>(2.0, 8.0)) * 6.2831;
+    let lc_ = cos(lean);
+    let ls_ = sin(lean);
+    let bq = vec2<f32>(p.x * lc_ - p.y * ls_, p.x * ls_ + p.y * lc_);
+    let blade = vn(bq * vec2<f32>(70.0, 13.0)) * 0.40 + vn(bq * vec2<f32>(26.0, 6.0) + vec2<f32>(3.0, 1.0)) * 0.35 + vn(p * 5.3 + vec2<f32>(7.0, 2.0)) * 0.25;
+    col *= mix(1.0, 0.58 + 0.85 * blade, 0.80 * fb1 * veg_ok);
     col *= mix(1.0, 0.80 + 0.40 * vn(p * 2.2), 0.8 * fb2 * veg_ok);
     // tuft clumps and patches at 0.5-8 m keep the mid-distance sward from going smooth
     let tuft_m = vn(p * 0.9 + vec2<f32>(4.0, 2.0)) * 0.55 + vn(p * 0.31 + vec2<f32>(1.0, 9.0)) * 0.45;
     col *= mix(1.0, 0.78 + 0.46 * tuft_m, 0.85 * dfade(0.5) * veg_ok);
     col = mix(col, col * vec3<f32>(1.18, 1.08, 0.78), smoothstep(0.62, 0.9, vn(p * 0.12 + vec2<f32>(6.0, 6.0))) * 0.5 * veg_ok);
     // dead blades, bare soil flecks and clover / weed speckle
-    let sp = vh(floor(p * 9.0));
-    col = mix(col, vec3<f32>(0.46, 0.38, 0.24), step(0.965, sp) * 0.7 * fb1 * veg_ok);
-    col = mix(col, vec3<f32>(0.62, 0.60, 0.30), step(sp, 0.025) * 0.8 * fb1 * veg_ok);
+    let fcell = floor(p * 7.0);
+    let sp = vh(fcell);
+    let floc = fract(p * 7.0) - vec2<f32>(0.5) - (hash22(fcell + vec2<f32>(3.0, 1.0)) - vec2<f32>(0.5)) * 0.5;
+    let fmask = smoothstep(0.30, 0.08, length(floc * vec2<f32>(1.0, 1.6)));
+    col = mix(col, vec3<f32>(0.46, 0.38, 0.24), step(0.965, sp) * fmask * 0.55 * fb1 * veg_ok);
+    col = mix(col, vec3<f32>(0.62, 0.60, 0.30), step(sp, 0.025) * fmask * 0.6 * fb1 * veg_ok);
     g_veg = veg_ok * 0.85;
 
     // Normal from analytic-finite-difference relief (grass tufts, furrows, canopy bumps)
@@ -1666,7 +1714,9 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     let h = normalize(l + v);
 
     let layer_idx = clamp(i32(in.tex_params.x + 0.5), 0, 17);
-    let tiled_uv = in.uv * in.tex_params.yz;
+    // negative tex_params.y marks an authored-model part: its GLB texture id is -(y + 1), z = metres per object-space repeat
+    let is_mt = in.tex_params.y < -0.5;
+    let tiled_uv = select(in.uv * in.tex_params.yz, in.uv, is_mt);
     var tex_sample = textureSample(t_albedo, s_albedo, tiled_uv, layer_idx);
     var pbr_sample = textureSample(t_pbr, s_albedo, tiled_uv, layer_idx);
     let tex_blend = clamp(in.tex_params.w, 0.0, 1.0);
@@ -1674,6 +1724,8 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     // rescaled lookup is blended in by large-scale noise so the repeat of the bitmap never reads at any distance.
     let uv_dx = dpdx(tiled_uv);
     let uv_dy = dpdy(tiled_uv);
+    let mt_dx = dpdx(in.obj_pos);
+    let mt_dy = dpdy(in.obj_pos);
     if (layer_idx == 0 || layer_idx == 1 || layer_idx == 2 || layer_idx == 9) && tex_blend > 0.2 && dist < 900.0 {
         let ang = 1.13;
         let uv2 = rot2(tiled_uv, ang) * 0.87 + vec2<f32>(0.37, 0.71);
@@ -1775,7 +1827,10 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     }
 
     if layer_idx >= 11 && layer_idx <= 15 && tex_blend > 0.2 {
-        let m = tex_sample.rgb;
+        // bilinear magnification rounds the stripe edges of the mask: re-sharpen them close up (fades out with distance so thin
+        // stripes survive mip-mapping)
+        let m0 = tex_sample.rgb;
+        let m = mix(m0, smoothstep(vec3<f32>(0.42), vec3<f32>(0.58), m0), 1.0 - smoothstep(40.0, 160.0, dist));
         var c = vec3<f32>(0.93, 0.94, 0.95);
         let body = in.base_color_alpha.rgb;
         let sec = in.emissive_rgb_str.rgb;
@@ -1813,6 +1868,42 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     if layer_idx == 8 && tex_blend > 0.2 {
         emissive += tex_sample.rgb * (0.85 + tex_sample.a * 1.05);
         rough = 0.05;
+    }
+
+    // Authored-model PBR maps from the GLB: colour modulation (dirt, panel seams, wear), roughness / metal modulation and
+    // a tangent-space normal map.  Tile families are projected in object space along the dominant normal axis, the
+    // per-aircraft fuselage atlas uses the mesh UVs (t along the fuselage, angle around it).
+    if is_mt && unlit < 0.5 {
+        let mid = i32(-in.tex_params.y - 0.5);
+        var mb = vec4<f32>(1.0);
+        var mp = vec4<f32>(0.5, 0.5, 0.8, 1.0);
+        var muv = in.uv;
+        var mdx = uv_dx;
+        var mdy = uv_dy;
+        if mid >= 32 {
+            mb = textureSampleGrad(t_mf_base, s_albedo, in.uv, mid - 32, uv_dx, uv_dy);
+            mp = textureSampleGrad(t_mf_nrm, s_albedo, in.uv, mid - 32, uv_dx, uv_dy);
+        } else {
+            if in.tex_params.z > 0.0 {
+                let an = abs(in.obj_n);
+                let sc = 1.0 / in.tex_params.z;
+                if an.x >= an.y && an.x >= an.z {
+                    muv = in.obj_pos.zy * sc; mdx = mt_dx.zy * sc; mdy = mt_dy.zy * sc;
+                } else if an.y >= an.z {
+                    muv = in.obj_pos.xz * sc; mdx = mt_dx.xz * sc; mdy = mt_dy.xz * sc;
+                } else {
+                    muv = in.obj_pos.xy * sc; mdx = mt_dx.xy * sc; mdy = mt_dy.xy * sc;
+                }
+            }
+            mb = textureSampleGrad(t_mt_base, s_albedo, muv, mid, mdx, mdy);
+            mp = textureSampleGrad(t_mt_nrm, s_albedo, muv, mid, mdx, mdy);
+        }
+        // base colour is sampled linear (sRGB texture); the colour path here works on display-referred values (decoded at the end)
+        albedo *= pow(max(mb.rgb, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.15));
+        rough = clamp(rough * mp.b * 1.25, 0.04, 0.98);
+        metal = clamp(metal * mp.a, 0.0, 1.0);
+        let mk = 1.0 - smoothstep(120.0, 700.0, dist);
+        n = perturb_normal_d(n, dp1, dp2, mdx, mdy, mp.xy * 2.0 - vec2<f32>(1.0), mk);
     }
 
     // World-space procedural materials: weathered pavement (pmode 1), land-cover terrain (pmode 2), ocean (pmode 4)
@@ -2520,6 +2611,23 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
             // Layer C: Warm Amber Under-Sill Perimeter Wash near floor
             let low_wash = smoothstep(1.2, 0.0, max(cab_h, 0.0)) * att * total_ao;
             cab_diff += vec3<f32>(1.1, 0.68, 0.30) * low_wash * 0.22;
+        }
+
+        // handheld flashlight: warm-white spot with a soft cone edge and distance falloff
+        if u.flash_pos.w > 0.001 {
+            let fv = u.flash_pos.xyz - in.world_pos;
+            let fd = length(fv);
+            if fd < 38.0 {
+                let fl = fv / max(fd, 0.001);
+                let cosang = dot(-fl, u.flash_dir.xyz);
+                let cone = smoothstep(u.flash_dir.w, mix(u.flash_dir.w, 1.0, 0.45), cosang);
+                let fatt = cone * u.flash_pos.w * (1.0 - smoothstep(10.0, 38.0, fd)) / (1.0 + 0.09 * fd * fd);
+                let fndl = max(dot(n, fl), 0.0);
+                let fcol = vec3<f32>(1.0, 0.90, 0.72) * fatt * 6.5;
+                let fh = normalize(fl + v);
+                cab_diff += fcol * (fndl * 0.9 + 0.08 * cone);
+                cab_spec += fcol * ggx_spec(max(dot(n, fh), 0.0), ndotv, max(fndl, 0.001), rough, f0) * fndl * 0.6;
+            }
         }
 
         // vegetation back-lighting (light scattered through leaves / blades) and grazing sheen

@@ -12,7 +12,7 @@ public class DasFluglotsen : ModuleRules
 		{
 			"Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput",
 			"Json", "JsonUtilities", "UMG", "Slate", "SlateCore",
-			"ProceduralMeshComponent", "ImageWrapper"
+			"ProceduralMeshComponent", "ImageWrapper", "ApplicationCore"
 		});
 	}
 }

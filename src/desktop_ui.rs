@@ -20,6 +20,7 @@ use theme::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LandingTab {
+    NewGame,
     Story,
     Freeform,
     Load,
@@ -77,6 +78,10 @@ pub struct DesktopUiState {
     pub requests: Vec<UiReq>,
     pub want_computer: bool,
     pub hud_actions_open: bool,
+    /// player chose "Exit to desktop" (the window loop saves and quits)
+    pub quit_requested: bool,
+    /// two-step confirmation for wiping the career
+    pub confirm_new_game: bool,
     /// security-camera viewer (selected channel / layout)
     pub cctv: cctv::CctvUi,
 }
@@ -109,6 +114,8 @@ impl Default for DesktopUiState {
             requests: Vec::new(),
             want_computer: false,
             hud_actions_open: true,
+            quit_requested: false,
+            confirm_new_game: false,
             cctv: cctv::CctvUi::default(),
         }
     }
@@ -471,8 +478,10 @@ fn draw_landing_window(
             let (r, _) = ui.allocate_exact_size(Vec2::new(330.0, 3.0), egui::Sense::hover());
             ui.painter().rect_filled(egui::Rect::from_min_size(r.min, Vec2::new(96.0, 3.0)), 0.0, AMBER);
             ui.add_space(22.0);
+            let has_progress = sim.state.profile.story_chapter > 1 || sim.state.profile.story_completed || sim.state.profile.xp > 0;
             for (tab, title, sub) in [
-                (LandingTab::Story, "Career Story", "Seven chapters, Lapland to Atlanta"),
+                (LandingTab::NewGame, "New Game", "Start a fresh career from chapter 1"),
+                (LandingTab::Story, if has_progress { "Continue Career" } else { "Career Story" }, "Seven chapters, Lapland to Atlanta"),
                 (LandingTab::Freeform, "Free Shift", "Pick any airport on the globe"),
                 (LandingTab::Load, "Load Game", "Resume a save or import a code"),
             ] {
@@ -483,12 +492,16 @@ fn draw_landing_window(
                 }
                 if menu_item(ui, title, sub, ui_state.landing_tab == tab).clicked() {
                     ui_state.landing_tab = tab;
+                    ui_state.confirm_new_game = false;
                 }
+            }
+            if menu_item(ui, "Exit to Desktop", "Save and quit", false).clicked() {
+                ui_state.quit_requested = true;
             }
         });
 
     // difficulty column (story + free shift)
-    if matches!(ui_state.landing_tab, LandingTab::Story | LandingTab::Freeform) {
+    if matches!(ui_state.landing_tab, LandingTab::NewGame | LandingTab::Story | LandingTab::Freeform) {
         egui::Area::new(egui::Id::new("menu_difficulty"))
             .anchor(egui::Align2::LEFT_CENTER, Vec2::new(940.0, -30.0))
             .order(egui::Order::Foreground)
@@ -521,6 +534,7 @@ fn draw_landing_window(
                     ui.set_width(450.0);
                     ui.set_min_height(430.0);
                     let heading = match ui_state.landing_tab {
+                        LandingTab::NewGame => "NEW GAME",
                         LandingTab::Story => "CAREER STORY",
                         LandingTab::Freeform => "FREE SHIFT",
                         LandingTab::Load => "LOAD GAME",
@@ -528,6 +542,33 @@ fn draw_landing_window(
                     ui.label(RichText::new(tracked(heading)).color(AMBER).size(13.0).strong());
                     ui.add_space(8.0);
                     match ui_state.landing_tab {
+                        LandingTab::NewGame => {
+                            ui.label(RichText::new("A new career").color(Color32::WHITE).strong().size(17.0));
+                            ui.add_space(4.0);
+                            ui.label(RichText::new("You start as a trainee at your first tower. Pick a difficulty on the right, then begin. A short guided intro plays, and the first aircraft will call you within seconds. Press Tab to open the ATC computer and answer them.").color(TEXT_MUTE).size(13.0));
+                            ui.add_space(10.0);
+                            let progress = sim.state.profile.story_chapter > 1 || sim.state.profile.story_completed || sim.state.profile.xp > 0;
+                            if progress && !ui_state.confirm_new_game {
+                                ui.label(RichText::new("You have an existing career. Starting a new game erases that progress (the file is overwritten at the next autosave).").color(AMBER_SOFT).size(12.5));
+                                ui.add_space(8.0);
+                            }
+                            ui.add_space(8.0);
+                            let label = if progress && !ui_state.confirm_new_game { "Start new game..." } else if progress { "Yes, erase and start over" } else { "Start new game" };
+                            ui.horizontal(|ui| {
+                                if ui.add_sized([260.0, 44.0], cta(label)).clicked() {
+                                    if progress && !ui_state.confirm_new_game {
+                                        ui_state.confirm_new_game = true;
+                                    } else {
+                                        ui_state.confirm_new_game = false;
+                                        sim.new_game();
+                                        ui_state.tutorial = Some(0);
+                                    }
+                                }
+                                if ui_state.confirm_new_game && btn(ui, "Cancel", Kind::Ghost).clicked() {
+                                    ui_state.confirm_new_game = false;
+                                }
+                            });
+                        }
                         LandingTab::Story => {
                             ui.label(RichText::new("Seven chapters, one career").color(Color32::WHITE).strong().size(17.0));
                             ui.add_space(4.0);
@@ -535,7 +576,9 @@ fn draw_landing_window(
                             ui.add_space(10.0);
                             ui.label(RichText::new("On the ground you pick the taxiways yourself on the radar: click the highlighted taxiway nodes, check the readout, and issue the route. Raise the difficulty to take away the automatic help.").color(TEXT_MUTE).size(13.0));
                             ui.add_space(16.0);
-                            if ui.add_sized([220.0, 44.0], cta("Start story")).clicked() {
+                            let ch = sim.state.profile.story_chapter;
+                            let label = if ch > 1 { format!("Continue: chapter {ch}") } else { "Start story".to_string() };
+                            if ui.add_sized([260.0, 44.0], cta(&label)).clicked() {
                                 sim.start_story();
                             }
                         }

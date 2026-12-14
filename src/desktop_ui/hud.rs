@@ -511,6 +511,9 @@ pub fn pause_panel(
                     st.tutorial = Some(0);
                     st.pause_open = false;
                 }
+                if btn(ui, "Exit to desktop", Kind::Danger).clicked() {
+                    st.quit_requested = true;
+                }
                 if btn(ui, "Save and exit to menu", Kind::Danger).clicked() {
                     let _ = save_disk_fn(sim);
                     st.pause_open = false;

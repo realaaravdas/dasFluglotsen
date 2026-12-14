@@ -315,6 +315,16 @@ impl DesktopApp {
             save_settings(&self.sim, &self.ui_state, &self.save_path);
         }
         self.was_paused = self.ui_state.pause_open;
+        if self.ui_state.quit_requested {
+            if !self.smoke_test {
+                if self.sim.state.mode != GameMode::Landing {
+                    let _ = save_to_disk(&self.sim, &self.save_path);
+                }
+                save_settings(&self.sim, &self.ui_state, &self.save_path);
+            }
+            event_loop.exit();
+            return;
+        }
         if toggle_fs {
             let fs = if window.fullscreen().is_some() {
                 None

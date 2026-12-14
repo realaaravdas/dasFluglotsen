@@ -322,6 +322,27 @@ impl Simulation {
         self.spawn_timer_s = 6.0;
     }
 
+    /// Wipe the career (profile, story progress, log, stats) and begin chapter 1 with the entry cinematic.
+    /// Difficulty is a setting, not progress, so it is kept.
+    pub fn new_game(&mut self) {
+        let diff = self.state.difficulty;
+        let swear = self.state.profile.swearing_enabled;
+        self.state = GameState::default();
+        self.state.difficulty = diff;
+        self.state.profile.swearing_enabled = swear;
+        self.state.chat_engine.swearing_enabled = swear;
+        self.relief = colleague::ReliefState::default();
+        self.next_ac_id = 1;
+        self.incursion_cd = 0.0;
+        self.drone_cd = 0.0;
+        self.ground_conflict_cd = 0.0;
+        self.spawn_timer_s = 2.0;
+        self.disaster_timer_s = 55.0;
+        self.weather_cycle_s = 95.0;
+        self.player = player::PlayerWorld::new();
+        self.start_story();
+    }
+
     pub fn start_story(&mut self) {
         let ch = self.state.profile.story_chapter.max(1);
         self.state.start_story_chapter(ch);

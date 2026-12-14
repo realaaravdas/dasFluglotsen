@@ -714,6 +714,89 @@ As of the commit that created this file the working tree had **no uncommitted ch
 - **Performance targets:** see Cross-cutting §Performance (60 fps goal at 1080p; **real-GPU frame time has never been measured**).
 - **Acceptance:** shadow edge at 4096 is stable when the camera rotates (no crawling); 65 536 instances not exceeded in a normal KSFO frame (unverified: the per-frame instance count was never logged).
 
+### F-TOOLS-01 `bake_airport.py` — real-data airport baker
+- **Status:** SHIPPED (needs network; OSM Overpass + OurAirports + AWS Terrarium; 26 of 28 airports baked — **EDDI and VHHX have no baked data**, the other 26 have `assets/real/<ICAO>.geo/_lc.png/_dem.png` = 78 files, 115 MB). KSFO was re-baked later with extras (gates `PT_GATE`, etc.); the other 25 are older bakes.
+- **Usage:** `python3 tools/bake_airport.py <ICAO> [--radius-km 6] [--dem-km 36] [--meta tools/meta/<ICAO>.json] [--no-dem]`; cache dir `$DFL_CACHE` (default `/tmp/dfl_cache`); `tools/meta/<ICAO>.json` (28 files) supplies display metadata: `iata, name, city, country, region, difficulty, unlock_cost, special_feature, description, famous_for`.
+- **Outputs:** `assets/real/<ICAO>.geo`, `<ICAO>_lc.png`, `<ICAO>_dem.png` (formats in Asset Pipeline §B1) **and generated Rust** `src/data/real/<icao>.rs` (the `AirportDef`: runways from OurAirports thresholds, taxi nodes/edges from OSM taxiways, gates ≤60 within 140 m of a terminal + ≤10 remote within 3 km, tower position, etc.). The port should read `.geo`/PNG directly and treat `AirportDef` as data (F-WORLD-01), not regenerate Rust.
+- **Projection (`osmlib.Proj`):** local tangent plane at the ARP: `x = (lon−lon0)·111320·cos(lat0)`, `z = −(lat−lat0)·110574` (x east, z south, heading 0 = −Z = north). Elevation of the ARP from OurAirports (`elev_ft`).
+- **Acceptance:** `python3 tools/preview_geo.py KSFO out.png 4000` shows runways/taxiways/terminals in the right places; `.geo` begins with `DFLG`; DEM PNG is 1024² 16-bit.
+
+### F-TOOLS-02 Model / texture generators
+- **Status:** SHIPPED. All write GLB (glTF 2.0 binary) into `assets/models/` and merge anchors into `models.json`. Conventions: Asset Pipeline §B2.
+- **Scripts:** `make_models.py` (1 673 lines: shared `Model`/`MATS` machinery, aircraft base, `main()` calling the others; `DFL_MODELS_OUT` env overrides output dir, `DFL_NO_TEX` disables embedded textures) · `aircraft_hd.py` (A320 B737 B777 B787 A350 A380 B747F MD11F E190 C172; `python3 tools/aircraft_hd.py [names…]`) · `aircraft_c172.py` · `aircraft_skin.py` (watertight cell-skin builders: every window/panel line is a *material of a grid cell*, no overlay geometry) · `aircraft_nose.py` (tangent-ogive radome, 3-per-side cockpit windows, wipers, pitot/static/AoA/TAT probes, visible cockpit) · `vehicles.py` (road/airport ground vehicles + `person`, superellipse-loft coachwork) · `regen_vehicles.py` (rewrite only vehicles+crew) · `workers.py` (articulated crew figures, `worker`, `worker_wand`, props) · `make_jetbridge.py` (`jb_rotunda/section/cab/column`) · `tower_models.py` (cab shell/furniture, 1 027 lines) · `sfo_landmarks.py` (`sfo_*` architecture tiles) · `texgen.py` (procedural PBR maps embedded in GLBs) · `bake_textures.py` (downloads CC0 Poly Haven maps → `assets/textures/L{0,1,2,9}_{albedo,pbr}.png`, 1024², licence in `assets/textures/LICENSE.txt`) · `preview_model.py` (numpy software rasteriser for eyeballing) · `preview_geo.py`.
+- **Acceptance:** `python3 tools/make_models.py` regenerates all 100+ GLBs deterministically (aircraft via `aircraft_hd.py`); `models.json` has 89 entries.
+
+### F-TOOLS-03 Voice pipeline
+- **Status:** SHIPPED — documented in F-AUDIO-06 (`tools/voice/*`: `extract_vocab.py`, `generate_voices.py`, `stitch.py`, `preview.py`, `verify_banks.py`, `pronunciations.json`, `phrases.txt`, `vocab.txt`, `vocab_freq.tsv`, `requirements.txt`, README).
+
+### F-TOOLS-04 Debug / screenshot harness
+- **Status:** SHIPPED (`src/bin/desktop.rs`, `render/mod.rs`). Command line: `das_fluglotsen_desktop [--smoke-test] [--shoot N]`. `--smoke-test` runs a short fixed number of frames using a temp-dir save file (`dasFluglotsen_smoke.dfl`, exercises the save/load round-trip) and exits; `--shoot N` runs N frames then exits (screenshots are taken by the surrounding harness). Audio is disabled in both unless `DFL_AUDIO` is set.
+- **Environment knobs (all optional):** world start — `DFL_ICAO`, `DFL_HOUR`, `DFL_WEATHER`, `DFL_DIFF`, `DFL_LANDING` (stay on menu under `--shoot`), `DFL_FF=<s>` fast-forward sim, `DFL_LOC=terminal|apron|buggy|buggy_out|elevator|cab` (place the walking player with flashlight+radio), `DFL_YAW`, `DFL_PITCH`, `DFL_CAM=x,y,z,lx,ly,lz`, `DFL_WIN=WxH`; UI — `DFL_UISCALE`, `DFL_NOUI`, `DFL_PAUSE`, `DFL_TUTORIAL=<step>`, `DFL_MENUTAB`, `DFL_GLOBE`, `DFL_SELECT`, `DFL_OPENPC=radar|strips|atis|upgrades|log|comms|save`, `DFL_ROUTEDEMO=1|2|3`, `DFL_RADAR`, `DFL_CCTV`, `DFL_CCTV_LAYOUT`, `DFL_CCTV_AUTO=takeoff|land`; cutscenes — `DFL_CUTSCENE=entry|shuttle|ending`, `DFL_CUTSCENE_T=<nominal s>`; rendering — `DFL_POST_OFF=<bitmask>`, `DFL_NO_MTEX`, `DFL_SHADER_SRC=<path>` (hot-load shader.wgsl from disk), `DFL_CAPTURE`, `DFL_CAPTURE_FRAME`, `DFL_SUN` (globe), `DFL_SHOWCASE`, `DFL_POSE`, `DFL_FLASH`, `DFL_CREW_T`, `DFL_CREW_SHOW`, `DFL_CREWDBG`, `DFL_SEATS`, `DFL_DBG`; audio — `DFL_AUDIO`, `DFL_AUDIO_DIR`, `DFL_AUDIO_WAV(_N)`, `DFL_AUDIO_LOG`, `DFL_CONTROLLER_VOICE`, `DFL_VOLUME`, `DFL_TEST_WAV`; data — `DFL_ASSETS` (asset root; else `<exe>/assets`, then `./assets`).
+- **Acceptance:** `cargo run --release --bin das_fluglotsen_desktop -- --smoke-test` exits 0; `DFL_CUTSCENE=ending DFL_CUTSCENE_T=21 … --shoot 3` freezes the ending at the formation pass.
+
+---
+
+# Cross-cutting specifications
+
+## §A1 Coordinate frame and units
+- **World:** metres. **x = east, z = south, y = up.** Origin = the airport reference point (ARP) of the active airport (baker projection `x=(lon−lon0)·111320·cos(lat0)`, `z=−(lat−lat0)·110574`); `y = 0` is the airport field-elevation datum (terrain y comes from the DEM relative to it; real elevations are in `AirportDef.elevation_ft`, `geo_params.y` = sea level y).
+- **Heading:** degrees, **0 = north = −Z**, 90 = east = +X, clockwise from above. `unit_fwd(h) = (sin h, −cos h)` in (x,z); right = `(cos h, sin h)`. Runway designators are heading/10.
+- **Models:** nose/front toward −Z, origin on the ground at mid-length, +Y up (GLB convention; UE's +X forward / left-handed / cm requires a rotation + 100× scale on import — Port Notes).
+- **Speeds:** knots in sim/UI (`1 kt = 0.5144 m/s`), metres/s for the walking player and vehicles; altitudes in feet in UI, metres in sim. **Time:** real seconds; sim clock hours `time_of_day_hours` (0–24); **1 in-game hour = 45 real seconds at `time_scale = 1`** (`hours_per_sec = (1/45)·time_scale`, `sim/mod.rs:1068`).
+- **Angles in shader/camera:** pitch − = down; camera roll in degrees; cab `yaw_deg` default per tower (`default_yaw_deg`, faces the airfield) and pitch default −10.5°.
+
+## §A2 Game loop, update order, tick rates
+- **No fixed timestep.** `desktop.rs` runs one `Simulation::tick(dt)` per rendered frame where `dt` = frame time; `tick` clamps `dt` to `[0, 0.1]` s (slow frames slow the game rather than explode). Rendering follows immediately (`request_redraw` in `about_to_wait`: uncapped/VSync per wgpu present mode). The sim does **not** run while `pause_open` (pause menu) or on the Landing menu; it **does** run during cutscenes, the ATC computer, CCTV and the globe-in-game.
+- **Frame order (`desktop.rs::render_frame`):** read input → drone input → (cab camera: `tower.move_player` | world player input) → [sim tick unless paused] → `audio.pump` → autosave every 10 s (in-game, not smoke) → egui UI (`draw_desktop_ui`) → build scene + render → present.
+- **`Simulation::tick(dt)` order (`sim/mod.rs:1052-…`):** 1 `captions.tick` → 2 `chat_engine.tick_corrections` (−0.5 rep for uncorrected wrong readbacks) → 3 `aim_at_tracked` → 4 `step_relief` → 5 `step_player` → 6 advance daylight (`hours_per_sec`), shift timer, alertness, Freeform weather change (+ ATIS advance with captions) → 7 visibility → 8 `env.update_lighting_and_traffic` → 9 `tower.tick` (cab movement, interactables, cutscene progression, drone, CCTV pose) + cutscene-driven captions → 10 colleague chatter → 11 active disaster timer → 12 periodic disaster roll → 13 aircraft spawn → 14 `step_aircraft` (all aircraft phases, F-AIR-02..05) → 15 `ground.tick` (crew/vehicles/jetbridges, F-GROUND-01..03). Details of each step are in the feature sections.
+- **Internal rates:** ambience params 0.08 s (F-AUDIO-04); caption queue per tick; CCTV glitch burst ≈ every 11 s per camera (F-CCTV-03); autosave 10 s; auto-exposure adaptation per frame (`dt` ≤ 0.25 s); HUD data blocks per frame.
+- **Randomness:** `Simulation.rng` (rand 0.8 `StdRng`, **seeded with the constant `42_1337` at construction**, so a fresh run with the same inputs is deterministic; not saved); procedural scene detail is hashed from world position (deterministic).
+
+## §A3 Save format (`DFL1:`)
+Documented in F-STORY-04: `"DFL1:" + base64_standard(JSON(SaveSnapshot))`, written to `<base>/dasFluglotsen/save.dfl` (text) and shown/imported through the Save tab and Load menu; `settings.cfg` beside it stores `difficulty` and `ui_scale` (the difficulty is **not** inside `SaveSnapshot`). Autosave every 10 s while in a shift and on window close; none in smoke tests. Loading calls `rebuild_for_current_airport()` (re-creates tower state, aircraft list empty, ground state).
+
+## §A4 Difficulty model
+Documented in F-STORY-02: one scalar `level ∈ [0,1]` (named tiers Trainee/Controller/Senior Controller/Supervisor/Realistic Hell at 0.2/0.45/0.7/0.9), applied live. Behavioural effects (the only ones that exist in code): `traffic_mult = 0.35 + 1.35·level` (spawn rate and cap), `auto_taxi = level < 0.45`, `crossing_clearance = level ≥ 0.25`, `hold_short_required = level ≥ 0.5`, wrong readbacks at `level ≥ 0.7` (25 %/exchange). `ground_conflicts/impatience/penalty_mult` are display-only (Known Problems).
+
+## §A5 Caption / comms pacing
+Documented in F-AUDIO-01 (priority tiers, gaps, TTL, caps, chain rule, duration estimator, real-duration feedback from audio). Rule of thumb for the port: **one voice queue for all speech; radio half-duplex; local chatter may overlap radio; every spoken line also produces a caption entry and an ATC-log/Captions-tab history entry.**
+
+## §A6 Camera rig
+| Camera | Position / orientation | FOV | Source |
+|---|---|---|---|
+| Cab (gameplay) | tower pos + `player_local_pos` (xz), `cab_height + 1.68` (seated 1.28), yaw wraps 0–360, pitch clamp −78…+72 | 62° (binoculars 18°, computer zoom blend → 42°) | `tower.rs::camera_world_pose` |
+| Computer zoom | blend to `(tower.x, cab_y+1.08, tower.z−(edge_r−0.88))` looking at `(…, cab_y+1.02, …−(edge_r+0.05))`, smoothstep `computer_zoom` | → 42° | same |
+| Drone | `drone.pos`, yaw/pitch (pitch ±85°), speed 22 m/s (boost 70), y clamp 1.5–450 m | 74° | `tower.rs::move_player` |
+| Tracking | `aim_at_tracked` slews yaw/pitch at the tracked aircraft; any manual look releases it | binoculars 18° option | `sim/mod.rs` |
+| Walking / buggy | eye height per posture, pitch clamp and head-bob as specified in F-PLAYER-05/07 | see F-PLAYER-05 | `sim/player.rs` |
+| CCTV | fixed or sweeping pose per channel (F-CCTV-01) | per camera | `sim/cctv.rs` |
+| Cutscene | director (F-CINE) | 6–85° clamp, roll | `tower.rs::director_pose` |
+| Landing menu | orbit radius 560 m, height 175 m, FOV 54° (hidden behind globe) | 54° | `render/mod.rs:1223` |
+Near/far planes `0.25 / 18 000` m, reverse-Z not used. Mouse look: **LMB-drag** 0.18°/px (no pointer lock) — a known UX weakness.
+
+## §A7 Input map
+| Key / button | Action |
+|---|---|
+| W A S D / arrows | move in cab, on foot, fly drone, drive buggy (W/S throttle, A/D steer) |
+| LMB-drag | look |
+| Shift | sprint (on foot) / boost (drone) |
+| Ctrl or C | crouch (on foot) / descend (drone) |
+| Space | brake (buggy) / ascend (drone) / **skip cutscene** (egui) |
+| E | interact with the focused object (first closes an open FIDS) |
+| F | flashlight · G drop held item · R handheld-radio menu · H request relief / return |
+| 1–5 | pick an entry in the open menu (radio menu 1–5, elevator 1–3) |
+| X | stop tracking an aircraft |
+| B | toggle camera drone (not while away from the tower) |
+| M | mute audio |
+| Tab | open/close the ATC computer; closes CCTV if open |
+| Esc | layered close: pause menu → FIDS → radio menu → elevator menu → ATC computer → globe → tracking → else pause menu (never during a cutscene or on Landing) |
+| F11 | borderless fullscreen toggle |
+| Mouse wheel / drag in radar | zoom at cursor / pan (F-UI-04); right-click or Backspace = undo route node |
+Keyboard events are ignored while an egui text field wants focus (`egui_wants_keyboard_input`). No gamepad support. No rebinding.
+
+## §A8 Performance targets
+**There are no numeric performance budgets or measured frame times in the repository** — the game was only ever run on a software Vulkan device (llvmpipe-class) in the build container, so real-GPU performance is *unmeasured*. Limits that exist in code: instance buffer 65 536 (desktop) ; shadow map 4096²; 4× MSAA; 16× anisotropy; plane/vehicle texture memory ≈229 MB; `MAX_ACTIVE` captions 6; 8 ambience emitters; spawn cap via `traffic_mult` (F-STORY-02); LOD switch 520 m. Sensible UE5 targets to adopt (not derived from the Rust build): 60 fps at 1440p on a mid-range GPU with Lumen+VSM at "high", 30 fps floor in the busiest KSFO night/rain scene.
+
 <!-- SECTIONS-END -->
 
 ## Changelog
@@ -728,3 +811,5 @@ As of the commit that created this file the working tree had **no uncommitted ch
 2026-12-14  F-UI-01..08  detail sections written (batch 7)
 2026-12-14  F-CINE-01..03  detail sections written (batch 8)
 2026-12-14  F-GFX-01..10  detail sections written (batch 9)
+2026-12-14  F-TOOLS-01..04  detail sections written (batch 10)
+2026-12-14  CROSS-CUTTING  §A1-A8 coordinate frame, loop, save, difficulty, pacing, cameras, input, performance

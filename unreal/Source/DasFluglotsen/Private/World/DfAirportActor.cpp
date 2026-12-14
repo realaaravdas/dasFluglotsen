@@ -131,7 +131,7 @@ void ADfAirportActor::BuildAll()
 	{
 		UE_LOG(LogDfl, Warning, TEXT("%s: no baked geometry (run Tools/sync_assets); drawing runways/terminals from the airport table only."), *Icao);
 	}
-	FDfTerrain Ter; Ter.ElevM = ElevM; Ter.Dem = bDem ? &Dem : nullptr; Ter.Lc = bLc ? &Lc : nullptr;
+	FDfTerrain Ter; Ter.ElevM = ElevM; Ter.Relief = TerrainRelief; Ter.Dem = bDem ? &Dem : nullptr; Ter.Lc = bLc ? &Lc : nullptr;
 
 	TArray<FSection> S; S.SetNum(SecCount);
 	const FVector Up(0, 0, 1);

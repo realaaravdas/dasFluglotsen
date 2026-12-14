@@ -159,6 +159,6 @@ float FDfTerrain::Ground(float X, float Z) const
 	const float Rad = FMath::Sqrt(X * X + Z * Z);
 	const float T = FMath::Clamp((Rad - 1700.f) / (4300.f - 1700.f), 0.f, 1.f);
 	const float Smooth = T * T * (3.f - 2.f * T);
-	const float H = (Dem->Sample(X, Z) - ElevM) * Smooth;
+	const float H = (Dem->Sample(X, Z) - ElevM) * Smooth * Relief;
 	return FMath::Max(H, Sea + 0.45f);
 }

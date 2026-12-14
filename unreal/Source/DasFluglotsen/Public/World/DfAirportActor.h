@@ -28,6 +28,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dfl|Quality", meta = (ClampMin = "65", ClampMax = "1537"))
 	int32 TerrainGrid = 641;
 
+	/** Scale of the real-world hills beyond 4.3 km: 0 = flat (default), 1 = real terrain from the elevation data. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dfl|Quality", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float TerrainRelief = 0.f;
+
 	/** Buildings further than this from the airport reference point are skipped. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dfl|Quality")
 	float BuildingRadiusM = 3500.f;

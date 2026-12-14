@@ -66,6 +66,7 @@ void ADfGameMode::InitGame(const FString& MapName, const FString& Options, FStri
 
 	if (UGameplayStatics::HasOption(Options, TEXT("airport"))) { AirportIcao = UGameplayStatics::ParseOption(Options, TEXT("airport")).ToUpper(); }
 	if (UGameplayStatics::HasOption(Options, TEXT("hour"))) { StartHour = FCString::Atof(*UGameplayStatics::ParseOption(Options, TEXT("hour"))); }
+	if (UGameplayStatics::HasOption(Options, TEXT("relief"))) { TerrainRelief = FMath::Clamp(FCString::Atof(*UGameplayStatics::ParseOption(Options, TEXT("relief"))), 0.f, 1.f); }
 	if (UGameplayStatics::HasOption(Options, TEXT("menu"))) { bShowMainMenu = FCString::Atoi(*UGameplayStatics::ParseOption(Options, TEXT("menu"))) != 0; }
 	if (UGameplayStatics::HasOption(Options, TEXT("fly"))) { bUseFlyPawn = FCString::Atoi(*UGameplayStatics::ParseOption(Options, TEXT("fly"))) != 0; }
 	if (bUseFlyPawn) { DefaultPawnClass = ADfFlyPawn::StaticClass(); }
@@ -111,7 +112,7 @@ void ADfGameMode::StartPlay()
 		if (!It)
 		{
 			ADfAirportActor* Airport = World->SpawnActor<ADfAirportActor>(FVector::ZeroVector, FRotator::ZeroRotator);
-			if (Airport) { Airport->Icao = AirportIcao; }
+			if (Airport) { Airport->Icao = AirportIcao; Airport->TerrainRelief = TerrainRelief; }
 		}
 		TActorIterator<ADfEnvironmentActor> EnvIt(World);
 		if (!EnvIt)
@@ -253,11 +254,12 @@ void ADfGameMode::SwitchWorldAirport(const FString& Icao)
 	TActorIterator<ADfAirportActor> It(World);
 	if (!It)
 	{
-		if (ADfAirportActor* A = World->SpawnActor<ADfAirportActor>(FVector::ZeroVector, FRotator::ZeroRotator)) { A->Icao = Icao; A->Rebuild(); }
+		if (ADfAirportActor* A = World->SpawnActor<ADfAirportActor>(FVector::ZeroVector, FRotator::ZeroRotator)) { A->Icao = Icao; A->TerrainRelief = TerrainRelief; A->Rebuild(); }
 	}
 	else if (It->Icao != Icao)
 	{
 		It->Icao = Icao;
+		It->TerrainRelief = TerrainRelief;
 		It->Rebuild();
 	}
 	if (ADfPlayerCharacter* P = GetPlayerPawn()) { P->LoadAirport(Icao); }

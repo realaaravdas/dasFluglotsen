@@ -62,6 +62,8 @@ struct FDfTerrain
 	const FDfDem* Dem = nullptr;
 	const FDfLandCover* Lc = nullptr;
 	float ElevM = 0.f;
+	/** 0 = flat ground at the field elevation everywhere (water stays), 1 = the real DEM hills beyond 4.3 km. */
+	float Relief = 1.f;
 
 	float SeaY() const { return -ElevM; }
 	bool IsWater(float X, float Z) const;

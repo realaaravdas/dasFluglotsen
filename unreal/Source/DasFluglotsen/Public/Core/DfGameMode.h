@@ -54,6 +54,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dfl")
 	bool bUseFlyPawn = false;
 
+	/** Hill height 0..1 for the real terrain around the airport (0 = flat). Launch option ?relief=0.5 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dfl")
+	float TerrainRelief = 0.f;
+
 	/** Removes the starter level's sun, sky, sky light, fog and floor so only this game's environment is used. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dfl")
 	bool bClearTemplateLevel = true;

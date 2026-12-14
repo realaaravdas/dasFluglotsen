@@ -106,7 +106,7 @@ bool FDfGeoLoader::LoadGeo(const FString& Icao, FDfGeoData& Out)
 bool FDfGeoLoader::LoadDem(const FString& Icao, float ExpectedCenterM, FDfDem& Out)
 {
 	TArray64<uint8> Raw; int32 W = 0, H = 0;
-	if (!DecodePng(FPaths::Combine(RawDir(), Icao.ToUpper() + TEXT("_dem.png")), ERGBFormat::Gray16, 16, Raw, W, H) || W != H || W < 2) { return false; }
+	if (!DecodePng(FPaths::Combine(RawDir(), Icao.ToUpper() + TEXT("_dem.png")), ERGBFormat::Gray, 16, Raw, W, H) || W != H || W < 2) { return false; }
 	const int32 Count = W * H;
 	if (Raw.Num() < static_cast<int64>(Count) * 2) { return false; }
 

@@ -14,7 +14,7 @@ ADfEnvironmentActor::ADfEnvironmentActor()
 	Sun = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("Sun"));
 	Sun->SetupAttachment(Root);
 	Sun->SetMobility(EComponentMobility::Movable);
-	Sun->bUsedAsAtmosphereSunLight = true;
+	// A directional light is the atmosphere's sun by default (index 0), so no flag needs setting here.
 	Sun->Intensity = 10.f; // lux, the engine default for an atmosphere sun
 
 	Atmosphere = CreateDefaultSubobject<USkyAtmosphereComponent>(TEXT("Atmosphere"));

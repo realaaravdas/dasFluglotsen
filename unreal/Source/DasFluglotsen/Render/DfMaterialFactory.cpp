@@ -155,6 +155,7 @@ namespace DfMaterialFactory
 			UMaterial* M = NewMaterial();
 			if (!M) { return nullptr; }
 			M->TwoSided = true;
+			M->bUsedWithInstancedStaticMeshes = true;   // also used on engine basic-shape instances (apron poles)
 
 			UMaterialExpressionVertexColor* VC = AddExpr<UMaterialExpressionVertexColor>(M);
 			UMaterialExpressionScalarParameter* Rough = AddScalar(M, TEXT("Roughness"), 0.5f);

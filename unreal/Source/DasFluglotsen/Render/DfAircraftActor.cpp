@@ -7,10 +7,15 @@
 #include "Components/SceneComponent.h"
 #include "Dfl/glb_model.h"
 
+// 1 = intensities are candela (the engine setter used since the first compile). Set to 0 if ELightUnits::Candelas ever stops compiling:
+// the lights then use the default units and the values below need re-tuning through ADfAircraftActor::LightScale.
+#define DF_AIRCRAFT_LIGHT_CANDELAS 1
+
 namespace
 {
-	// Starting intensities in candela (tune with ADfAircraftActor::LightScale). Rust values are screen-space glow sizes, not photometric.
-	constexpr float NavCd = 800.f, StrobeCd = 60000.f, BeaconCd = 20000.f, LandingCd = 400000.f;
+	// Intensities in candela. Real fixtures: nav lamps ~40 cd, anti-collision strobes/beacons ~400-1500 cd effective, landing lights ~500 000 cd peak.
+	// Nav / strobe / beacon are boosted ~4x so they read at game distances (the lamps are tiny); tune globally with ADfAircraftActor::LightScale.
+	constexpr float NavCd = 160.f, StrobeCd = 6000.f, BeaconCd = 2500.f, LandingCd = 450000.f;
 
 	FVector ToUe(const float* P) { return FVector(P[0] * 100.0, P[2] * 100.0, P[1] * 100.0); }
 }
@@ -56,7 +61,9 @@ void ADfAircraftActor::BuildLights(float LengthM, float WingspanM)
 			L->RegisterComponent();
 			L->AttachToComponent(Model, FAttachmentTransformRules::KeepRelativeTransform);
 			L->SetRelativeLocation(ToUe(P.pos));
+#if DF_AIRCRAFT_LIGHT_CANDELAS
 			L->IntensityUnits = ELightUnits::Candelas;
+#endif
 			L->SetCastShadows(false);
 			L->SetAttenuationRadius(Kind >= static_cast<int32>(dfl::AcLight::BeaconTop) ? 2500.f : 1500.f);
 			L->SetIntensity(0.f);
@@ -71,7 +78,9 @@ void ADfAircraftActor::BuildLights(float LengthM, float WingspanM)
 			L->AttachToComponent(Model, FAttachmentTransformRules::KeepRelativeTransform);
 			L->SetRelativeLocation(ToUe(P.pos));
 			L->SetRelativeRotation(FRotator(-4.f, -90.f, 0.f));   // UE forward is +X; the nose points to -Y; slightly down
+#if DF_AIRCRAFT_LIGHT_CANDELAS
 			L->IntensityUnits = ELightUnits::Candelas;
+#endif
 			L->SetCastShadows(false);
 			L->SetAttenuationRadius(40000.f);
 			L->SetInnerConeAngle(6.f);

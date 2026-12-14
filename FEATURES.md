@@ -629,6 +629,91 @@ As of the commit that created this file the working tree had **no uncommitted ch
 - **Known issues:** head-on flypast reads flat; trail ribbons look like sticks; formation is unaffected by the live sim; some cameras end near trees.
 - **Depends on:** F-CINE-01, F-STORY-02, F-GFX.
 
+> **GFX preface — how the Rust renderer is organised (read before the sections).** One wgpu forward renderer (`src/render/mod.rs`, 1 995 lines): `SceneBatches` (built every frame by `scene.rs::build_scene`) → instanced meshes (`InstanceRaw`: 4×4 model matrix, `base_color_alpha`, `emissive_rgb_str`, `material_params[rough, metal]`, `tex_params`) → opaque pass into an `Rgba16Float` HDR target (4× MSAA on desktop, `msaa_hdr_view`) with a depth buffer + one 4096² shadow map → post chain (§F-GFX-04) → LDR → egui overlay. Everything procedural-material related lives in two big WGSL files: `shader.wgsl` (2 687 lines: sky, clouds, weather, water, ground, pavement, glass, PBR) and `post.wgsl` (884 lines). **All materials are procedural in the shader or baked into 18-layer 512² texture arrays; there is no material/asset database.** In UE5 this whole layer is replaced by Lumen/Nanite/VSM/Niagara/Sky-Atmosphere/Volumetric-Cloud/Water — the *targets* below are what the Rust version looks like and is tuned to.
+
+### F-GFX-01 Sky, atmosphere, volumetric clouds
+- **Status:** SHIPPED. Clouds were rewritten twice after "looks fake" feedback; known artifacts remain (streaks, flat overcast — Known Problems).
+- **Sky (`fs_sky`, `compute_sky_base`, `atmosphere_day`):** analytic Rayleigh/Mie-style day sky + night sky, drawn as a fullscreen triangle; sun disc with limb darkening (`smoothstep(0.99955, 0.99985, dot)`), glare + aureole; twilight band `exp(−y·7)` warm orange toward the sun and pink "Belt of Venus" opposite; weather haze mixes toward `fog_color` at the horizon; stars/aurora at night (`env_params.z = aurora_strength`, used at high-latitude story airports e.g. ESUP Pajala); lightning flashes in storms (`lightning(t)`).
+- **Sun transmittance:** `sun_radiance(sun_y, night)`: path = `1/(max(y,0)+0.04) − 1`, hue `exp(−(0.030,0.070,0.160)·path)`, ×2.7 × `smoothstep(−0.06, 0.12, y)` (+ moonlight (0.20,0.27,0.46)·0.6·night).
+- **Clouds (ray-marched slab, `cloud_march` / `cloud_density`):** 2-D coverage map `fbm5(q·1.7 + warp)` at `q = (p + wind·t)·0.00032` decides where; threshold `0.70 − 0.48·cover`; per-cell dome profile (flat base, round top, `topv = clamp(0.07+(m−thr)·3.6, 0.08, 1)`) + 4 octaves of 3-D noise (scales 0.0017/0.0046/0.0135/0.031, weights 0.46/0.30/0.16/0.08) erode into billows; result `pow(d, 0.82)`. Sky pass uses `steps = mix(64, 30, smoothstep(0.05, 0.4, dir.y))` with per-pixel jitter and detail on; reflections in water/wet ground use 5 steps without detail; ray segment ≤ 9 000 m, discarded beyond 70 km; lighting by Henyey-Greenstein phase (`hg_phase`) and sun transmittance; `cloud_shadow_at(wp)` darkens the ground under clouds.
+- **Slab per weather (`wx()` + `cloud_slab`):** *Weather is decoded in the shader from two uniforms* (`fog_color_density.w` = density, `env_params.w` = "wet") — see Port Notes. Clear: cover 0.30 slab base 1 700 m / thickness 1 800 m; Cloudy (d>1e-4): cover 0.64 strat 0.35; Windshear (wet≈0.6): 0.60; Rain: cover 0.95, strat 0.85, dark 0.55 (base 650 / thick 700 at strat 1; `base = mix(1700, 650, strat)`, `thick = mix(1800, 700, strat)`); Snow: 0.97/0.90; Storm: cover 1.0, dark 1.0, base 950, thickness 4 200; Fog: base 220, thickness 520, strat 1.
+- **Rust-side weather table (`render/mod.rs:1282`):** `(fog_rgb, density, wet)` — Clear (0.66,0.80,0.94) 1.8e-5 0.0 · Cloudy (0.58,0.67,0.77) 1.4e-4 0.1 · Rain (0.36,0.45,0.56) 3.8e-4 1.0 · Fog (0.74,0.79,0.84) 1.25e-3 0.35 · Snow (0.80,0.85,0.92) 5.2e-4 0.2 · Thunderstorm (0.24,0.28,0.36) 5.8e-4 1.0 · WindShear (0.46,0.52,0.60) 3.2e-4 0.6; fog colour is darkened at night ×(1−0.78/0.76/0.68·night).
+- **Acceptance tests (visual):** KSFO 17:15 Clear shows scattered heaped cumulus with flat bases and rounded tops; Rain shows a low dark stratus deck with no visible sun disc; Storm shows towering dark cloud with lightning flashes lighting the cloud base; sun at horizon shows orange band + pink anti-solar belt.
+- **Depends on:** F-WORLD-06 (weather/time), F-GFX-04.
+
+### F-GFX-02 Weather rendering (rain, snow, storm, fog, wetness)
+- **Status:** SHIPPED.
+- **Particles are screen-space per-pixel layers, not geometry:** `rain_layer(frag, z, t, slant, dens, seed)` and `snow_layer(...)` composed in `apply_precip(rgb, frag, dist)` with true depth layering; slant follows `wind_vel`; lightning flashes tint (`flash_tint`). No particle meshes are emitted (`scene.rs` comment at the end of `build_scene`).
+- **Shelter:** `cab_params.x = camera_sheltered` (0..1): 1 inside the cab glass line (`cab_edge_r = max(0.84·cab_radius, 4.4)`, smoothstep over 0.5 m; height test `cam_y < cab_height + 3.45 (+0.4)`) → precipitation particles, mist and wetness are suppressed (rain never falls inside the cab). When the player is away from the cab, `player.shelter` (terminal roof/elevator shell, F-PLAYER-04) supplies the value.
+- **Wetness:** `u.env_params.w` ("wet") darkens and glosses upward-facing materials; puddles (`g_puddle`) flatten the normal and add ripples (`rain_ripples`, splash crowns); reflected runway/taxiway lights on wet pavement (`wet_light_reflect`, night/dusk); snow settles on upward-facing outdoor surfaces (thinner on plowed pavement).
+- **Rain on glass (pattern mode 8, `glass_drops`):** beads, sliding drops with trails and a thin film on the cab windows; intensity from weather.
+- **Fog:** height-dependent exponential fog integrated analytically along the view ray (thick ground layer thinning with altitude) layered after the aerial-perspective extinction that matches the sky model.
+- **CCTV rain-on-lens (`cctv2.y`) is wired in the shader but always 0 from Rust** (not implemented).
+- **Acceptance tests (visual):** Rain at the tower: streaks outside the glass, none inside, beads on glass; walking out onto the balcony starts rain on the camera side; Snow: white cover on roofs and grass, plowed runway darker; Fog: runway lights halo, visibility ≈ ATIS `vis_m`.
+- **Depends on:** F-GFX-01, F-WORLD-06, F-PLAYER-04.
+
+### F-GFX-03 Water / ocean
+- **Status:** SHIPPED (recently rewritten to a spectral model; glitter still reads sparkly — Known Problems).
+- **Algorithm (`water_surface(p, dist) → WaterOut`):** directional wave spectrum — dispersive deep-water waves around the wind direction, each with its own heading and phase (no repetition), summed analytically for height + slope; gentle domain warp; slightly peaked (trochoid-like) crests; waves too small for the pixel footprint fade into extra roughness instead of aliasing; wind-driven weather raises amplitude, chop and whitecaps; murky bay green-blue colour with sub-surface brightening on crests; shoreline context `shore_ctx(p)` samples the baked land-cover **water channel (G)** at ~45/140/420 m radii (`lc_water_at`) to get distance-to-shore proxies → shallows tint, foam, tidal flats. Reflections: sky + `cloud_march` (5 steps) along the reflected ray; `g_water` raises sky/cloud reflection strength. Applied to ocean/bay surfaces (pmode 4) and bay terrain.
+- **Acceptance (visual):** SFO bay at 17:15 shows long swells with sky/cloud reflection, a visible shallow band near the shore, whitecaps appear with Rain/Thunderstorm.
+- **Depends on:** F-WORLD-02 (land-cover PNG), F-GFX-01.
+
+### F-GFX-04 Post-processing stack
+- **Status:** SHIPPED.
+- **Order (`render/mod.rs:1626`):** linear depth (R32F, `fs_depth_lin`) → exposure metering (`fs_lum0/lum1`, centre-weighted with slight ground favour; damped adaptation `fs_adapt`; `AUTO_EXPOSURE_KEY=0.185`; manual curve `exposure = 1.18 + 0.85·night − 0.12·max(sun_y,0)·(1−night)`, clamp range `[0.45·e, 2.8·e]`) → SSAO (R = 1.6 m) + one-bounce GI (R = 5 m, gathers lit radiance from nearby screen surfaces, `ssao_blur`) → bloom (Karis-weighted 13-tap down chain + up chain) → composite → final.
+- **Composite (`fs_composite`):** depth of field (12-tap golden-angle disc, CoC `15·dof·|1/focus − 1/z|` capped 3.2 px·hscale; focus = metered centre depth; `dof` = 1.0 on Landing/globe, 0.12 in-game), camera motion blur (reprojection through `prev_vp`, strength 0.45), screen-space lighting integration (AO/GI strength `0.85 + 0.15·hq`), exposure, bloom, **sun light shafts + glare + lens flare** (sun visibility from sky samples), vignette (`0.24`), white balance (golden-hour warm `(1.045,1,0.925)`, night cool `×(0.90,0.97,1.12)`), saturation `(1.05 + 0.07·golden − 0.10·night)·(1 − grey)` with grey per weather {Clear 0, Cloudy 0.10, Rain 0.22, Fog 0.15, Snow 0.10, Thunder 0.26, WindShear 0.12}, split-tone shadow/high tints, contrast `0.28 + 0.05(1−overcast) − 0.06·night`, **AgX filmic tonemap** (`agx_filmic`; note the sky/world shaders end with "linear HDR radiance … ACES" comments that are historical — the live tonemap is AgX in post).
+- **Final (`fs_final`):** contrast-adaptive sharpening (5.9 divisor; ×0.3 on sky) + luma-weighted film grain + 8-bit dither. If `cctv.x > 0.5` → `cctv_final` instead (F-CCTV-01).
+- **Camera:** `perspective_rh(fov, aspect, near 0.25, far 18 000)`; roll supported; in-cab default FOV from `tower.rs` (≈ 74° for the drone/world cameras seen in `camera_world_pose`, cutscene FOV 6–85°); Landing camera orbit radius 560 m, height 175 m, FOV 54° (overridden by the globe).
+- **Debug:** `DFL_POST_OFF=<bitmask>` disables stages (bit 8 = DOF/motion blur), `DFL_CAM=x,y,z,lx,ly,lz` overrides the camera.
+- **Acceptance (visual):** same scene with post off vs on differs by bloom around lights, AO in corners, sun shafts toward the sun; eye adaptation takes ≈1–2 s when stepping from the cab to the balcony at night.
+- **Depends on:** F-GFX-10.
+
+### F-GFX-05 Ground, pavement, facade materials
+- **Status:** SHIPPED (procedural + 4 photo-scanned PBR sets).
+- **Texture arrays (`textures.rs`, `TEX_SIZE=512`, `TEX_LAYERS=18`, albedo + PBR(normal.xy, roughness, AO)):** 0 grooved runway asphalt · 1 coastal chaparral/dry grass/loam · 2 poured concrete slabs · 3 dark curtain-wall glass + mullions · 4 walnut planking · 5 aircraft aluminium panels + cabin windows · 6 ocean swell · 7 brushed anodised aluminium · 8 live "STARS+/macOS" ATC monitor texture · 9 slate/terracotta shingles · 10 curtain-wall facade tile (2 bays × 1 storey) · 11–14 fuselage livery schemes (cheatline / coloured belly / painted crown / swoosh; R primary, G secondary, B grey) · 15 tail-fin livery mask (G = emblem+band, B = tip stripe) · 16 shopfront tile · 17 single-ply roof membrane. `apply_photo_layers` replaces layers **0, 1, 2, 9** with CC0 photo-scan PBR from `assets/textures/L{n}_albedo.png/_pbr.png` (luminance-matched to the procedural layer); stochastic anti-tiling (rotated/rescaled second lookup blended by noise) hides repeats. Mip chain = box-filtered; 16× anisotropy on desktop.
+- **Ground (`shade_ground`):** driven by the baked land cover (R forest, G water, B built-up, A farmland; flag `geo_params.z`): only mapped farmland gets crop fields, open land is meadow; steep slopes show rock; **blade-scale grass** from 3 octaves of stretched speckle with blades leaning in tuft-sized groups, tuft clumps/patches 0.5–8 m, dead blades/soil flecks/clover speckle; relief normal from finite differences; wet darkening; seasonal/time tint. (No geometric blades — Known Problems.)
+- **Pavement (`shade_pavement`, kinds: 0 generic asphalt, 1 runway, 2 taxiway, 3 apron concrete, 4 major road, 5 minor road, 6 service road, 7 plain concrete):** voronoi tar-filled crack network (`crack_net`, domain-warped), rubber build-up in touchdown zones, painted markings with ragged edges/chips/glass-bead glints and a raised lip, puddles/ripples, snow, wet reflections of lights.
+- **Facades:** curtain-wall tiles with lit offices at dusk/night (layer 10/3), shopfronts with glowing fascia (16), roofs (9, 17).
+- **Authored-model materials (GLB):** `tex_params.y < 0` marks an authored part with GLB texture id `−(y+1)` and `z` = metres per object-space repeat; tile families projected in object space along the dominant normal axis; the per-aircraft fuselage atlas (2048×1024) uses mesh UVs (u along fuselage, v around). (Tile resolution constants `TILE_RES`, `FUS_W/H` in `models.rs`.)
+- **Acceptance (visual):** runway close-up shows grooves, rubber, markings; grass at 2 m shows individual blade streaks; far terrain does not tile visibly.
+- **Depends on:** F-WORLD-02/03, F-TOOLS-02 (`bake_textures.py`).
+
+### F-GFX-06 Aircraft / vehicle / people models, embedded PBR, LOD
+- **Status:** SHIPPED (checked on software Vulkan only; real-GPU frame time unmeasured; ≈229 MB of plane texture VRAM).
+- **Contents:** 103 GLB files (120 MB) in `assets/models` (one per `AircraftType`, ground vehicles, tower/jetbridge/people parts) loaded at startup by `render/models.rs` (`ModelLib`; each GLB part → `MeshData` + `tex_params`; `models.json` carries metadata). Conventions: see Asset Pipeline §4 (node tag syntax `g:<channel>,k,px,py,pz,ax,ay,az` for animated channels, `+` chains, material slots `livery_body/tail/trim`, `<name>|gear`, `light_*`/`beacon_*`).
+- **LOD:** every part gets an extra decimated copy via vertex clustering (`cluster_decimate(mesh, cell = 0.42 m)` — snap to grid, average position/normal/uv) drawn when camera distance > 520 m and the part is not transparent (`scene.rs:5228`); counters `count_tris/count_skipped` log savings.
+- **Liveries:** `AirlineDef` colours/livery scheme index (F-AIR-08) select fuselage atlas layers 11–15 and the `livery_*` slots.
+- **Acceptance:** all 28 `AircraftType`s resolve to a GLB (test `models` loader), `models: N loaded` log line; an A380 at 600 m uses LOD parts.
+- **Port note:** import GLBs as Skeletal/Static meshes; replace the cluster LOD with Nanite (aircraft) or hand LODs; re-create PBR from the embedded textures.
+- **Depends on:** F-TOOLS-02.
+
+### F-GFX-07 Night airfield lighting
+- **Status:** SHIPPED (`airlights.rs`, 1 388 lines).
+- **Contents:** runway edge/centreline/threshold/end lights, approach lights, PAPI, stop-bar and apron flood lighting, taxiway centreline/edge lights and **guidance signs with real lettering**, light pools on pavement, glare halos (billboards), wet-surface reflections (shader), road lamp lines with moving light streams, rotating airport beacon, aircraft nav/strobe/landing lights (via the `light_*`/`beacon_*` model nodes, "light cone" fix in an earlier session); generated every frame from runway/geo tables (instanced, cheap) with per-airport caches; `begin_frame(sim, night, t)` publishes a thread-local per-frame context. Night-time state `night` comes from `env.night_factor` (F-WORLD-06).
+- **Acceptance (visual):** KSFO at 22:00 shows blue taxiway edge, green centreline, white runway edge lights, red threshold bars at the runway end, rotating beacon; lights bloom.
+- **Depends on:** F-WORLD-02, F-GFX-04.
+
+### F-GFX-08 Glass: interior mapping, reflections, rain
+- **Status:** SHIPPED.
+- **Algorithm:** layers 3 and 10 pane texels use a *ray-marched interior* (`interior_room(wp, uv, V, T, B, N, …)`; "interior mapping": a virtual room box behind each pane with lit/blind bays at dusk/night) combined with a sky/environment reflection (Fresnel) — used for curtain-wall facades and the tower-cab glazing; tangent frame from screen-space derivatives (computed in uniform control flow); aircraft cabin windows (layer 5); STARS+ monitor screen (layer 8) crisp & emissive; cab practical light (`cab_light_pos`, radius `max(1.45·cab_radius, 12)`) lights the cab interior at night; pattern mode 7 = soft volumetric light beam (cone apex at lamp; fades along axis and toward the silhouette) for flashlights/headlights.
+- **Handheld flashlight:** `flash_pos.w` intensity, `flash_dir.w = cos(outer cone) = 0.80` (≈ 36.9°), lit in `fs_world` (F-PLAYER-04).
+- **Known:** doorway "lit panel" artefact in terminal interiors (Known Problems).
+- **Depends on:** F-GFX-02, F-WORLD-04.
+
+### F-GFX-09 Globe renderer (menu + in-game picker)
+- **Status:** SHIPPED (`globe.rs`, `globe.wgsl`, 382 + 265 lines).
+- **Algorithm:** one fullscreen ray-traced sphere pass: NASA day/night imagery + topo bump + water mask (`assets/globe/*`), ocean glints, cloud layer with shadows, city lights on the night side, twilight terminator from the real solar declination (`23.44°·sin(τ(doy−80)/365.25)`), analytic Rayleigh/Mie atmosphere, star field, up to 32 pins (`pins[32]` xyz direction + flags: selected idx, hovered idx, pin count) for the 28 airports (`AIRPORT_LATLON`), fade-to-black uniform `p0.w`. Camera: `cam = dir_of(lat,lon)·dist`, `FOV_TAN = 0.36`, default lat 30°, lon −40°, dist 3.4. UI in F-UI-01.
+- **Acceptance (visual):** globe spins slowly on Landing; hovering a pin highlights it; fly-to zooms to the airport in 3.6 s and fades to black.
+- **Depends on:** F-UI-01.
+
+### F-GFX-10 Quality profiles, shadows, instancing
+- **Status:** SHIPPED. Only `desktop_ultra` is used by the desktop binary; `web_demo` belongs to the CUT web build.
+- **Profiles (`render/mod.rs:25-55`):** `web_demo` {shadow 2048, 24 576 instances, MSAA 1, aniso 1, downlevel limits}; **`desktop_ultra`** {shadow 4096, **65 536 instances**, MSAA 4×, anisotropy 16×}. MSAA falls back to 1× when the adapter lacks the HDR format feature.
+- **Shadows:** single 4096² orthographic sun shadow map (PCF, `sample_shadow_pcf`) centred on the tower (or, when the camera is >420 m away from the tower, 260 m ahead of the camera); `shadow_half = 780 m`, eye distance 3 200 m, texel-snapped (`round(c/texel)·texel`) to avoid shimmer; near `max(depth−1600,10)`, far `depth+2150`; when `sun_y ≤ 0.08` the shadow light is a fixed fallback direction `(0.45,0.55,0.45)` (moon/dusk) so night shadows exist; cloud shadows via `cloud_shadow_at`.
+- **Instancing:** all geometry is drawn instanced per mesh kind; `SceneBatches.opaque[kind]` + `clear` (transparent) lists, `staged_instances` truncated at `max_instances`; `batches.suppress` hides parts during interior passes.
+- **Performance targets:** see Cross-cutting §Performance (60 fps goal at 1080p; **real-GPU frame time has never been measured**).
+- **Acceptance:** shadow edge at 4096 is stable when the camera rotates (no crawling); 65 536 instances not exceeded at KSFO (log warns if truncated).
+
 <!-- SECTIONS-END -->
 
 ## Changelog
@@ -642,3 +727,4 @@ As of the commit that created this file the working tree had **no uncommitted ch
 2026-12-14  F-AUDIO-01..06  detail sections written (batch 6)
 2026-12-14  F-UI-01..08  detail sections written (batch 7)
 2026-12-14  F-CINE-01..03  detail sections written (batch 8)
+2026-12-14  F-GFX-01..10  detail sections written (batch 9)

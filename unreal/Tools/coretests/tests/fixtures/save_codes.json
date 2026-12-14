@@ -1,0 +1,763 @@
+{
+  "bad": [
+    {
+      "code": "hello",
+      "error": "Invalid save code prefix (expected DFL1:)",
+      "name": "no_prefix",
+      "state_untouched": {
+        "current_airport": "KSFO",
+        "first_tower_entry_seen": false,
+        "mode": "Landing",
+        "profile": {
+          "alertness": 100.0,
+          "budget": 1500,
+          "callsign": "FLUGLOTSE-01",
+          "rank": "Trainee Controller",
+          "reputation": 92.0,
+          "story_chapter": 1,
+          "story_completed": false,
+          "swearing_enabled": true,
+          "total_bags_rescued": 0,
+          "total_emergencies_handled": 0,
+          "total_landings": 0,
+          "total_takeoffs": 0,
+          "unlocked": [
+            "EDDI",
+            "EGSS",
+            "ESUP",
+            "KSAN",
+            "LSGG"
+          ],
+          "upgrades": [],
+          "xp": 0
+        },
+        "shift_movements": 0,
+        "shift_period": "Afternoon",
+        "story_chapter_state": 1,
+        "story_ending_triggered": false,
+        "swearing_engine": true,
+        "time_of_day_hours": 17.25,
+        "weather": "Clear"
+      }
+    },
+    {
+      "code": "",
+      "error": "Invalid save code prefix (expected DFL1:)",
+      "name": "empty",
+      "state_untouched": {
+        "current_airport": "KSFO",
+        "first_tower_entry_seen": false,
+        "mode": "Landing",
+        "profile": {
+          "alertness": 100.0,
+          "budget": 1500,
+          "callsign": "FLUGLOTSE-01",
+          "rank": "Trainee Controller",
+          "reputation": 92.0,
+          "story_chapter": 1,
+          "story_completed": false,
+          "swearing_enabled": true,
+          "total_bags_rescued": 0,
+          "total_emergencies_handled": 0,
+          "total_landings": 0,
+          "total_takeoffs": 0,
+          "unlocked": [
+            "EDDI",
+            "EGSS",
+            "ESUP",
+            "KSAN",
+            "LSGG"
+          ],
+          "upgrades": [],
+          "xp": 0
+        },
+        "shift_movements": 0,
+        "shift_period": "Afternoon",
+        "story_chapter_state": 1,
+        "story_ending_triggered": false,
+        "swearing_engine": true,
+        "time_of_day_hours": 17.25,
+        "weather": "Clear"
+      }
+    },
+    {
+      "code": "DFL2:e30=",
+      "error": "Invalid save code prefix (expected DFL1:)",
+      "name": "wrong_prefix",
+      "state_untouched": {
+        "current_airport": "KSFO",
+        "first_tower_entry_seen": false,
+        "mode": "Landing",
+        "profile": {
+          "alertness": 100.0,
+          "budget": 1500,
+          "callsign": "FLUGLOTSE-01",
+          "rank": "Trainee Controller",
+          "reputation": 92.0,
+          "story_chapter": 1,
+          "story_completed": false,
+          "swearing_enabled": true,
+          "total_bags_rescued": 0,
+          "total_emergencies_handled": 0,
+          "total_landings": 0,
+          "total_takeoffs": 0,
+          "unlocked": [
+            "EDDI",
+            "EGSS",
+            "ESUP",
+            "KSAN",
+            "LSGG"
+          ],
+          "upgrades": [],
+          "xp": 0
+        },
+        "shift_movements": 0,
+        "shift_period": "Afternoon",
+        "story_chapter_state": 1,
+        "story_ending_triggered": false,
+        "swearing_engine": true,
+        "time_of_day_hours": 17.25,
+        "weather": "Clear"
+      }
+    },
+    {
+      "code": "DFL1:!!!notbase64***",
+      "error": "Save code decode failed: Invalid symbol 33, offset 0.",
+      "name": "bad_base64",
+      "state_untouched": {
+        "current_airport": "KSFO",
+        "first_tower_entry_seen": false,
+        "mode": "Landing",
+        "profile": {
+          "alertness": 100.0,
+          "budget": 1500,
+          "callsign": "FLUGLOTSE-01",
+          "rank": "Trainee Controller",
+          "reputation": 92.0,
+          "story_chapter": 1,
+          "story_completed": false,
+          "swearing_enabled": true,
+          "total_bags_rescued": 0,
+          "total_emergencies_handled": 0,
+          "total_landings": 0,
+          "total_takeoffs": 0,
+          "unlocked": [
+            "EDDI",
+            "EGSS",
+            "ESUP",
+            "KSAN",
+            "LSGG"
+          ],
+          "upgrades": [],
+          "xp": 0
+        },
+        "shift_movements": 0,
+        "shift_period": "Afternoon",
+        "story_chapter_state": 1,
+        "story_ending_triggered": false,
+        "swearing_engine": true,
+        "time_of_day_hours": 17.25,
+        "weather": "Clear"
+      }
+    },
+    {
+      "code": "DFL1:Z2FyYmFnZQ==",
+      "error": "Corrupt save data: expected value at line 1 column 1",
+      "name": "not_json",
+      "state_untouched": {
+        "current_airport": "KSFO",
+        "first_tower_entry_seen": false,
+        "mode": "Landing",
+        "profile": {
+          "alertness": 100.0,
+          "budget": 1500,
+          "callsign": "FLUGLOTSE-01",
+          "rank": "Trainee Controller",
+          "reputation": 92.0,
+          "story_chapter": 1,
+          "story_completed": false,
+          "swearing_enabled": true,
+          "total_bags_rescued": 0,
+          "total_emergencies_handled": 0,
+          "total_landings": 0,
+          "total_takeoffs": 0,
+          "unlocked": [
+            "EDDI",
+            "EGSS",
+            "ESUP",
+            "KSAN",
+            "LSGG"
+          ],
+          "upgrades": [],
+          "xp": 0
+        },
+        "shift_movements": 0,
+        "shift_period": "Afternoon",
+        "story_chapter_state": 1,
+        "story_ending_triggered": false,
+        "swearing_engine": true,
+        "time_of_day_hours": 17.25,
+        "weather": "Clear"
+      }
+    },
+    {
+      "code": "DFL1:eyJ2ZXJzaW9uIjoxfQ==",
+      "error": "Corrupt save data: missing field `mode` at line 1 column 13",
+      "name": "missing_fields",
+      "state_untouched": {
+        "current_airport": "KSFO",
+        "first_tower_entry_seen": false,
+        "mode": "Landing",
+        "profile": {
+          "alertness": 100.0,
+          "budget": 1500,
+          "callsign": "FLUGLOTSE-01",
+          "rank": "Trainee Controller",
+          "reputation": 92.0,
+          "story_chapter": 1,
+          "story_completed": false,
+          "swearing_enabled": true,
+          "total_bags_rescued": 0,
+          "total_emergencies_handled": 0,
+          "total_landings": 0,
+          "total_takeoffs": 0,
+          "unlocked": [
+            "EDDI",
+            "EGSS",
+            "ESUP",
+            "KSAN",
+            "LSGG"
+          ],
+          "upgrades": [],
+          "xp": 0
+        },
+        "shift_movements": 0,
+        "shift_period": "Afternoon",
+        "story_chapter_state": 1,
+        "story_ending_triggered": false,
+        "swearing_engine": true,
+        "time_of_day_hours": 17.25,
+        "weather": "Clear"
+      }
+    },
+    {
+      "code": "DFL1:eyJ2ZXJzaW9uIjoxLCJtb2RlIjoiTm9wZSIsImN1cnJlbnRfYWlycG9ydCI6IktTQU4iLCJ0aW1lX29mX2RheV9ob3VycyI6MTAuNSwid2VhdGhlciI6IkNsb3VkeSIsInNoaWZ0X3BlcmlvZCI6Ik1vcm5pbmciLCJzaGlmdF9tb3ZlbWVudHMiOjIsInByb2ZpbGUiOnsiY2FsbHNpZ24iOiJPTEQiLCJyYW5rIjoiVHJhaW5lZSBDb250cm9sbGVyIiwieHAiOjEwLCJidWRnZXQiOjIwLCJyZXB1dGF0aW9uIjo1MC4wLCJhbGVydG5lc3MiOjkwLjAsInVubG9ja2VkX2FpcnBvcnRzIjpbIktTQU4iXSwidXBncmFkZXMiOnsiQWR2YW5jZWRSYWRhciI6MX0sInN0b3J5X2NoYXB0ZXIiOjIsInN0b3J5X2NvbXBsZXRlZCI6ZmFsc2UsInRvdGFsX2xhbmRpbmdzIjoxLCJ0b3RhbF90YWtlb2ZmcyI6MSwidG90YWxfZW1lcmdlbmNpZXNfaGFuZGxlZCI6MCwidG90YWxfYmFnc19yZXNjdWVkIjowfX0=",
+      "error": "Corrupt save data: unknown variant `Nope`, expected one of `Landing`, `Story`, `Freeform` at line 1 column 26",
+      "name": "bad_enum",
+      "state_untouched": {
+        "current_airport": "KSFO",
+        "first_tower_entry_seen": false,
+        "mode": "Landing",
+        "profile": {
+          "alertness": 100.0,
+          "budget": 1500,
+          "callsign": "FLUGLOTSE-01",
+          "rank": "Trainee Controller",
+          "reputation": 92.0,
+          "story_chapter": 1,
+          "story_completed": false,
+          "swearing_enabled": true,
+          "total_bags_rescued": 0,
+          "total_emergencies_handled": 0,
+          "total_landings": 0,
+          "total_takeoffs": 0,
+          "unlocked": [
+            "EDDI",
+            "EGSS",
+            "ESUP",
+            "KSAN",
+            "LSGG"
+          ],
+          "upgrades": [],
+          "xp": 0
+        },
+        "shift_movements": 0,
+        "shift_period": "Afternoon",
+        "story_chapter_state": 1,
+        "story_ending_triggered": false,
+        "swearing_engine": true,
+        "time_of_day_hours": 17.25,
+        "weather": "Clear"
+      }
+    }
+  ],
+  "cases": [
+    {
+      "code": "DFL1:eyJ2ZXJzaW9uIjoxLCJtb2RlIjoiTGFuZGluZyIsImN1cnJlbnRfYWlycG9ydCI6IktTRk8iLCJ0aW1lX29mX2RheV9ob3VycyI6MTcuMjUsIndlYXRoZXIiOiJDbGVhciIsInNoaWZ0X3BlcmlvZCI6IkFmdGVybm9vbiIsInNoaWZ0X21vdmVtZW50cyI6MCwicHJvZmlsZSI6eyJjYWxsc2lnbiI6IkZMVUdMT1RTRS0wMSIsInJhbmsiOiJUcmFpbmVlIENvbnRyb2xsZXIiLCJ4cCI6MCwiYnVkZ2V0IjoxNTAwLCJyZXB1dGF0aW9uIjo5Mi4wLCJhbGVydG5lc3MiOjEwMC4wLCJ1bmxvY2tlZF9haXJwb3J0cyI6WyJFU1VQIiwiS1NBTiIsIkVHU1MiLCJFRERJIiwiTFNHRyJdLCJ1cGdyYWRlcyI6e30sInN0b3J5X2NoYXB0ZXIiOjEsInN0b3J5X2NvbXBsZXRlZCI6ZmFsc2UsInRvdGFsX2xhbmRpbmdzIjowLCJ0b3RhbF90YWtlb2ZmcyI6MCwidG90YWxfZW1lcmdlbmNpZXNfaGFuZGxlZCI6MCwidG90YWxfYmFnc19yZXNjdWVkIjowLCJzd2VhcmluZ19lbmFibGVkIjp0cnVlfX0=",
+      "imported": {
+        "current_airport": "KSFO",
+        "first_tower_entry_seen": true,
+        "mode": "Freeform",
+        "profile": {
+          "alertness": 100.0,
+          "budget": 1500,
+          "callsign": "FLUGLOTSE-01",
+          "rank": "Trainee Controller",
+          "reputation": 92.0,
+          "story_chapter": 1,
+          "story_completed": false,
+          "swearing_enabled": true,
+          "total_bags_rescued": 0,
+          "total_emergencies_handled": 0,
+          "total_landings": 0,
+          "total_takeoffs": 0,
+          "unlocked": [
+            "EDDI",
+            "EGSS",
+            "ESUP",
+            "KSAN",
+            "LSGG"
+          ],
+          "upgrades": [],
+          "xp": 0
+        },
+        "shift_movements": 0,
+        "shift_period": "Afternoon",
+        "story_chapter_state": 1,
+        "story_ending_triggered": false,
+        "swearing_engine": true,
+        "time_of_day_hours": 17.25,
+        "weather": "Clear"
+      },
+      "json": "{\"version\":1,\"mode\":\"Landing\",\"current_airport\":\"KSFO\",\"time_of_day_hours\":17.25,\"weather\":\"Clear\",\"shift_period\":\"Afternoon\",\"shift_movements\":0,\"profile\":{\"callsign\":\"FLUGLOTSE-01\",\"rank\":\"Trainee Controller\",\"xp\":0,\"budget\":1500,\"reputation\":92.0,\"alertness\":100.0,\"unlocked_airports\":[\"ESUP\",\"KSAN\",\"EGSS\",\"EDDI\",\"LSGG\"],\"upgrades\":{},\"story_chapter\":1,\"story_completed\":false,\"total_landings\":0,\"total_takeoffs\":0,\"total_emergencies_handled\":0,\"total_bags_rescued\":0,\"swearing_enabled\":true}}",
+      "name": "default",
+      "welcome": {
+        "badge": "KSFO",
+        "speaker": "Save Loaded",
+        "text": "Welcome back, FLUGLOTSE-01 (Trainee Controller)! Resumed at KSFO.",
+        "total_s": 6.0
+      }
+    },
+    {
+      "code": "DFL1:eyJ2ZXJzaW9uIjoxLCJtb2RlIjoiRnJlZWZvcm0iLCJjdXJyZW50X2FpcnBvcnQiOiJWSEhYIiwidGltZV9vZl9kYXlfaG91cnMiOjIwLjI1LCJ3ZWF0aGVyIjoiUmFpbiIsInNoaWZ0X3BlcmlvZCI6IkFmdGVybm9vbiIsInNoaWZ0X21vdmVtZW50cyI6MCwicHJvZmlsZSI6eyJjYWxsc2lnbiI6IkZMVUdMT1RTRS0wMSIsInJhbmsiOiJUcmFpbmVlIENvbnRyb2xsZXIiLCJ4cCI6OTk5LCJidWRnZXQiOjQzMjEsInJlcHV0YXRpb24iOjkyLjAsImFsZXJ0bmVzcyI6MTAwLjAsInVubG9ja2VkX2FpcnBvcnRzIjpbIkVTVVAiLCJLU0FOIiwiRUdTUyIsIlZISFgiLCJFRERJIiwiTFNHRyJdLCJ1cGdyYWRlcyI6e30sInN0b3J5X2NoYXB0ZXIiOjEsInN0b3J5X2NvbXBsZXRlZCI6ZmFsc2UsInRvdGFsX2xhbmRpbmdzIjowLCJ0b3RhbF90YWtlb2ZmcyI6MCwidG90YWxfZW1lcmdlbmNpZXNfaGFuZGxlZCI6MCwidG90YWxfYmFnc19yZXNjdWVkIjowLCJzd2VhcmluZ19lbmFibGVkIjp0cnVlfX0=",
+      "imported": {
+        "current_airport": "VHHX",
+        "first_tower_entry_seen": true,
+        "mode": "Freeform",
+        "profile": {
+          "alertness": 100.0,
+          "budget": 4321,
+          "callsign": "FLUGLOTSE-01",
+          "rank": "Trainee Controller",
+          "reputation": 92.0,
+          "story_chapter": 1,
+          "story_completed": false,
+          "swearing_enabled": true,
+          "total_bags_rescued": 0,
+          "total_emergencies_handled": 0,
+          "total_landings": 0,
+          "total_takeoffs": 0,
+          "unlocked": [
+            "EDDI",
+            "EGSS",
+            "ESUP",
+            "KSAN",
+            "LSGG",
+            "VHHX"
+          ],
+          "upgrades": [],
+          "xp": 999
+        },
+        "shift_movements": 0,
+        "shift_period": "Afternoon",
+        "story_chapter_state": 1,
+        "story_ending_triggered": false,
+        "swearing_engine": true,
+        "time_of_day_hours": 20.25,
+        "weather": "Rain"
+      },
+      "json": "{\"version\":1,\"mode\":\"Freeform\",\"current_airport\":\"VHHX\",\"time_of_day_hours\":20.25,\"weather\":\"Rain\",\"shift_period\":\"Afternoon\",\"shift_movements\":0,\"profile\":{\"callsign\":\"FLUGLOTSE-01\",\"rank\":\"Trainee Controller\",\"xp\":999,\"budget\":4321,\"reputation\":92.0,\"alertness\":100.0,\"unlocked_airports\":[\"ESUP\",\"KSAN\",\"EGSS\",\"VHHX\",\"EDDI\",\"LSGG\"],\"upgrades\":{},\"story_chapter\":1,\"story_completed\":false,\"total_landings\":0,\"total_takeoffs\":0,\"total_emergencies_handled\":0,\"total_bags_rescued\":0,\"swearing_enabled\":true}}",
+      "name": "freeform_vhhx_rain",
+      "welcome": {
+        "badge": "VHHX",
+        "speaker": "Save Loaded",
+        "text": "Welcome back, FLUGLOTSE-01 (Trainee Controller)! Resumed at VHHX.",
+        "total_s": 6.0
+      }
+    },
+    {
+      "code": "DFL1:eyJ2ZXJzaW9uIjoxLCJtb2RlIjoiU3RvcnkiLCJjdXJyZW50X2FpcnBvcnQiOiJMU0dHIiwidGltZV9vZl9kYXlfaG91cnMiOjE2LjEyMzQ1Nywid2VhdGhlciI6IlNub3ciLCJzaGlmdF9wZXJpb2QiOiJBZnRlcm5vb24iLCJzaGlmdF9tb3ZlbWVudHMiOjMsInByb2ZpbGUiOnsiY2FsbHNpZ24iOiJUb3dlciBcIlplZFwiIFxcIMOcbsOvIiwicmFuayI6IlRyYWluZWUgQ29udHJvbGxlciIsInhwIjowLCJidWRnZXQiOjE1MDAsInJlcHV0YXRpb24iOjg3LjMzMzMsImFsZXJ0bmVzcyI6NjEuNSwidW5sb2NrZWRfYWlycG9ydHMiOlsiRVNVUCIsIkxTR0ciLCJLU0FOIiwiRURESSIsIkVHU1MiXSwidXBncmFkZXMiOnsiRXhwcmVzc0RlSWNlIjoyfSwic3RvcnlfY2hhcHRlciI6Mywic3RvcnlfY29tcGxldGVkIjpmYWxzZSwidG90YWxfbGFuZGluZ3MiOjAsInRvdGFsX3Rha2VvZmZzIjowLCJ0b3RhbF9lbWVyZ2VuY2llc19oYW5kbGVkIjowLCJ0b3RhbF9iYWdzX3Jlc2N1ZWQiOjAsInN3ZWFyaW5nX2VuYWJsZWQiOmZhbHNlfX0=",
+      "imported": {
+        "current_airport": "LSGG",
+        "first_tower_entry_seen": true,
+        "mode": "Story",
+        "profile": {
+          "alertness": 61.5,
+          "budget": 1500,
+          "callsign": "Tower \"Zed\" \\ Ünï",
+          "rank": "Trainee Controller",
+          "reputation": 87.33329772949219,
+          "story_chapter": 3,
+          "story_completed": false,
+          "swearing_enabled": false,
+          "total_bags_rescued": 0,
+          "total_emergencies_handled": 0,
+          "total_landings": 0,
+          "total_takeoffs": 0,
+          "unlocked": [
+            "EDDI",
+            "EGSS",
+            "ESUP",
+            "KSAN",
+            "LSGG"
+          ],
+          "upgrades": [
+            [
+              "ExpressDeIce",
+              2
+            ]
+          ],
+          "xp": 0
+        },
+        "shift_movements": 3,
+        "shift_period": "Afternoon",
+        "story_chapter_state": 3,
+        "story_ending_triggered": false,
+        "swearing_engine": false,
+        "time_of_day_hours": 16.123456954956055,
+        "weather": "Snow"
+      },
+      "json": "{\"version\":1,\"mode\":\"Story\",\"current_airport\":\"LSGG\",\"time_of_day_hours\":16.123457,\"weather\":\"Snow\",\"shift_period\":\"Afternoon\",\"shift_movements\":3,\"profile\":{\"callsign\":\"Tower \\\"Zed\\\" \\\\ Ünï\",\"rank\":\"Trainee Controller\",\"xp\":0,\"budget\":1500,\"reputation\":87.3333,\"alertness\":61.5,\"unlocked_airports\":[\"ESUP\",\"LSGG\",\"KSAN\",\"EDDI\",\"EGSS\"],\"upgrades\":{\"ExpressDeIce\":2},\"story_chapter\":3,\"story_completed\":false,\"total_landings\":0,\"total_takeoffs\":0,\"total_emergencies_handled\":0,\"total_bags_rescued\":0,\"swearing_enabled\":false}}",
+      "name": "story3_one_upgrade_odd_callsign",
+      "welcome": {
+        "badge": "LSGG",
+        "speaker": "Save Loaded",
+        "text": "Welcome back, Tower \"Zed\" \\ Ünï (Trainee Controller)! Resumed at LSGG.",
+        "total_s": 6.0
+      }
+    },
+    {
+      "code": "DFL1:eyJ2ZXJzaW9uIjoxLCJtb2RlIjoiU3RvcnkiLCJjdXJyZW50X2FpcnBvcnQiOiJWSEhYIiwidGltZV9vZl9kYXlfaG91cnMiOjE5LjIsIndlYXRoZXIiOiJXaW5kU2hlYXIiLCJzaGlmdF9wZXJpb2QiOiJOaWdodCIsInNoaWZ0X21vdmVtZW50cyI6MCwicHJvZmlsZSI6eyJjYWxsc2lnbiI6IkZMVUdMT1RTRS0wMSIsInJhbmsiOiJMZWFkIEFwcHJvYWNoIENvbnRyb2xsZXIiLCJ4cCI6MjUwMCwiYnVkZ2V0IjoxMiwicmVwdXRhdGlvbiI6OTIuMCwiYWxlcnRuZXNzIjoxMDAuMCwidW5sb2NrZWRfYWlycG9ydHMiOlsiVkhIWCIsIkVEREkiLCJFU1VQIiwiS1NBTiIsIkVHU1MiLCJMU0dHIl0sInVwZ3JhZGVzIjp7IkFkdmFuY2VkUmFkYXIiOjEsIkNhdElpaUlscyI6MiwiRXh0cmFHcm91bmRDcmV3IjoxLCJFc3ByZXNzb0JhciI6MiwiRXhwcmVzc0RlSWNlIjozLCJIaWdoU3BlZWRTaHV0dGxlIjozLCJBcmZmUmFwaWRSZXNwb25zZSI6MX0sInN0b3J5X2NoYXB0ZXIiOjUsInN0b3J5X2NvbXBsZXRlZCI6ZmFsc2UsInRvdGFsX2xhbmRpbmdzIjo0MSwidG90YWxfdGFrZW9mZnMiOjM3LCJ0b3RhbF9lbWVyZ2VuY2llc19oYW5kbGVkIjo1LCJ0b3RhbF9iYWdzX3Jlc2N1ZWQiOjksInN3ZWFyaW5nX2VuYWJsZWQiOnRydWV9fQ==",
+      "imported": {
+        "current_airport": "VHHX",
+        "first_tower_entry_seen": true,
+        "mode": "Story",
+        "profile": {
+          "alertness": 100.0,
+          "budget": 12,
+          "callsign": "FLUGLOTSE-01",
+          "rank": "Lead Approach Controller",
+          "reputation": 92.0,
+          "story_chapter": 5,
+          "story_completed": false,
+          "swearing_enabled": true,
+          "total_bags_rescued": 9,
+          "total_emergencies_handled": 5,
+          "total_landings": 41,
+          "total_takeoffs": 37,
+          "unlocked": [
+            "EDDI",
+            "EGSS",
+            "ESUP",
+            "KSAN",
+            "LSGG",
+            "VHHX"
+          ],
+          "upgrades": [
+            [
+              "AdvancedRadar",
+              1
+            ],
+            [
+              "ArffRapidResponse",
+              1
+            ],
+            [
+              "CatIiiIls",
+              2
+            ],
+            [
+              "EspressoBar",
+              2
+            ],
+            [
+              "ExpressDeIce",
+              3
+            ],
+            [
+              "ExtraGroundCrew",
+              1
+            ],
+            [
+              "HighSpeedShuttle",
+              3
+            ]
+          ],
+          "xp": 2500
+        },
+        "shift_movements": 0,
+        "shift_period": "Night",
+        "story_chapter_state": 5,
+        "story_ending_triggered": false,
+        "swearing_engine": true,
+        "time_of_day_hours": 19.200000762939453,
+        "weather": "WindShear"
+      },
+      "json": "{\"version\":1,\"mode\":\"Story\",\"current_airport\":\"VHHX\",\"time_of_day_hours\":19.2,\"weather\":\"WindShear\",\"shift_period\":\"Night\",\"shift_movements\":0,\"profile\":{\"callsign\":\"FLUGLOTSE-01\",\"rank\":\"Lead Approach Controller\",\"xp\":2500,\"budget\":12,\"reputation\":92.0,\"alertness\":100.0,\"unlocked_airports\":[\"VHHX\",\"EDDI\",\"ESUP\",\"KSAN\",\"EGSS\",\"LSGG\"],\"upgrades\":{\"AdvancedRadar\":1,\"CatIiiIls\":2,\"ExtraGroundCrew\":1,\"EspressoBar\":2,\"ExpressDeIce\":3,\"HighSpeedShuttle\":3,\"ArffRapidResponse\":1},\"story_chapter\":5,\"story_completed\":false,\"total_landings\":41,\"total_takeoffs\":37,\"total_emergencies_handled\":5,\"total_bags_rescued\":9,\"swearing_enabled\":true}}",
+      "name": "story5_all_upgrades_windshear_night",
+      "welcome": {
+        "badge": "VHHX",
+        "speaker": "Save Loaded",
+        "text": "Welcome back, FLUGLOTSE-01 (Lead Approach Controller)! Resumed at VHHX.",
+        "total_s": 6.0
+      }
+    },
+    {
+      "code": "DFL1:eyJ2ZXJzaW9uIjoxLCJtb2RlIjoiU3RvcnkiLCJjdXJyZW50X2FpcnBvcnQiOiJLQVRMIiwidGltZV9vZl9kYXlfaG91cnMiOjE4LjAsIndlYXRoZXIiOiJUaHVuZGVyc3Rvcm0iLCJzaGlmdF9wZXJpb2QiOiJBZnRlcm5vb24iLCJzaGlmdF9tb3ZlbWVudHMiOjEwLCJwcm9maWxlIjp7ImNhbGxzaWduIjoiRkxVR0xPVFNFLTAxIiwicmFuayI6IkNoaWVmIEFpciBUcmFmZmljIENvbnRyb2xsZXIiLCJ4cCI6ODU3MCwiYnVkZ2V0IjoyNjEyMCwicmVwdXRhdGlvbiI6MTAwLjAsImFsZXJ0bmVzcyI6MTAwLjAsInVubG9ja2VkX2FpcnBvcnRzIjpbIkVERE0iLCJaU1BEIiwiWkJBQSIsIkVTVVAiLCJFRERJIiwiTFNaSCIsIlZJRFAiLCJWSEhIIiwiS1NFQSIsIkVEREYiLCJLU0FOIiwiS09SRCIsIktKRksiLCJLTEFYIiwiRUdMTCIsIktJQUQiLCJLREVOIiwiS0RUVyIsIlZISFgiLCJLTEFTIiwiRUdLSyIsIktBVEwiLCJFR0xDIiwiRUdTUyIsIktTRk8iLCJMU0dHIiwiRVNTQSIsIlZBQkIiXSwidXBncmFkZXMiOnt9LCJzdG9yeV9jaGFwdGVyIjo3LCJzdG9yeV9jb21wbGV0ZWQiOnRydWUsInRvdGFsX2xhbmRpbmdzIjoyNiwidG90YWxfdGFrZW9mZnMiOjI1LCJ0b3RhbF9lbWVyZ2VuY2llc19oYW5kbGVkIjowLCJ0b3RhbF9iYWdzX3Jlc2N1ZWQiOjAsInN3ZWFyaW5nX2VuYWJsZWQiOnRydWV9fQ==",
+      "imported": {
+        "current_airport": "KATL",
+        "first_tower_entry_seen": true,
+        "mode": "Story",
+        "profile": {
+          "alertness": 100.0,
+          "budget": 26120,
+          "callsign": "FLUGLOTSE-01",
+          "rank": "Chief Air Traffic Controller",
+          "reputation": 100.0,
+          "story_chapter": 7,
+          "story_completed": true,
+          "swearing_enabled": true,
+          "total_bags_rescued": 0,
+          "total_emergencies_handled": 0,
+          "total_landings": 26,
+          "total_takeoffs": 25,
+          "unlocked": [
+            "EDDF",
+            "EDDI",
+            "EDDM",
+            "EGKK",
+            "EGLC",
+            "EGLL",
+            "EGSS",
+            "ESSA",
+            "ESUP",
+            "KATL",
+            "KDEN",
+            "KDTW",
+            "KIAD",
+            "KJFK",
+            "KLAS",
+            "KLAX",
+            "KORD",
+            "KSAN",
+            "KSEA",
+            "KSFO",
+            "LSGG",
+            "LSZH",
+            "VABB",
+            "VHHH",
+            "VHHX",
+            "VIDP",
+            "ZBAA",
+            "ZSPD"
+          ],
+          "upgrades": [],
+          "xp": 8570
+        },
+        "shift_movements": 10,
+        "shift_period": "Afternoon",
+        "story_chapter_state": 7,
+        "story_ending_triggered": false,
+        "swearing_engine": true,
+        "time_of_day_hours": 18.0,
+        "weather": "Thunderstorm"
+      },
+      "json": "{\"version\":1,\"mode\":\"Story\",\"current_airport\":\"KATL\",\"time_of_day_hours\":18.0,\"weather\":\"Thunderstorm\",\"shift_period\":\"Afternoon\",\"shift_movements\":10,\"profile\":{\"callsign\":\"FLUGLOTSE-01\",\"rank\":\"Chief Air Traffic Controller\",\"xp\":8570,\"budget\":26120,\"reputation\":100.0,\"alertness\":100.0,\"unlocked_airports\":[\"EDDM\",\"ZSPD\",\"ZBAA\",\"ESUP\",\"EDDI\",\"LSZH\",\"VIDP\",\"VHHH\",\"KSEA\",\"EDDF\",\"KSAN\",\"KORD\",\"KJFK\",\"KLAX\",\"EGLL\",\"KIAD\",\"KDEN\",\"KDTW\",\"VHHX\",\"KLAS\",\"EGKK\",\"KATL\",\"EGLC\",\"EGSS\",\"KSFO\",\"LSGG\",\"ESSA\",\"VABB\"],\"upgrades\":{},\"story_chapter\":7,\"story_completed\":true,\"total_landings\":26,\"total_takeoffs\":25,\"total_emergencies_handled\":0,\"total_bags_rescued\":0,\"swearing_enabled\":true}}",
+      "name": "story_completed_all_airports",
+      "welcome": {
+        "badge": "KATL",
+        "speaker": "Save Loaded",
+        "text": "Welcome back, FLUGLOTSE-01 (Chief Air Traffic Controller)! Resumed at KATL.",
+        "total_s": 6.0
+      }
+    },
+    {
+      "code": "DFL1:eyJ2ZXJzaW9uIjoxLCJtb2RlIjoiTGFuZGluZyIsImN1cnJlbnRfYWlycG9ydCI6IktTRk8iLCJ0aW1lX29mX2RheV9ob3VycyI6MC4wLCJ3ZWF0aGVyIjoiVGh1bmRlcnN0b3JtIiwic2hpZnRfcGVyaW9kIjoiTW9ybmluZyIsInNoaWZ0X21vdmVtZW50cyI6MCwicHJvZmlsZSI6eyJjYWxsc2lnbiI6IkZMVUdMT1RTRS0wMSIsInJhbmsiOiJUcmFpbmVlIENvbnRyb2xsZXIiLCJ4cCI6MCwiYnVkZ2V0IjoxNTAwLCJyZXB1dGF0aW9uIjowLjEsImFsZXJ0bmVzcyI6MTUuMCwidW5sb2NrZWRfYWlycG9ydHMiOlsiRVNVUCIsIkxTR0ciLCJLU0FOIiwiRUdTUyIsIkVEREkiXSwidXBncmFkZXMiOnt9LCJzdG9yeV9jaGFwdGVyIjoxLCJzdG9yeV9jb21wbGV0ZWQiOmZhbHNlLCJ0b3RhbF9sYW5kaW5ncyI6MCwidG90YWxfdGFrZW9mZnMiOjAsInRvdGFsX2VtZXJnZW5jaWVzX2hhbmRsZWQiOjAsInRvdGFsX2JhZ3NfcmVzY3VlZCI6MCwic3dlYXJpbmdfZW5hYmxlZCI6dHJ1ZX19",
+      "imported": {
+        "current_airport": "KSFO",
+        "first_tower_entry_seen": true,
+        "mode": "Freeform",
+        "profile": {
+          "alertness": 15.0,
+          "budget": 1500,
+          "callsign": "FLUGLOTSE-01",
+          "rank": "Trainee Controller",
+          "reputation": 0.10000000149011612,
+          "story_chapter": 1,
+          "story_completed": false,
+          "swearing_enabled": true,
+          "total_bags_rescued": 0,
+          "total_emergencies_handled": 0,
+          "total_landings": 0,
+          "total_takeoffs": 0,
+          "unlocked": [
+            "EDDI",
+            "EGSS",
+            "ESUP",
+            "KSAN",
+            "LSGG"
+          ],
+          "upgrades": [],
+          "xp": 0
+        },
+        "shift_movements": 0,
+        "shift_period": "Morning",
+        "story_chapter_state": 1,
+        "story_ending_triggered": false,
+        "swearing_engine": true,
+        "time_of_day_hours": 0.0,
+        "weather": "Thunderstorm"
+      },
+      "json": "{\"version\":1,\"mode\":\"Landing\",\"current_airport\":\"KSFO\",\"time_of_day_hours\":0.0,\"weather\":\"Thunderstorm\",\"shift_period\":\"Morning\",\"shift_movements\":0,\"profile\":{\"callsign\":\"FLUGLOTSE-01\",\"rank\":\"Trainee Controller\",\"xp\":0,\"budget\":1500,\"reputation\":0.1,\"alertness\":15.0,\"unlocked_airports\":[\"ESUP\",\"LSGG\",\"KSAN\",\"EGSS\",\"EDDI\"],\"upgrades\":{},\"story_chapter\":1,\"story_completed\":false,\"total_landings\":0,\"total_takeoffs\":0,\"total_emergencies_handled\":0,\"total_bags_rescued\":0,\"swearing_enabled\":true}}",
+      "name": "landing_mode_loads_as_freeform",
+      "welcome": {
+        "badge": "KSFO",
+        "speaker": "Save Loaded",
+        "text": "Welcome back, FLUGLOTSE-01 (Trainee Controller)! Resumed at KSFO.",
+        "total_s": 6.0
+      }
+    },
+    {
+      "code": "DFL1:eyJ2ZXJzaW9uIjoxLCJtb2RlIjoiRnJlZWZvcm0iLCJjdXJyZW50X2FpcnBvcnQiOiJLSkZLIiwidGltZV9vZl9kYXlfaG91cnMiOjIzLjk5LCJ3ZWF0aGVyIjoiU25vdyIsInNoaWZ0X3BlcmlvZCI6IkFmdGVybm9vbiIsInNoaWZ0X21vdmVtZW50cyI6MCwicHJvZmlsZSI6eyJjYWxsc2lnbiI6IkZMVUdMT1RTRS0wMSIsInJhbmsiOiJDaGllZiBBaXIgVHJhZmZpYyBDb250cm9sbGVyIiwieHAiOjYwMDAsImJ1ZGdldCI6NDAwMDAwMDAwMCwicmVwdXRhdGlvbiI6MTAwLjAsImFsZXJ0bmVzcyI6MTAwLjAsInVubG9ja2VkX2FpcnBvcnRzIjpbIkVEREkiLCJMU0dHIiwiRUdTUyIsIkVTVVAiLCJLU0FOIiwiS0pGSyJdLCJ1cGdyYWRlcyI6e30sInN0b3J5X2NoYXB0ZXIiOjEsInN0b3J5X2NvbXBsZXRlZCI6ZmFsc2UsInRvdGFsX2xhbmRpbmdzIjowLCJ0b3RhbF90YWtlb2ZmcyI6MCwidG90YWxfZW1lcmdlbmNpZXNfaGFuZGxlZCI6MCwidG90YWxfYmFnc19yZXNjdWVkIjowLCJzd2VhcmluZ19lbmFibGVkIjp0cnVlfX0=",
+      "imported": {
+        "current_airport": "KJFK",
+        "first_tower_entry_seen": true,
+        "mode": "Freeform",
+        "profile": {
+          "alertness": 100.0,
+          "budget": 4000000000,
+          "callsign": "FLUGLOTSE-01",
+          "rank": "Chief Air Traffic Controller",
+          "reputation": 100.0,
+          "story_chapter": 1,
+          "story_completed": false,
+          "swearing_enabled": true,
+          "total_bags_rescued": 0,
+          "total_emergencies_handled": 0,
+          "total_landings": 0,
+          "total_takeoffs": 0,
+          "unlocked": [
+            "EDDI",
+            "EGSS",
+            "ESUP",
+            "KJFK",
+            "KSAN",
+            "LSGG"
+          ],
+          "upgrades": [],
+          "xp": 6000
+        },
+        "shift_movements": 0,
+        "shift_period": "Afternoon",
+        "story_chapter_state": 1,
+        "story_ending_triggered": false,
+        "swearing_engine": true,
+        "time_of_day_hours": 23.989999771118164,
+        "weather": "Snow"
+      },
+      "json": "{\"version\":1,\"mode\":\"Freeform\",\"current_airport\":\"KJFK\",\"time_of_day_hours\":23.99,\"weather\":\"Snow\",\"shift_period\":\"Afternoon\",\"shift_movements\":0,\"profile\":{\"callsign\":\"FLUGLOTSE-01\",\"rank\":\"Chief Air Traffic Controller\",\"xp\":6000,\"budget\":4000000000,\"reputation\":100.0,\"alertness\":100.0,\"unlocked_airports\":[\"EDDI\",\"LSGG\",\"EGSS\",\"ESUP\",\"KSAN\",\"KJFK\"],\"upgrades\":{},\"story_chapter\":1,\"story_completed\":false,\"total_landings\":0,\"total_takeoffs\":0,\"total_emergencies_handled\":0,\"total_bags_rescued\":0,\"swearing_enabled\":true}}",
+      "name": "big_numbers_chief_rank",
+      "welcome": {
+        "badge": "KJFK",
+        "speaker": "Save Loaded",
+        "text": "Welcome back, FLUGLOTSE-01 (Chief Air Traffic Controller)! Resumed at KJFK.",
+        "total_s": 6.0
+      }
+    },
+    {
+      "code": "DFL1:eyJ2ZXJzaW9uIjoxLCJtb2RlIjoiU3RvcnkiLCJjdXJyZW50X2FpcnBvcnQiOiJLU0FOIiwidGltZV9vZl9kYXlfaG91cnMiOjEwLjUsIndlYXRoZXIiOiJDbG91ZHkiLCJzaGlmdF9wZXJpb2QiOiJNb3JuaW5nIiwic2hpZnRfbW92ZW1lbnRzIjoyLCJwcm9maWxlIjp7ImNhbGxzaWduIjoiT0xEIiwicmFuayI6IlRyYWluZWUgQ29udHJvbGxlciIsInhwIjoxMCwiYnVkZ2V0IjoyMCwicmVwdXRhdGlvbiI6NTAuMCwiYWxlcnRuZXNzIjo5MC4wLCJ1bmxvY2tlZF9haXJwb3J0cyI6WyJLU0FOIl0sInVwZ3JhZGVzIjp7IkFkdmFuY2VkUmFkYXIiOjF9LCJzdG9yeV9jaGFwdGVyIjoyLCJzdG9yeV9jb21wbGV0ZWQiOmZhbHNlLCJ0b3RhbF9sYW5kaW5ncyI6MSwidG90YWxfdGFrZW9mZnMiOjEsInRvdGFsX2VtZXJnZW5jaWVzX2hhbmRsZWQiOjAsInRvdGFsX2JhZ3NfcmVzY3VlZCI6MH19",
+      "imported": {
+        "current_airport": "KSAN",
+        "first_tower_entry_seen": true,
+        "mode": "Story",
+        "profile": {
+          "alertness": 90.0,
+          "budget": 20,
+          "callsign": "OLD",
+          "rank": "Trainee Controller",
+          "reputation": 50.0,
+          "story_chapter": 2,
+          "story_completed": false,
+          "swearing_enabled": true,
+          "total_bags_rescued": 0,
+          "total_emergencies_handled": 0,
+          "total_landings": 1,
+          "total_takeoffs": 1,
+          "unlocked": [
+            "KSAN"
+          ],
+          "upgrades": [
+            [
+              "AdvancedRadar",
+              1
+            ]
+          ],
+          "xp": 10
+        },
+        "shift_movements": 2,
+        "shift_period": "Morning",
+        "story_chapter_state": 2,
+        "story_ending_triggered": false,
+        "swearing_engine": true,
+        "time_of_day_hours": 10.5,
+        "weather": "Cloudy"
+      },
+      "json": "{\"version\":1,\"mode\":\"Story\",\"current_airport\":\"KSAN\",\"time_of_day_hours\":10.5,\"weather\":\"Cloudy\",\"shift_period\":\"Morning\",\"shift_movements\":2,\"profile\":{\"callsign\":\"OLD\",\"rank\":\"Trainee Controller\",\"xp\":10,\"budget\":20,\"reputation\":50.0,\"alertness\":90.0,\"unlocked_airports\":[\"KSAN\"],\"upgrades\":{\"AdvancedRadar\":1},\"story_chapter\":2,\"story_completed\":false,\"total_landings\":1,\"total_takeoffs\":1,\"total_emergencies_handled\":0,\"total_bags_rescued\":0}}",
+      "legacy": true,
+      "name": "legacy_no_swearing_field",
+      "welcome": {
+        "badge": "KSAN",
+        "speaker": "Save Loaded",
+        "text": "Welcome back, OLD (Trainee Controller)! Resumed at KSAN.",
+        "total_s": 6.0
+      }
+    },
+    {
+      "code": "  \nDFL1:eyJ2ZXJzaW9uIjoxLCJtb2RlIjoiTGFuZGluZyIsImN1cnJlbnRfYWlycG9ydCI6IktTRk8iLCJ0aW1lX29mX2RheV9ob3VycyI6MTcuMjUsIndlYXRoZXIiOiJDbGVhciIsInNoaWZ0X3BlcmlvZCI6IkFmdGVybm9vbiIsInNoaWZ0X21vdmVtZW50cyI6MCwicHJvZmlsZSI6eyJjYWxsc2lnbiI6IkZMVUdMT1RTRS0wMSIsInJhbmsiOiJUcmFpbmVlIENvbnRyb2xsZXIiLCJ4cCI6MCwiYnVkZ2V0IjoxNTAwLCJyZXB1dGF0aW9uIjo5Mi4wLCJhbGVydG5lc3MiOjEwMC4wLCJ1bmxvY2tlZF9haXJwb3J0cyI6WyJFRERJIiwiRUdTUyIsIktTQU4iLCJMU0dHIiwiRVNVUCJdLCJ1cGdyYWRlcyI6e30sInN0b3J5X2NoYXB0ZXIiOjEsInN0b3J5X2NvbXBsZXRlZCI6ZmFsc2UsInRvdGFsX2xhbmRpbmdzIjowLCJ0b3RhbF90YWtlb2ZmcyI6MCwidG90YWxfZW1lcmdlbmNpZXNfaGFuZGxlZCI6MCwidG90YWxfYmFnc19yZXNjdWVkIjowLCJzd2VhcmluZ19lbmFibGVkIjp0cnVlfX0=\r\n ",
+      "imported": {
+        "current_airport": "KSFO",
+        "first_tower_entry_seen": true,
+        "mode": "Freeform",
+        "profile": {
+          "alertness": 100.0,
+          "budget": 1500,
+          "callsign": "FLUGLOTSE-01",
+          "rank": "Trainee Controller",
+          "reputation": 92.0,
+          "story_chapter": 1,
+          "story_completed": false,
+          "swearing_enabled": true,
+          "total_bags_rescued": 0,
+          "total_emergencies_handled": 0,
+          "total_landings": 0,
+          "total_takeoffs": 0,
+          "unlocked": [
+            "EDDI",
+            "EGSS",
+            "ESUP",
+            "KSAN",
+            "LSGG"
+          ],
+          "upgrades": [],
+          "xp": 0
+        },
+        "shift_movements": 0,
+        "shift_period": "Afternoon",
+        "story_chapter_state": 1,
+        "story_ending_triggered": false,
+        "swearing_engine": true,
+        "time_of_day_hours": 17.25,
+        "weather": "Clear"
+      },
+      "json": "",
+      "legacy": true,
+      "name": "padded_default",
+      "welcome": {
+        "badge": "KSFO",
+        "speaker": "Save Loaded",
+        "text": "Welcome back, FLUGLOTSE-01 (Trainee Controller)! Resumed at KSFO.",
+        "total_s": 6.0
+      }
+    }
+  ]
+}

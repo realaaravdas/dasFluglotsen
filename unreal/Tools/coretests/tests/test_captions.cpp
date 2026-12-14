@@ -269,8 +269,16 @@ DFL_TEST(captions_acceptance_nine_routine_lines_leave_eight_pending) {
 
 DFL_TEST(captions_priority_ttl_and_gap_defaults) {
     CaptionQueue q;
+    q.push("X1", "Y", CaptionCategory::Radio, "Tower, long transmission one two three four five six seven", 3.0f, 0);
+    q.tick(0.05f);
     q.push("E", "X", CaptionCategory::Emergency, "Mayday", 1.0f, 0);
-    q.push("C", "X", CaptionCategory::Colleague, "Hello there", 1.0f, 0);
-    DFL_CHECK(q.pending.empty());     // both released immediately? emergency/colleague are launched on the next tick only
-    // (nothing queued yet: submit() of non-System goes to pending)
+    q.push("R", "X", CaptionCategory::Radio, "Routine call", 1.0f, 0);
+    q.push("K", "X", CaptionCategory::GroundCrew, "Chatter call", 1.0f, 0);
+    DFL_CHECK(q.pending.size() == 3);
+    DFL_CHECK(q.pending[0].priority == TxPriority::Emergency && q.pending[0].ttl_s == 40.0f && q.pending[0].gap_s >= 0.3f && q.pending[0].gap_s < 0.5f);
+    DFL_CHECK(q.pending[1].priority == TxPriority::Routine && q.pending[1].ttl_s == 20.0f);
+    DFL_CHECK(q.pending[2].priority == TxPriority::Chatter && q.pending[2].ttl_s == 14.0f);
+    CaptionQueue l; l.push("Anna", "G", CaptionCategory::Colleague, "Hi", 1.0f, 0); l.tick(0.05f);
+    l.push("Ben", "G", CaptionCategory::Colleague, "Hello", 1.0f, 0);
+    DFL_CHECK(l.pending[0].gap_s >= 0.6f && l.pending[0].gap_s < 1.4f);
 }

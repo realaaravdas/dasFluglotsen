@@ -798,7 +798,23 @@ fn story_golden() -> Value {
         "buy": buy, "transfers": transfers, "freeform": ff, "starts": starts, "atis": atis, "atis_wrap": wrap, "logs": logs, "log_cap": {"len": log_len, "first": log_first} })
 }
 
+/// `save_fixtures --check <file>`: imports every DFL1 code (one per line) with the real Rust game code and prints the result.
+fn check_codes(path: &str) {
+    let text = fs::read_to_string(path).expect("read codes");
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        let mut st = GameState::default();
+        match st.import_save_code(line) {
+            Ok(()) => println!("OK  {} {:?} {} xp={} budget={} rep={} up={} reexport_ok={}", st.current_airport, st.mode, st.profile.callsign, st.profile.xp, st.profile.budget, st.profile.reputation, st.profile.upgrades.len(), st.export_save_code().starts_with("DFL1:")),
+            Err(e) => println!("ERR {}", e),
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--check") {
+        check_codes(&std::env::args().nth(2).expect("codes file"));
+        return;
+    }
     let out: PathBuf = std::env::args().nth(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("../../coretests/tests/fixtures"));
     fs::create_dir_all(&out).expect("create output dir");
     let _ = AirportDef::has_shuttle; // keep the import honest

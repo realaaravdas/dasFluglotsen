@@ -30,31 +30,14 @@
 #include "Dfl/story.h"
 #include "Dfl/upgrades.h"
 #include "Dfl/ground_types.h"
+#include "Dfl/ground_render.h"
+#include "Render/DfAirfieldLights.h"
 
 namespace
 {
 	static std::string ToStd(const FString& S) { return std::string(TCHAR_TO_UTF8(*S)); }
 	static FString ToFStr(const std::string& S) { return FString(UTF8_TO_TCHAR(S.c_str())); }
 
-	static const char* VehicleKindName(dfl::GroundVehicleKind K)
-	{
-		switch (K)
-		{
-		case dfl::GroundVehicleKind::PushbackTug: return "PushbackTug";
-		case dfl::GroundVehicleKind::StairTruck: return "StairTruck";
-		case dfl::GroundVehicleKind::PaxBus: return "PaxBus";
-		case dfl::GroundVehicleKind::BaggageTractor: return "BaggageTractor";
-		case dfl::GroundVehicleKind::FuelTruck: return "FuelTruck";
-		case dfl::GroundVehicleKind::CargoLoader: return "CargoLoader";
-		case dfl::GroundVehicleKind::ToiletTruck: return "ToiletTruck";
-		case dfl::GroundVehicleKind::DeIceTruck: return "DeIceTruck";
-		case dfl::GroundVehicleKind::FireTruck: return "FireTruck";
-		case dfl::GroundVehicleKind::Ambulance: return "Ambulance";
-		case dfl::GroundVehicleKind::AirportShuttle: return "AirportShuttle";
-		case dfl::GroundVehicleKind::CrewBuggy: return "CrewBuggy";
-		}
-		return "";
-	}
 }
 
 ADfGameMode::ADfGameMode()
@@ -128,6 +111,7 @@ void ADfGameMode::StartPlay()
 		else { EnvActor = *EnvIt; }
 
 		LookActor = World->SpawnActor<ADfLookActor>(FVector::ZeroVector, FRotator::ZeroRotator);
+		AirfieldLights = World->SpawnActor<ADfAirfieldLights>(FVector::ZeroVector, FRotator::ZeroRotator);
 	}
 	Super::StartPlay();
 }
@@ -295,6 +279,7 @@ void ADfGameMode::StartSimulation(const FString& Icao, float Hour, dfl::WeatherT
 	Sim->set_profile(State.profile.to_sim_profile());
 	Sim->load_airport(SimAirport);
 
+	if (AirfieldLights) { AirfieldLights->BuildFromAirport(Sim->airport()); }
 	if (EnvActor) { EnvActor->TimeOfDayHours = Hour; EnvActor->TimeScale = 1.f; }
 	if (LookActor && LookActor->Look)
 	{
@@ -384,18 +369,9 @@ void ADfGameMode::BuildGroundInstances()
 {
 	Instances.clear();
 	if (!Sim || !bRenderGroundVehicles) { return; }
-	for (const dfl::GroundVehicle& V : Sim->ground_vehicles())
-	{
-		const std::string Model = dfl::ground_vehicle_model(VehicleKindName(V.kind));
-		if (Model.empty()) { continue; }
-		dfl::ModelInstance I;
-		I.id = V.id;
-		I.model = Model;
-		I.pos = V.pos;
-		I.heading_deg = V.heading_deg;
-		I.beacon = V.beacon_on;
-		Instances.push_back(I);
-	}
+	dfl::GroundRenderOptions Opt;
+	Opt.db = &Db;
+	dfl::build_ground_instances(*Sim, Instances, GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0, &Opt);
 }
 
 void ADfGameMode::Tick(float DeltaSeconds)
@@ -468,6 +444,7 @@ void ADfGameMode::Tick(float DeltaSeconds)
 	}
 
 	// ---- render
+	if (AirfieldLights) { AirfieldLights->SetNightFactor(Sim->night_factor()); }
 	const FVector Cam = CameraLocation();
 	const float Night = Sim->night_factor();
 	if (Traffic)

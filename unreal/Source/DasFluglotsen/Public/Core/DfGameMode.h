@@ -12,6 +12,7 @@
 #include "DfGameMode.generated.h"
 
 class ADfAirportActor;
+class ADfAirfieldLights;
 class ADfEnvironmentActor;
 class ADfLookActor;
 class ADfPlayerCharacter;
@@ -88,6 +89,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UDfTrafficRenderer> Traffic;
 	UPROPERTY(Transient) TObjectPtr<ADfLookActor> LookActor;
 	UPROPERTY(Transient) TObjectPtr<ADfEnvironmentActor> EnvActor;
+	UPROPERTY(Transient) TObjectPtr<ADfAirfieldLights> AirfieldLights;
 
 	TWeakObjectPtr<ADfPlayerCharacter> BoundPawn;
 	int32 LastWeatherIdx = -1;

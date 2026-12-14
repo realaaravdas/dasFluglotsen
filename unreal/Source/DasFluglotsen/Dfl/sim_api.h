@@ -3,6 +3,7 @@
 // Plain C++17, no Unreal includes. Frame/units: see types.h. Speeds in knots, altitude pos.y in metres.
 #pragma once
 #include "Dfl/types.h"
+#include "Dfl/ground_types.h"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -41,6 +42,8 @@ struct Aircraft {
     std::string hold_short_node, hold_msg;
     EmergencyKind emergency = EmergencyKind::None;
     uint16_t squawk = 0; float beacon_flash = 0; bool landing_lights = false, gear_down = false; float smoke_timer = 0;
+    // additive (sim package): taxi deadlock breaker, see Simulation notes in INTEGRATION_sim.md
+    float blocked_s = 0, ignore_sep_s = 0;
 };
 
 enum class CmdKind {
@@ -80,6 +83,48 @@ struct Difficulty {
     float traffic() const;                   // spawn-rate multiplier, see FEATURES.md F-AIR-01
 };
 
+
+// ===================================================================================================================
+// Additive extensions (sim package). Nothing above this line was changed.
+// ===================================================================================================================
+class TaxiNet;                                // Dfl/taxinet.h
+
+enum class SimMode { Freeform, Story, Landing };            // Landing = menu showcase: no clearances needed, frozen clock
+enum class ShiftPeriod { Morning, Afternoon, Night };
+enum class DisasterKind { EngineFire, GearMalfunction, MedicalEmergency, RadioBlackout, DroppedBagRunway, TowerPowerOutage, Microburst };
+
+struct ActiveDisaster {
+    DisasterKind kind = DisasterKind::EngineFire;
+    uint32_t target_aircraft_id = 0;         // 0 = none
+    bool has_fod = false; Vec3 fod_pos;      // DroppedBagRunway: suitcase position
+    float remaining_s = 0; bool resolved = false;
+};
+
+/** Upgrade levels the sim reads (owned by the state package; push them in with Simulation::set_upgrades). */
+struct UpgradeLevels { int cat_iii_ils = 0, extra_ground_crew = 0, express_deice = 0, espresso_bar = 0; };
+
+struct Totals { int landings = 0, takeoffs = 0, emergencies_handled = 0, bags_rescued = 0; };
+
+/** One completed movement (arrival rollout finished / departure airborne). The state package drives story progression off these. */
+struct MovementEvent { bool is_landing = false; std::string callsign; };
+
+/** Caption-style message the sim wants shown (the state/comms package owns the caption queue). */
+enum class NoticeCategory { Radio, Emergency, System, Environment, GroundCrew };
+struct Notice { NoticeCategory category = NoticeCategory::System; std::string speaker, badge, text; float duration_s = 5; };
+
+/** Something on the ground aircraft must react to (people, buggies). Port of player.rs::Hazard. */
+struct Hazard { Vec2 pos; float radius = 1; int buggy = -1; bool moving = false; int on_runway = -1; };
+enum class HitKind { Stopped, Rejected, WentAround };
+struct HazardHit { HitKind kind = HitKind::Stopped; std::string callsign; int buggy = -1; bool on_runway = false; };
+
+/** Highway cars, harbour ships, maglev (environment.rs AmbientTraffic). */
+enum class AmbientKind { HighwayCar, HarborShip, MaglevTrain };
+struct AmbientTraffic {
+    AmbientKind kind = AmbientKind::HighwayCar;
+    Vec3 pos; float heading_deg = 0, speed_mps = 0; Rgb color;
+    float track_offset = 0, track_len = 0; Vec2 track_center; float track_yaw = 0;
+};
+
 class Simulation {
 public:
     Simulation(const Database* db, uint32_t seed);
@@ -110,6 +155,58 @@ public:
     std::string nearest_node(Vec2 p) const;
     std::string edge_label(const std::string& a, const std::string& b) const;   // taxiway letter / runway designator
     std::string validate_route(const std::vector<std::string>& nodes) const;    // "" = ok, else reason
+
+    // =============== additive API (sim package) ===============
+    // --- configuration (call before/while running; all optional) ---
+    void set_mode(SimMode m); SimMode mode() const;           // default Freeform
+    void set_time_scale(float s);                             // default 1.0 (45 real s per game hour)
+    void set_wind(float dir_deg, float speed_kts);
+    void set_upgrades(const UpgradeLevels& u);
+    void set_profile(const Profile& p);                       // push reputation/xp/budget in from a loaded save
+    void reset_stats();                                       // new shift: zero ShiftStats and the log
+    const Difficulty& difficulty() const;
+
+    // --- environment (src/sim/environment.rs): pure functions of clock + weather, refreshed every tick ---
+    Vec3 sun_direction() const; Vec3 sun_color() const; Vec3 ambient_color() const;
+    float night_factor() const; float aurora_strength() const; float visibility_m() const;
+    ShiftPeriod shift_period() const; int day_count() const; float alertness() const;
+    char atis_letter() const;
+    const std::vector<AmbientTraffic>& ambient_traffic() const;
+
+    // --- disasters (src/sim/disasters.rs + mod.rs trigger_disaster) ---
+    bool trigger_disaster(DisasterKind k);                    // false (and nothing happens) if one is already active
+    void trigger_disaster_forced(DisasterKind k);             // Rust behaviour: replaces any active disaster (debug buttons / scripted story)
+    const ActiveDisaster* active_disaster() const;            // null when none
+    bool power_outage() const;                                // TowerPowerOutage active: ambient light is scaled 0.16
+    bool use_light_gun(bool green);                           // NORDO aircraft + steady green => cleared; returns true if one was cleared
+    bool press_emergency_alarm();                             // ends a power outage, dispatches fire/ambulance; true if an outage ended
+    float alarm_flash_s() const;
+    const Totals& totals() const;
+
+    // --- ground ops (src/sim/ground.rs) ---
+    const std::vector<GroundVehicle>& ground_vehicles() const;
+    const std::vector<Jetbridge>& jetbridges() const;
+    const std::vector<GroundPerson>& ground_people() const;
+
+    // --- player-world hazards (camera drone, people, buggies) ---
+    void set_drone(bool active, Vec3 pos);
+    void set_hazards(const std::vector<Hazard>& h);
+    std::vector<HazardHit> drain_hazard_hits();
+
+    // --- event streams the state/comms layer consumes ---
+    std::vector<MovementEvent> drain_movements();
+    std::vector<Notice> drain_notices();
+
+    const TaxiNet& taxinet() const;
+
+    // --- scripted scenarios / tutorials / tests ---
+    int max_aircraft() const;                                 // clamp(round(7*traffic), 3, 13); Landing mode: 5
+    void set_spawn_enabled(bool on);                          // false stops the random spawn timer (default true)
+    void set_random_disasters(bool on);                       // false stops the periodic random disaster timer (default true)
+    void clear_traffic();                                     // removes every aircraft (stats untouched)
+    /** Spawns one aircraft immediately (see Rust spawn_aircraft). gate_id empty = random free gate. Returns its id (0 on failure). */
+    uint32_t spawn_now(bool inbound, int runway_idx, const std::string& gate_id = std::string());
+    Aircraft* find_mutable(uint32_t id);                      // direct state access for scripted scenarios
 
 private:
     struct Impl; Impl* impl_;

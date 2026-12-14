@@ -12,8 +12,9 @@ namespace {
 bool starts_with(const std::string& s, const char* p) { return s.compare(0, std::strlen(p), p) == 0; }
 float clampf(float x, float lo, float hi) { return x < lo ? lo : (x > hi ? hi : x); }
 
-RenderLook bucket_look(float rough, float metal, bool emissive) {
+RenderLook bucket_look(float rough, float metal, bool emissive, bool window) {
     RenderLook l;
+    l.window = window;
     l.roughness = rough < 0.12f ? 0.05f : (rough < 0.35f ? 0.25f : (rough < 0.65f ? 0.5f : 0.8f));
     l.metallic = metal < 0.12f ? 0.f : (metal < 0.5f ? 0.3f : 0.85f);
     l.emissive = emissive;
@@ -21,7 +22,7 @@ RenderLook bucket_look(float rough, float metal, bool emissive) {
 }
 int look_index(std::vector<RenderLook>& looks, const RenderLook& l) {
     for (size_t i = 0; i < looks.size(); ++i)
-        if (looks[i].roughness == l.roughness && looks[i].metallic == l.metallic && looks[i].emissive == l.emissive) return static_cast<int>(i);
+        if (looks[i].roughness == l.roughness && looks[i].metallic == l.metallic && looks[i].emissive == l.emissive && looks[i].window == l.window) return static_cast<int>(i);
     looks.push_back(l);
     return static_cast<int>(looks.size() - 1);
 }
@@ -88,11 +89,57 @@ bool cluster_decimate(const GlbPrimitive& m, float cell, GlbPrimitive& out) {
     return out.idx.size() * 10 < m.idx.size() * 6 && out.idx.size() >= 9;
 }
 
+
+void compute_tangents(const std::vector<float>& pos, const std::vector<float>& nrm, const std::vector<float>& uv, const std::vector<uint32_t>& idx, std::vector<float>& tan_out) {
+    const size_t nv = pos.size() / 3;
+    tan_out.assign(nv * 4, 0.f);
+    if (nrm.size() != nv * 3 || uv.size() != nv * 2) return;
+    std::vector<float> ts(nv * 3, 0.f), bs(nv * 3, 0.f);
+    for (size_t t = 0; t + 2 < idx.size(); t += 3) {
+        const uint32_t a = idx[t], b = idx[t + 1], c = idx[t + 2];
+        if (a >= nv || b >= nv || c >= nv) continue;
+        float e1[3], e2[3];
+        for (int k = 0; k < 3; ++k) { e1[k] = pos[b * 3 + static_cast<size_t>(k)] - pos[a * 3 + static_cast<size_t>(k)]; e2[k] = pos[c * 3 + static_cast<size_t>(k)] - pos[a * 3 + static_cast<size_t>(k)]; }
+        const float du1 = uv[b * 2] - uv[a * 2], dv1 = uv[b * 2 + 1] - uv[a * 2 + 1];
+        const float du2 = uv[c * 2] - uv[a * 2], dv2 = uv[c * 2 + 1] - uv[a * 2 + 1];
+        const float det = du1 * dv2 - du2 * dv1;
+        if (std::fabs(det) < 1e-12f) continue;
+        const float r = 1.f / det;
+        float tv[3], bv[3];
+        for (int k = 0; k < 3; ++k) { tv[k] = (e1[k] * dv2 - e2[k] * dv1) * r; bv[k] = (e2[k] * du1 - e1[k] * du2) * r; }
+        const float cx = e1[1] * e2[2] - e1[2] * e2[1], cy = e1[2] * e2[0] - e1[0] * e2[2], cz = e1[0] * e2[1] - e1[1] * e2[0];
+        const float area = std::sqrt(cx * cx + cy * cy + cz * cz);
+        const float tl = std::sqrt(tv[0] * tv[0] + tv[1] * tv[1] + tv[2] * tv[2]), bl = std::sqrt(bv[0] * bv[0] + bv[1] * bv[1] + bv[2] * bv[2]);
+        if (tl < 1e-20f || bl < 1e-20f || area < 1e-20f) continue;
+        const uint32_t vs[3] = {a, b, c};
+        for (uint32_t v : vs)
+            for (int k = 0; k < 3; ++k) { ts[v * 3 + static_cast<size_t>(k)] += tv[k] / tl * area; bs[v * 3 + static_cast<size_t>(k)] += bv[k] / bl * area; }
+    }
+    for (size_t i = 0; i < nv; ++i) {
+        const float n[3] = {nrm[i * 3], nrm[i * 3 + 1], nrm[i * 3 + 2]};
+        float t[3] = {ts[i * 3], ts[i * 3 + 1], ts[i * 3 + 2]};
+        const float d = n[0] * t[0] + n[1] * t[1] + n[2] * t[2];
+        for (int k = 0; k < 3; ++k) t[k] -= n[k] * d;
+        float l = std::sqrt(t[0] * t[0] + t[1] * t[1] + t[2] * t[2]);
+        if (l < 1e-12f) {   // no usable uv gradient: any vector perpendicular to the normal
+            const float ax[3] = {std::fabs(n[0]) < 0.9f ? 1.f : 0.f, std::fabs(n[0]) < 0.9f ? 0.f : 1.f, 0.f};
+            const float dd = n[0] * ax[0] + n[1] * ax[1] + n[2] * ax[2];
+            for (int k = 0; k < 3; ++k) t[k] = ax[k] - n[k] * dd;
+            l = std::sqrt(t[0] * t[0] + t[1] * t[1] + t[2] * t[2]);
+            if (l < 1e-12f) { t[0] = 1.f; t[1] = t[2] = 0.f; l = 1.f; }
+        }
+        for (int k = 0; k < 3; ++k) t[k] /= l;
+        const float cn[3] = {n[1] * t[2] - n[2] * t[1], n[2] * t[0] - n[0] * t[2], n[0] * t[1] - n[1] * t[0]};
+        const float sgn = cn[0] * bs[i * 3] + cn[1] * bs[i * 3 + 1] + cn[2] * bs[i * 3 + 2];
+        tan_out[i * 4] = t[0]; tan_out[i * 4 + 1] = t[1]; tan_out[i * 4 + 2] = t[2]; tan_out[i * 4 + 3] = sgn < 0.f ? -1.f : 1.f;
+    }
+}
+
 namespace {
 
 struct Key {
-    int part; Role role; int look; bool gear, detail, light; uint8_t tiers;
-    bool operator==(const Key& o) const { return part == o.part && role == o.role && look == o.look && gear == o.gear && detail == o.detail && light == o.light && tiers == o.tiers; }
+    int part; Role role; int look; bool gear, detail, light; uint8_t tiers; int ib, im, in;
+    bool operator==(const Key& o) const { return part == o.part && role == o.role && look == o.look && gear == o.gear && detail == o.detail && light == o.light && tiers == o.tiers && ib == o.ib && im == o.im && in == o.in; }
 };
 
 // Appends a primitive (already in glTF frame, world-transformed) to a section converting to the Unreal frame.
@@ -144,18 +191,23 @@ bool build_render_model(const GlbModel& glb, const std::string& name, const Mode
         out.parts.push_back(p);
         return static_cast<int>(out.parts.size() - 1);
     };
-    auto get_section = [&](const Key& k, const std::string& slot, const GlbMaterial* mat) -> RenderSection& {
+    auto img_name = [&](int im) -> std::string { return (im >= 0 && static_cast<size_t>(im) < glb.images.size()) ? glb.images[static_cast<size_t>(im)].name : std::string(); };
+    auto get_section = [&](const Key& k, const std::string& slot) -> RenderSection& {
         for (size_t i = 0; i < keys.size(); ++i) if (keys[i] == k) return out.sections[i];
         keys.push_back(k);
         out.sections.emplace_back();
         RenderSection& s = out.sections.back();
         s.part = k.part; s.role = k.role; s.look = k.look; s.gear = k.gear; s.detail = k.detail; s.light = k.light; s.tiers = k.tiers; s.slot = slot;
-        if (mat) {
-            auto tex_name = [&](int ti) -> std::string { if (ti < 0 || static_cast<size_t>(ti) >= glb.textures.size()) return std::string(); const int im = glb.textures[static_cast<size_t>(ti)].image; return (im >= 0 && static_cast<size_t>(im) < glb.images.size()) ? glb.images[static_cast<size_t>(im)].name : std::string(); };
-            s.base_tex = tex_name(mat->base_tex); s.mr_tex = tex_name(mat->mr_tex); s.normal_tex = tex_name(mat->normal_tex);
-        }
+        s.img_base = k.ib; s.img_mr = k.im; s.img_nrm = k.in;
+        s.base_tex = img_name(k.ib); s.mr_tex = img_name(k.im); s.normal_tex = img_name(k.in);
         out.parts[static_cast<size_t>(k.part)].sections.push_back(static_cast<int>(out.sections.size() - 1));
         return s;
+    };
+    // glTF texture index -> image index (valid image only)
+    auto tex_image = [&](int ti) -> int {
+        if (ti < 0 || static_cast<size_t>(ti) >= glb.textures.size()) return -1;
+        const int im = glb.textures[static_cast<size_t>(ti)].image;
+        return (im >= 0 && static_cast<size_t>(im) < glb.images.size()) ? im : -1;
     };
 
     for (const GlbNode& node : glb.nodes) {
@@ -180,20 +232,25 @@ bool build_render_model(const GlbModel& glb, const std::string& name, const Mode
                 rough = 0.03f; metal = 0.9f;
                 colour = Rgb{std::fmax(colour.r, 0.075f), std::fmax(colour.g, 0.09f), std::fmax(colour.b, 0.105f)};   // coated glass reflects ~10 % of the sky
             }
-            const int look = look_index(out.looks, bucket_look(rough, metal, light));
+            const bool window = slot == "light_cabin";
+            if (window) colour = Rgb{0.95f, 0.78f, 0.50f};   // warm cabin lighting (the authored factor is a very dim emissive)
+            const int look = look_index(out.looks, bucket_look(rough, metal, light || window, window));
+            // textured: the base-colour image decides; mr / normal images only count together with it. Lamps and glass never carry textures.
+            int ib = light || window ? -1 : tex_image(mat.base_tex), im = -1, in = -1;
+            if (ib >= 0) { im = tex_image(mat.mr_tex); in = tex_image(mat.normal_tex); }
 
             const size_t tris = prim.triangle_count();
             // full-detail copy
             GlbPrimitive lod;
             const bool has_lod = !detail && !light && tris >= 600 && cluster_decimate(prim, 0.42f, lod);
-            Key k{part, role, look, gear, detail, light, 0};
+            Key k{part, role, look, gear, detail, light, 0, ib, im, in};
             k.tiers = detail ? 1 : (has_lod ? 3 : 7);
-            append_prim(get_section(k, slot, &mat), prim, node.world, colour);
+            append_prim(get_section(k, slot), prim, node.world, colour);
             out.triangles_full += tris;
             if (!detail) {
                 if (has_lod) {
                     Key kl = k; kl.tiers = 4;
-                    append_prim(get_section(kl, slot, &mat), lod, node.world, colour);
+                    append_prim(get_section(kl, slot), lod, node.world, colour);
                     out.triangles_far += lod.triangle_count();
                 } else {
                     out.triangles_far += tris;
@@ -202,6 +259,14 @@ bool build_render_model(const GlbModel& glb, const std::string& name, const Mode
         }
     }
     if (out.sections.empty()) { if (error) *error = "model has no geometry"; return false; }
+    for (RenderSection& s : out.sections) {
+        if (s.img_nrm >= 0) compute_tangents(s.pos, s.nrm, s.uv, s.idx, s.tan);
+        for (int im : {s.img_base, s.img_mr, s.img_nrm}) {
+            if (im < 0) continue;
+            if (std::find(out.used_images.begin(), out.used_images.end(), im) == out.used_images.end()) out.used_images.push_back(im);
+        }
+    }
+    std::sort(out.used_images.begin(), out.used_images.end());
     return true;
 }
 

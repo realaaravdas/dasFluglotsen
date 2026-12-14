@@ -170,3 +170,68 @@ DFL_TEST(model_fill_rgba_quantises_like_dfmesh_col) {
     DFL_CHECK(c.size() == 8 && c[0] == 0 && c[1] == 128 && c[2] == 255 && c[3] == 255 && c[4] == 0);
     DFL_CHECK(color_to_byte(-1.f) == 0 && color_to_byte(0.96f) == 245);
 }
+
+DFL_TEST(model_textured_sections_carry_image_sets_and_tangents) {
+    RenderModel rm; GlbModel g;
+    DFL_CHECK(build("A320", rm, &g));
+    size_t textured = 0, with_nrm = 0, tiles = 0;
+    bool livery_fuselage = false, lamps_untextured = true, glass_untextured = true;
+    for (const RenderSection& s : rm.sections) {
+        if (s.textured()) {
+            ++textured;
+            DFL_CHECK(static_cast<size_t>(s.img_base) < g.images.size());
+            DFL_CHECK(s.base_tex == g.images[static_cast<size_t>(s.img_base)].name);
+            if (s.img_mr >= 0) DFL_CHECK(g.images[static_cast<size_t>(s.img_mr)].name.size() > 3);
+            if (s.role == Role::LiveryBody && s.base_tex == "fuselage_A320_base") livery_fuselage = true;
+            if (s.base_tex == "alu_panel_base" || s.base_tex == "steel_rust_base" || s.base_tex == "rubber_base") ++tiles;
+        }
+        if (s.img_nrm >= 0) {
+            ++with_nrm;
+            DFL_CHECK(s.tan.size() == s.vertex_count() * 4);
+            for (size_t i = 0; i < s.vertex_count(); ++i) {
+                const float l = s.tan[i*4]*s.tan[i*4] + s.tan[i*4+1]*s.tan[i*4+1] + s.tan[i*4+2]*s.tan[i*4+2];
+                const float d = s.tan[i*4]*s.nrm[i*3] + s.tan[i*4+1]*s.nrm[i*3+1] + s.tan[i*4+2]*s.nrm[i*3+2];
+                DFL_CHECK(std::fabs(l - 1.f) < 1e-3f && std::fabs(d) < 1e-2f && std::fabs(std::fabs(s.tan[i*4+3]) - 1.f) < 1e-6f);
+            }
+        } else {
+            DFL_CHECK(s.tan.empty());
+        }
+        if (s.light && s.textured()) lamps_untextured = false;
+        if (s.slot == "glass" && s.textured()) glass_untextured = false;
+    }
+    DFL_CHECK(textured > 8 && with_nrm == textured);
+    DFL_CHECK(livery_fuselage);
+    DFL_CHECK(tiles >= 3);
+    DFL_CHECK(lamps_untextured && glass_untextured);
+    DFL_CHECK(!rm.used_images.empty() && rm.used_images.size() <= g.images.size());
+    for (size_t i = 1; i < rm.used_images.size(); ++i) DFL_CHECK(rm.used_images[i - 1] < rm.used_images[i]);
+    // cabin window rows: lit warm, marked as window look
+    bool window_seen = false;
+    for (const RenderSection& s : rm.sections) if (s.slot == "light_cabin") { window_seen = true; DFL_CHECK(rm.looks[static_cast<size_t>(s.look)].window && rm_look_emissive(rm, s) && s.rgba[0] > 200); }
+    DFL_CHECK(window_seen);
+    // no-texture models stay texture free
+    RenderModel jb; DFL_CHECK(build("jb_section", jb));
+    for (const RenderSection& s : jb.sections) DFL_CHECK(!s.textured() && s.tan.empty());
+    DFL_CHECK(jb.used_images.empty());
+}
+
+DFL_TEST(model_compute_tangents_follow_u_with_handedness) {
+    // quad in the XY plane (UE frame, z up would be the normal here: use +Z normal), u along +x, v along +y -> T = +x, B = +y, cross(N,T) = +y => w = +1
+    std::vector<float> pos = {0,0,0, 1,0,0, 1,1,0, 0,1,0}, nrm = {0,0,1, 0,0,1, 0,0,1, 0,0,1}, uv = {0,0, 1,0, 1,1, 0,1}, tan;
+    std::vector<uint32_t> idx = {0, 1, 2, 0, 2, 3};
+    compute_tangents(pos, nrm, uv, idx, tan);
+    DFL_CHECK(tan.size() == 16);
+    for (int i = 0; i < 4; ++i) { DFL_CHECK_NEAR(tan[i*4], 1.0, 1e-5); DFL_CHECK_NEAR(tan[i*4+1], 0.0, 1e-5); DFL_CHECK_NEAR(tan[i*4+3], 1.0, 1e-6); }
+    // mirrored v (v runs along -y): T stays +x, B = -y, cross(N,T) = +y -> w = -1
+    std::vector<float> uv2 = {0,1, 1,1, 1,0, 0,0};
+    compute_tangents(pos, nrm, uv2, idx, tan);
+    for (int i = 0; i < 4; ++i) { DFL_CHECK_NEAR(tan[i*4], 1.0, 1e-5); DFL_CHECK_NEAR(tan[i*4+3], -1.0, 1e-6); }
+    // u along +y: T = +y
+    std::vector<float> uv3 = {0,0, 0,1, 1,1, 1,0};
+    compute_tangents(pos, nrm, uv3, idx, tan);
+    for (int i = 0; i < 4; ++i) { DFL_CHECK_NEAR(tan[i*4+1], 1.0, 1e-5); DFL_CHECK_NEAR(tan[i*4], 0.0, 1e-5); }
+    // degenerate uv: still a unit tangent perpendicular to the normal
+    std::vector<float> uv0 = {0,0, 0,0, 0,0, 0,0};
+    compute_tangents(pos, nrm, uv0, idx, tan);
+    for (int i = 0; i < 4; ++i) { DFL_CHECK_NEAR(tan[i*4+2], 0.0, 1e-5); DFL_CHECK_NEAR(tan[i*4]*tan[i*4] + tan[i*4+1]*tan[i*4+1], 1.0, 1e-5); }
+}

@@ -108,5 +108,8 @@ private:
 	FVector CameraLocation() const;
 	ADfPlayerCharacter* GetPlayerPawn() const;
 	void Boot();
+	void RunDiagnostics();
+	float DiagTimer = 0.f;
+	bool bDiagDone = false;
 	void StartSimulation(const FString& Icao, float Hour, dfl::WeatherType Weather, float Difficulty);
 };

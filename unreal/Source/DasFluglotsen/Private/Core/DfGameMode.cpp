@@ -12,6 +12,11 @@
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Engine/StaticMeshActor.h"
+#include "Components/StaticMeshComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "GameFramework/Info.h"
+#include "GameFramework/HUD.h"
+#include "GameFramework/Controller.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
@@ -85,26 +90,26 @@ void ADfGameMode::StartPlay()
 	UWorld* World = GetWorld();
 	if (World && bClearTemplateLevel)
 	{
-		// The default starter level ships its own sun/sky/fog and a checkerboard floor; they would fight with ours.
+		// The default starter level ships its own sun/sky/fog, a checkerboard floor and (in some templates) hills.
+		// Everything that renders geometry or light and is not ours is removed; the airport actor builds the world.
 		TArray<AActor*> Doomed;
 		for (TActorIterator<AActor> It(World); It; ++It)
 		{
 			AActor* A = *It;
-			if (A->IsA<ADfEnvironmentActor>() || A == this) { continue; }
-			// Catches plain light/sky actors and Blueprint rigs such as the starter level's "SunSky".
-			if (A->FindComponentByClass<UDirectionalLightComponent>() || A->FindComponentByClass<USkyAtmosphereComponent>()
-				|| A->FindComponentByClass<USkyLightComponent>() || A->FindComponentByClass<UExponentialHeightFogComponent>())
-			{
-				UE_LOG(LogDfl, Log, TEXT("Removing starter-level actor %s (%s)"), *A->GetName(), *A->GetClass()->GetName());
-				Doomed.Add(A);
-				continue;
-			}
-#if WITH_EDITOR
-			if (Cast<AStaticMeshActor>(A) && A->GetActorLabel().Contains(TEXT("Floor"))) { Doomed.Add(A); }
-#endif
+			if (A == this || A->IsA<ADfEnvironmentActor>()) { continue; }
+			const FString Pkg = A->GetClass()->GetOutermost()->GetName();
+			const bool bOurs = Pkg.Contains(TEXT("DasFluglotsen"));
+			if (bOurs || A->IsA<APawn>() || A->IsA<AController>() || A->IsA<AInfo>() || A->IsA<AHUD>()) { continue; }
+			const FString ClassName = A->GetClass()->GetName();
+			const bool bLight = A->FindComponentByClass<UDirectionalLightComponent>() || A->FindComponentByClass<USkyAtmosphereComponent>()
+				|| A->FindComponentByClass<USkyLightComponent>() || A->FindComponentByClass<UExponentialHeightFogComponent>();
+			const bool bGeometry = Cast<AStaticMeshActor>(A) || ClassName.Contains(TEXT("Landscape")) || ClassName.Contains(TEXT("Foliage"))
+				|| A->FindComponentByClass<UStaticMeshComponent>() || A->FindComponentByClass<USkeletalMeshComponent>();
+			UE_LOG(LogDfl, Log, TEXT("Level actor: %s (%s) -> %s"), *A->GetName(), *ClassName, (bLight || bGeometry) ? TEXT("REMOVED") : TEXT("kept"));
+			if (bLight || bGeometry) { Doomed.Add(A); }
 		}
 		for (AActor* A : Doomed) { A->Destroy(); }
-		if (Doomed.Num() > 0) { UE_LOG(LogDfl, Log, TEXT("Removed %d starter-level lighting/floor actors"), Doomed.Num()); }
+		UE_LOG(LogDfl, Log, TEXT("Removed %d starter-level actors (lights, sky, floor, hills)"), Doomed.Num());
 	}
 	if (World)
 	{
@@ -418,6 +423,9 @@ void ADfGameMode::Tick(float DeltaSeconds)
 		Ui->Tick(DeltaSeconds, Sim.get());
 	}
 
+	DiagTimer += DeltaSeconds;
+	if (!bDiagDone && DiagTimer > 4.f) { bDiagDone = true; RunDiagnostics(); }
+
 	if (!bPlaying || !Sim) { return; }
 	const bool bPaused = Ui.IsValid() && Ui->IsPaused();
 	if (EnvActor) { EnvActor->TimeScale = bPaused ? 0.f : 1.f; }
@@ -468,4 +476,25 @@ void ADfGameMode::Tick(float DeltaSeconds)
 		BuildGroundInstances();
 		Traffic->SyncInstances(Instances, Cam, static_cast<float>(GetWorld()->GetTimeSeconds()), Night);
 	}
+}
+
+void ADfGameMode::RunDiagnostics()
+{
+	APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	if (!PC) { return; }
+	FVector Loc; FRotator Rot;
+	PC->GetPlayerViewPoint(Loc, Rot);
+	FString Msg = FString::Printf(TEXT("DIAG eye=(%.0f, %.0f, %.0f) cm yaw=%.0f pitch=%.0f"), Loc.X, Loc.Y, Loc.Z, Rot.Yaw, Rot.Pitch);
+	FHitResult Hit;
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(DflDiag), false);
+	if (GetWorld()->LineTraceSingleByChannel(Hit, Loc, Loc + Rot.Vector() * 2000000.f, ECC_Visibility, Q) && Hit.GetActor())
+	{
+		Msg += FString::Printf(TEXT(" | first hit: %s (%s) at %.0f m"), *Hit.GetActor()->GetName(), *Hit.GetActor()->GetClass()->GetName(), Hit.Distance / 100.f);
+	}
+	else { Msg += TEXT(" | first hit: nothing with collision"); }
+	int32 Count = 0;
+	for (TActorIterator<ADfAirportActor> It(GetWorld()); It; ++It) { ++Count; Msg += FString::Printf(TEXT(" | airport actor %s relief %.2f"), *It->Icao, It->TerrainRelief); }
+	if (Count == 0) { Msg += TEXT(" | NO airport actor"); }
+	UE_LOG(LogDfl, Log, TEXT("%s"), *Msg);
+	if (GEngine) { GEngine->AddOnScreenDebugMessage(-1, 20.f, FColor::Yellow, Msg); }
 }

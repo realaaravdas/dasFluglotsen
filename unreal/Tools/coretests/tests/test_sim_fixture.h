@@ -44,4 +44,27 @@ inline int count_log(const dfl::Simulation& s, const char* needle) {
     int n = 0; for (const auto& e : s.log()) if (e.text.find(needle) != std::string::npos) ++n; return n;
 }
 
+/** A simple auto-clearing controller: answers every waiting aircraft. Call about once per game second. */
+inline void ai_step(dfl::Simulation& s, bool serialise_runway = true) {
+    using namespace dfl;
+    std::vector<Command> todo;
+    std::vector<int> busy(s.airport().runways.size(), 0);
+    for (const auto& a : s.aircraft())
+        if (a.phase == FlightPhase::LineUpAndWait || a.phase == FlightPhase::TakeoffRoll || a.phase == FlightPhase::LandingRollout) busy[(size_t)a.assigned_runway] = 1;
+    for (const auto& a : s.aircraft()) {
+        Command c; c.aircraft_id = a.id;
+        switch (a.phase) {
+            case FlightPhase::InboundApproach: case FlightPhase::FinalApproach:
+                if (!a.cleared_to_land) { c.kind = CmdKind::ClearLand; todo.push_back(c); } break;
+            case FlightPhase::TaxiToGate: if (!a.taxi_cleared) { c.kind = CmdKind::TaxiToGate; todo.push_back(c); } break;
+            case FlightPhase::AtGateTurnaround: if (a.turnaround_timer_s <= 0 && !a.pushback_cleared) { c.kind = CmdKind::TaxiToRunway; c.runway_idx = a.assigned_runway; todo.push_back(c); } break;
+            case FlightPhase::TaxiToRunway: if (!a.taxi_cleared) { c.kind = CmdKind::TaxiToRunway; c.runway_idx = a.assigned_runway; todo.push_back(c); } break;
+            case FlightPhase::HoldShort: case FlightPhase::LineUpAndWait:
+                if (!a.cleared_for_takeoff && !(serialise_runway && busy[(size_t)a.assigned_runway] && a.phase == FlightPhase::HoldShort)) { c.kind = CmdKind::ClearTakeoff; todo.push_back(c); busy[(size_t)a.assigned_runway] = 1; } break;
+            default: break;
+        }
+    }
+    for (const auto& c : todo) s.issue(c);
+}
+
 } // namespace simfx

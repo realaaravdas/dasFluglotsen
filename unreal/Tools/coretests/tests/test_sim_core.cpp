@@ -442,3 +442,19 @@ DFL_TEST(sim_load_airport_switches_network) {
     DFL_CHECK(!s->aircraft().empty());
     run(*s, 30.0f);
 }
+
+DFL_TEST(sim_head_on_taxi_standoff_is_broken_by_ramp_control) {   // deviation from the Rust (which deadlocks): documented in INTEGRATION_sim.md
+    auto s = simfx::sandbox();
+    auto path = s->taxinet().find_path("G_G10", s->airport().runways[1].node_a);
+    uint32_t a = s->spawn_now(false, 1, "G_G10"), b = s->spawn_now(false, 1, "G_G9");
+    Vec2 p1, p2; s->node_pos(path[8], p1); s->node_pos(path[9], p2);
+    float hdg = heading_to(p1, p2);
+    Aircraft* x = s->find_mutable(a); Aircraft* y = s->find_mutable(b);
+    x->phase = y->phase = FlightPhase::TaxiToRunway; x->taxi_cleared = y->taxi_cleared = true; x->pushback_cleared = y->pushback_cleared = true;
+    x->taxi_route = path; x->taxi_step = 9; x->pos = Vec3{p1.x, 0, p1.z}; x->heading_deg = hdg;
+    std::vector<std::string> rev(path.rbegin(), path.rend());
+    y->taxi_route = rev; y->taxi_step = (path.size() - 9); y->pos = Vec3{p2.x, 0, p2.z}; y->heading_deg = std::fmod(hdg + 180.0f, 360.0f);
+    run(*s, 10.0f); DFL_CHECK(get(*s, a)->speed_kts == 0.0f && get(*s, b)->speed_kts == 0.0f);     // stand-off
+    run(*s, 60.0f); DFL_CHECK(simfx::count_log(*s, "Taxi conflict cleared") >= 1);
+    DFL_CHECK(get(*s, a)->speed_kts > 1.0f || get(*s, b)->speed_kts > 1.0f);
+}

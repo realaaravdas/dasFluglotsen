@@ -42,6 +42,8 @@ struct Aircraft {
     std::string hold_short_node, hold_msg;
     EmergencyKind emergency = EmergencyKind::None;
     uint16_t squawk = 0; float beacon_flash = 0; bool landing_lights = false, gear_down = false; float smoke_timer = 0;
+    // additive (sim package): taxi deadlock breaker, see Simulation notes in INTEGRATION_sim.md
+    float blocked_s = 0, ignore_sep_s = 0;
 };
 
 enum class CmdKind {

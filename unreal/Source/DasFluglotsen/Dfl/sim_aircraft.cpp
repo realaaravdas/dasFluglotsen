@@ -288,12 +288,24 @@ void Simulation::Impl::step_aircraft(float dt) {
                     float rad = deg2rad(ac.heading_deg);
                     float fx = std::sin(rad), fz = -std::cos(rad);
                     bool blocked = false;
-                    for (const GPos& g : ground_pos) {
+                    if (ac.ignore_sep_s > 0.0f) ac.ignore_sep_s = std::max(ac.ignore_sep_s - dt, 0.0f);
+                    else for (const GPos& g : ground_pos) {
                         if (g.id == ac.id) continue;
                         float dx = g.p.x - ac.pos.x, dz = g.p.z - ac.pos.z; float d = std::sqrt(dx * dx + dz * dz);
                         if (d < 42.0f && d > 0.1f && (dx * fx + dz * fz) / d > 0.62f) { blocked = true; break; }
                     }
-                    if (blocked) { ac.speed_kts = 0.0f; ground_blocked.push_back(ac.radio_callsign); continue; }
+                    if (blocked) {
+                        ac.speed_kts = 0.0f; ground_blocked.push_back(ac.radio_callsign);
+                        // Deviation from the Rust (head-on traffic there deadlocks until the player intervenes): after a long stand-off the
+                        // ground crew sorts it out and the aircraft creeps on through for a while.
+                        ac.blocked_s += dt;
+                        if (ac.blocked_s > 40.0f + (float)(ac.id % 5) * 4.0f) {
+                            ac.blocked_s = 0.0f; ac.ignore_sep_s = 25.0f;
+                            events.push_back({LogKind::Info, ac.radio_callsign, "Taxi conflict cleared by ramp control \xE2\x80\x94 proceeding"});
+                        }
+                        continue;
+                    }
+                    ac.blocked_s = 0.0f;
                 }
                 if (ac.taxi_step < ac.taxi_route.size()) {
                     const std::string target_id = ac.taxi_route[ac.taxi_step];

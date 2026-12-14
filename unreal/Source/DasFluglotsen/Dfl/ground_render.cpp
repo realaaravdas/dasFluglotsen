@@ -64,7 +64,6 @@ ModelInstance figure(const CrewLook& look, uint32_t id, const Vec3& pos, float h
     return m;
 }
 
-const Aircraft* find_aircraft(const std::vector<Aircraft>& v, uint32_t id) { for (const Aircraft& a : v) if (a.id == id) return &a; return nullptr; }
 const GroundVehicle* find_vehicle(const std::vector<GroundVehicle>& v, uint32_t id) { for (const GroundVehicle& g : v) if (g.id == id) return &g; return nullptr; }
 
 struct AcDims { float length = 40.f, span = 36.f; };
@@ -185,7 +184,7 @@ void build_ground_instances(const Simulation& sim, std::vector<ModelInstance>& o
         if (!opt || opt->drivers) {
             const bool in_use = v.assigned_aircraft_id != 0 || v.speed_mps > 0.1f || v.job != VehJob::Idle || v.beacon_on;
             const bool seat_empty = v.kind == GroundVehicleKind::FuelTruck && v.job == VehJob::Working;
-            float sx, sy, sz, ss;
+            float sx = 0.f, sy = 0.f, sz = 0.f, ss = 1.f;
             if (in_use && !seat_empty && model != "pax_bus" && cab_seat_spec(model, sx, sy, sz, ss) && (!opt || !opt->has_camera || dist_xz(opt->camera, pos) <= kDriverDrawM)) {
                 const bool rev = model == "cargo_loader";   // its cab faces the rear: the driver looks backwards
                 const float x = (rhd != rev) ? sx : -sx;
@@ -212,7 +211,7 @@ void build_ground_instances(const Simulation& sim, std::vector<ModelInstance>& o
                     const float a = ang + (side > 0.f ? 0.35f : kPi - 0.35f);
                     out3[0] = 0.f + std::cos(a) * 0.19f; out3[1] = 0.40f + std::sin(a) * 0.19f * 0.76f; out3[2] = -0.52f + std::sin(a) * 0.19f * 0.64f;
                 };
-                float g[3];
+                float g[3] = {0.f, 0.f, 0.f};
                 grip(1.f, g);  rig.reach(1, g[0], g[1] + kHip, g[2]);
                 grip(-1.f, g); rig.reach(-1, g[0], g[1] + kHip, g[2]);
                 rig.j[J_HEAD] = 0.28f * std::sin(t * 0.5f + static_cast<float>(v.id) * 1.7f) + steer * 0.25f;

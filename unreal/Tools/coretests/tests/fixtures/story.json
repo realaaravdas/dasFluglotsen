@@ -1,0 +1,2526 @@
+{
+  "atis": [
+    [
+      "Clear",
+      "B",
+      30.139999389648438
+    ],
+    [
+      "Thunderstorm",
+      "C",
+      29.639999389648438
+    ],
+    [
+      "Rain",
+      "D",
+      29.81999969482422
+    ],
+    [
+      "WindShear",
+      "E",
+      29.81999969482422
+    ],
+    [
+      "Snow",
+      "F",
+      29.889999389648438
+    ],
+    [
+      "Fog",
+      "G",
+      30.040000915527344
+    ],
+    [
+      "Cloudy",
+      "H",
+      30.010000228881836
+    ]
+  ],
+  "atis_wrap": [
+    "Z",
+    "A",
+    "B",
+    "C"
+  ],
+  "buy": [
+    {
+      "before": 2000,
+      "budget": 1400,
+      "caption": "Installed AdvancedRadar Level 1!",
+      "id": "AdvancedRadar",
+      "result": {
+        "ok": 1
+      }
+    },
+    {
+      "before": 1400,
+      "budget": 200,
+      "caption": "Installed AdvancedRadar Level 2!",
+      "id": "AdvancedRadar",
+      "result": {
+        "ok": 2
+      }
+    },
+    {
+      "before": 200,
+      "budget": 200,
+      "caption": "Installed AdvancedRadar Level 2!",
+      "id": "EspressoBar",
+      "result": {
+        "err": "Need $350 (have $200)"
+      }
+    },
+    {
+      "before": 200,
+      "budget": 200,
+      "caption": "Installed AdvancedRadar Level 2!",
+      "id": "HighSpeedShuttle",
+      "result": {
+        "err": "Need $450 (have $200)"
+      }
+    },
+    {
+      "before": 200,
+      "budget": 200,
+      "caption": "Installed AdvancedRadar Level 2!",
+      "id": "HighSpeedShuttle",
+      "result": {
+        "err": "Need $450 (have $200)"
+      }
+    },
+    {
+      "before": 200,
+      "budget": 200,
+      "caption": "Installed AdvancedRadar Level 2!",
+      "id": "HighSpeedShuttle",
+      "result": {
+        "err": "Need $450 (have $200)"
+      }
+    },
+    {
+      "before": 200,
+      "budget": 200,
+      "caption": "Installed AdvancedRadar Level 2!",
+      "id": "ArffRapidResponse",
+      "result": {
+        "err": "Need $700 (have $200)"
+      }
+    },
+    {
+      "before": 200,
+      "budget": 200,
+      "caption": "Installed AdvancedRadar Level 2!",
+      "id": "CatIiiIls",
+      "result": {
+        "err": "Need $800 (have $200)"
+      }
+    },
+    {
+      "before": 200,
+      "budget": 200,
+      "caption": "Installed AdvancedRadar Level 2!",
+      "id": "CatIiiIls",
+      "result": {
+        "err": "Need $800 (have $200)"
+      }
+    }
+  ],
+  "caps_after_start": {
+    "active": [
+      [
+        "Chapter 1: Arctic Dawn",
+        "STORY",
+        "Welcome to Pajala in Swedish Lapland. Ride the elevator up to the timber tower cab, brew coffee, open your ATC Computer, and guide 4 movements beneath the Northern Lights.",
+        8.0,
+        "System"
+      ]
+    ],
+    "pending": [
+      [
+        "Lukas Lindqvist",
+        "SUPERVISOR",
+        "Morning, rookie! Grab the elevator up to the cab — coffee's still hot on the counter.",
+        5.949999809265137,
+        "Colleague"
+      ],
+      [
+        "Astrid Berg",
+        "GROUND",
+        "We've got Nordic commuters inbound beneath the Aurora. Open your Yosemite ATC Console when ready.",
+        5.669999599456787,
+        "Colleague"
+      ]
+    ]
+  },
+  "chapters": [
+    {
+      "airport": "ESUP",
+      "briefing": "Welcome to Pajala in Swedish Lapland. Ride the elevator up to the timber tower cab, brew coffee, open your ATC Computer, and guide 4 movements beneath the Northern Lights.",
+      "completion": "Pajala shift complete! Eurocontrol noticed your calm spacing — next stop: Southern California.",
+      "disaster": null,
+      "intro": [
+        [
+          "Lukas Lindqvist",
+          "SUPERVISOR",
+          "Morning, rookie! Grab the elevator up to the cab — coffee's still hot on the counter."
+        ],
+        [
+          "Astrid Berg",
+          "GROUND",
+          "We've got Nordic commuters inbound beneath the Aurora. Open your Yosemite ATC Console when ready."
+        ]
+      ],
+      "n": 1,
+      "reward": 650,
+      "start_hour": 5.400000095367432,
+      "target": 4,
+      "title": "Chapter 1: Arctic Dawn",
+      "weather": "Clear"
+    },
+    {
+      "airport": "KSAN",
+      "briefing": "San Diego's single runway handles nonstop traffic over downtown rooftops. Sequence 6 arrivals & departures without a single go-around collision.",
+      "completion": "San Diego cleared cleanly! You're cleared for Alpine winter operations in Switzerland.",
+      "disaster": "DroppedBagRunway",
+      "intro": [
+        [
+          "Marcus Vance",
+          "LOCAL",
+          "Welcome to Lindbergh Field! One runway, zero margin for hesitation."
+        ],
+        [
+          "Ramp Ops",
+          "GROUND",
+          "Heads up: baggage cart #4 looks overloaded near the crosswind taxiway today."
+        ]
+      ],
+      "n": 2,
+      "reward": 900,
+      "start_hour": 10.5,
+      "target": 6,
+      "title": "Chapter 2: Bayfront Squeeze",
+      "weather": "Cloudy"
+    },
+    {
+      "airport": "LSGG",
+      "briefing": "Winter snowstorm over Lake Geneva! Route departing ski charters through the De-Icing Pad before takeoff and handle 6 movements safely.",
+      "completion": "Magnifique! Your winter ops earned a transfer to San Francisco Bay.",
+      "disaster": null,
+      "intro": [
+        [
+          "Elena Meier",
+          "GROUND",
+          "Heavy Alpine snow moving over Mont Blanc. Departures need glycol de-icing before lining up on Runway 22."
+        ],
+        [
+          "Swiss 2814",
+          "PILOT",
+          "Geneva Tower, Swiss 2814 ready for pushback and de-icing."
+        ]
+      ],
+      "n": 3,
+      "reward": 1200,
+      "start_hour": 15.800000190734863,
+      "target": 6,
+      "title": "Chapter 3: Alpine Crosswinds",
+      "weather": "Snow"
+    },
+    {
+      "airport": "KSFO",
+      "briefing": "Manage SFO's famous simultaneous parallel landings on 28L and 28R as Pacific marine fog rolls across the Bay. Complete 8 movements.",
+      "completion": "SFO mastery achieved! Pack your binoculars — you've been requested in Kowloon, Hong Kong.",
+      "disaster": "MedicalEmergency",
+      "intro": [
+        [
+          "Hannah Cho",
+          "LOCAL",
+          "Marine layer is hugging the Golden Gate. Pair heavies onto 28R and narrowbodies onto 28L!"
+        ],
+        [
+          "United 889",
+          "PILOT",
+          "San Francisco Tower, United 889 Heavy established on 28R, parallel traffic in sight."
+        ]
+      ],
+      "n": 4,
+      "reward": 1500,
+      "start_hour": 17.5,
+      "target": 8,
+      "title": "Chapter 4: Dual Approaches",
+      "weather": "Fog"
+    },
+    {
+      "airport": "VHHX",
+      "briefing": "Legendary Kai Tak Airport! Guide widebodies skimming past active Kowloon apartment buildings, banking 47° off Checkerboard Hill onto Runway 13 during squalls.",
+      "completion": "Unbelievable airmanship at Kai Tak! London Heathrow wants you on the Visual Control Room console.",
+      "disaster": "Microburst",
+      "intro": [
+        [
+          "Kenji Leung",
+          "SUPERVISOR",
+          "Welcome to Kai Tak! Watch the Kowloon high-rises light up — keep spacing tight before the Checkerboard turn."
+        ],
+        [
+          "Cathay 251",
+          "PILOT",
+          "Kai Tak Tower, Cathay 251 Heavy visual on the Checkerboard, banking hard right for 13!"
+        ]
+      ],
+      "n": 5,
+      "reward": 1850,
+      "start_hour": 19.200000762939453,
+      "target": 8,
+      "title": "Chapter 5: Checkerboard Heartbeat",
+      "weather": "Rain"
+    },
+    {
+      "airport": "EGLL",
+      "briefing": "Peak transatlantic arrival bank at London Heathrow! Manage dual runways 27L/R and use your tower Light Gun if an aircraft loses radio.",
+      "completion": "Heathrow perfected! One final shift awaits at the world's busiest hub: Atlanta.",
+      "disaster": "RadioBlackout",
+      "intro": [
+        [
+          "Oliver Bennett",
+          "LOCAL",
+          "Cheers, controller! Speedbird heavies inbound on 27R — grab the Light Gun if anyone goes NORDO!"
+        ],
+        [
+          "Speedbird 117",
+          "PILOT",
+          "Heathrow Tower, Speedbird 117 Super requesting pushback from Terminal 5."
+        ]
+      ],
+      "n": 6,
+      "reward": 2300,
+      "start_hour": 7.5,
+      "target": 9,
+      "title": "Chapter 6: Imperial Rush",
+      "weather": "Cloudy"
+    },
+    {
+      "airport": "KATL",
+      "briefing": "The Grand Finale at Atlanta! Coordinate five parallel runways, take the airside shuttle to the South Tower, and bring an engine-fire heavy safely home through a thunderstorm.",
+      "completion": "CONGRATULATIONS! You are promoted to Chief Air Traffic Controller! All 28 airports (and Berlin Tempelhof!) are now unlocked!",
+      "disaster": "EngineFire",
+      "intro": [
+        [
+          "Chief Davis",
+          "SUPERVISOR",
+          "This is your graduation shift, Fluglotse. Handle ATL's five runways — and try the shuttle to South Tower!"
+        ],
+        [
+          "Delta 104",
+          "PILOT",
+          "Atlanta Tower, Delta 104 Heavy inbound 09L, lightning visible south of the field."
+        ]
+      ],
+      "n": 7,
+      "reward": 5000,
+      "start_hour": 18.0,
+      "target": 10,
+      "title": "Chapter 7: The Golden Shift (Finale)",
+      "weather": "Thunderstorm"
+    }
+  ],
+  "costs": [
+    [
+      "AdvancedRadar",
+      0,
+      600
+    ],
+    [
+      "AdvancedRadar",
+      1,
+      1200
+    ],
+    [
+      "AdvancedRadar",
+      2,
+      1800
+    ],
+    [
+      "AdvancedRadar",
+      3,
+      null
+    ],
+    [
+      "AdvancedRadar",
+      4,
+      null
+    ],
+    [
+      "CatIiiIls",
+      0,
+      800
+    ],
+    [
+      "CatIiiIls",
+      1,
+      1600
+    ],
+    [
+      "CatIiiIls",
+      2,
+      2400
+    ],
+    [
+      "CatIiiIls",
+      3,
+      null
+    ],
+    [
+      "CatIiiIls",
+      4,
+      null
+    ],
+    [
+      "ExpressDeIce",
+      0,
+      550
+    ],
+    [
+      "ExpressDeIce",
+      1,
+      1100
+    ],
+    [
+      "ExpressDeIce",
+      2,
+      1650
+    ],
+    [
+      "ExpressDeIce",
+      3,
+      null
+    ],
+    [
+      "ExpressDeIce",
+      4,
+      null
+    ],
+    [
+      "ExtraGroundCrew",
+      0,
+      500
+    ],
+    [
+      "ExtraGroundCrew",
+      1,
+      1000
+    ],
+    [
+      "ExtraGroundCrew",
+      2,
+      1500
+    ],
+    [
+      "ExtraGroundCrew",
+      3,
+      null
+    ],
+    [
+      "ExtraGroundCrew",
+      4,
+      null
+    ],
+    [
+      "EspressoBar",
+      0,
+      350
+    ],
+    [
+      "EspressoBar",
+      1,
+      700
+    ],
+    [
+      "EspressoBar",
+      2,
+      1050
+    ],
+    [
+      "EspressoBar",
+      3,
+      null
+    ],
+    [
+      "EspressoBar",
+      4,
+      null
+    ],
+    [
+      "HighSpeedShuttle",
+      0,
+      450
+    ],
+    [
+      "HighSpeedShuttle",
+      1,
+      900
+    ],
+    [
+      "HighSpeedShuttle",
+      2,
+      null
+    ],
+    [
+      "HighSpeedShuttle",
+      3,
+      null
+    ],
+    [
+      "HighSpeedShuttle",
+      4,
+      null
+    ],
+    [
+      "ArffRapidResponse",
+      0,
+      700
+    ],
+    [
+      "ArffRapidResponse",
+      1,
+      1400
+    ],
+    [
+      "ArffRapidResponse",
+      2,
+      2100
+    ],
+    [
+      "ArffRapidResponse",
+      3,
+      null
+    ],
+    [
+      "ArffRapidResponse",
+      4,
+      null
+    ]
+  ],
+  "difficulty": [
+    {
+      "auto_taxi": true,
+      "crossing": false,
+      "ground_conflicts": false,
+      "hold_short": false,
+      "impatience": 0.6000000238418579,
+      "level": 0.0,
+      "name": "Trainee",
+      "penalty": 0.5,
+      "traffic": 0.3499999940395355
+    },
+    {
+      "auto_taxi": true,
+      "crossing": false,
+      "ground_conflicts": false,
+      "hold_short": false,
+      "impatience": 0.7100000381469727,
+      "level": 0.10000000149011612,
+      "name": "Trainee",
+      "penalty": 0.6200000047683716,
+      "traffic": 0.48500001430511475
+    },
+    {
+      "auto_taxi": true,
+      "crossing": false,
+      "ground_conflicts": false,
+      "hold_short": false,
+      "impatience": 0.8090000152587891,
+      "level": 0.1899999976158142,
+      "name": "Trainee",
+      "penalty": 0.7279999852180481,
+      "traffic": 0.6065000295639038
+    },
+    {
+      "auto_taxi": true,
+      "crossing": false,
+      "ground_conflicts": false,
+      "hold_short": false,
+      "impatience": 0.8200000524520874,
+      "level": 0.20000000298023224,
+      "name": "Controller",
+      "penalty": 0.7400000095367432,
+      "traffic": 0.6200000047683716
+    },
+    {
+      "auto_taxi": true,
+      "crossing": false,
+      "ground_conflicts": false,
+      "hold_short": false,
+      "impatience": 0.8640000224113464,
+      "level": 0.23999999463558197,
+      "name": "Controller",
+      "penalty": 0.7879999876022339,
+      "traffic": 0.6740000247955322
+    },
+    {
+      "auto_taxi": true,
+      "crossing": true,
+      "ground_conflicts": false,
+      "hold_short": false,
+      "impatience": 0.875,
+      "level": 0.25,
+      "name": "Controller",
+      "penalty": 0.800000011920929,
+      "traffic": 0.6875
+    },
+    {
+      "auto_taxi": true,
+      "crossing": true,
+      "ground_conflicts": false,
+      "hold_short": false,
+      "impatience": 0.9190000295639038,
+      "level": 0.28999999165534973,
+      "name": "Controller",
+      "penalty": 0.8479999899864197,
+      "traffic": 0.7415000200271606
+    },
+    {
+      "auto_taxi": true,
+      "crossing": true,
+      "ground_conflicts": true,
+      "hold_short": false,
+      "impatience": 0.9300000667572021,
+      "level": 0.30000001192092896,
+      "name": "Controller",
+      "penalty": 0.8600000143051147,
+      "traffic": 0.7549999952316284
+    },
+    {
+      "auto_taxi": true,
+      "crossing": true,
+      "ground_conflicts": true,
+      "hold_short": false,
+      "impatience": 1.040000081062317,
+      "level": 0.4000000059604645,
+      "name": "Controller",
+      "penalty": 0.9800000190734863,
+      "traffic": 0.8899999856948853
+    },
+    {
+      "auto_taxi": true,
+      "crossing": true,
+      "ground_conflicts": true,
+      "hold_short": false,
+      "impatience": 1.0839999914169312,
+      "level": 0.4399999976158142,
+      "name": "Controller",
+      "penalty": 1.027999997138977,
+      "traffic": 0.9440000057220459
+    },
+    {
+      "auto_taxi": false,
+      "crossing": true,
+      "ground_conflicts": true,
+      "hold_short": false,
+      "impatience": 1.0950000286102295,
+      "level": 0.44999998807907104,
+      "name": "Senior Controller",
+      "penalty": 1.0399999618530273,
+      "traffic": 0.9574999809265137
+    },
+    {
+      "auto_taxi": false,
+      "crossing": true,
+      "ground_conflicts": true,
+      "hold_short": false,
+      "impatience": 1.1390000581741333,
+      "level": 0.49000000953674316,
+      "name": "Senior Controller",
+      "penalty": 1.0880000591278076,
+      "traffic": 1.0115000009536743
+    },
+    {
+      "auto_taxi": false,
+      "crossing": true,
+      "ground_conflicts": true,
+      "hold_short": true,
+      "impatience": 1.1500000953674316,
+      "level": 0.5,
+      "name": "Senior Controller",
+      "penalty": 1.100000023841858,
+      "traffic": 1.024999976158142
+    },
+    {
+      "auto_taxi": false,
+      "crossing": true,
+      "ground_conflicts": true,
+      "hold_short": true,
+      "impatience": 1.3589999675750732,
+      "level": 0.6899999976158142,
+      "name": "Senior Controller",
+      "penalty": 1.3280000686645508,
+      "traffic": 1.281499981880188
+    },
+    {
+      "auto_taxi": false,
+      "crossing": true,
+      "ground_conflicts": true,
+      "hold_short": true,
+      "impatience": 1.3700000047683716,
+      "level": 0.699999988079071,
+      "name": "Supervisor",
+      "penalty": 1.340000033378601,
+      "traffic": 1.2949999570846558
+    },
+    {
+      "auto_taxi": false,
+      "crossing": true,
+      "ground_conflicts": true,
+      "hold_short": true,
+      "impatience": 1.5789999961853027,
+      "level": 0.8899999856948853,
+      "name": "Supervisor",
+      "penalty": 1.568000078201294,
+      "traffic": 1.5515000820159912
+    },
+    {
+      "auto_taxi": false,
+      "crossing": true,
+      "ground_conflicts": true,
+      "hold_short": true,
+      "impatience": 1.590000033378601,
+      "level": 0.8999999761581421,
+      "name": "Realistic Hell",
+      "penalty": 1.5800000429153442,
+      "traffic": 1.565000057220459
+    },
+    {
+      "auto_taxi": false,
+      "crossing": true,
+      "ground_conflicts": true,
+      "hold_short": true,
+      "impatience": 1.7000000476837158,
+      "level": 1.0,
+      "name": "Realistic Hell",
+      "penalty": 1.7000000476837158,
+      "traffic": 1.7000000476837158
+    }
+  ],
+  "freeform": [
+    {
+      "caption": [
+        "ATC Tower",
+        "KSFO",
+        "Freeform shift initialized at KSFO. Press [E] on the computer or [Tab] for Radar.",
+        6.0
+      ],
+      "hour": 14.0,
+      "icao": "KSFO",
+      "state": {
+        "current_airport": "KSFO",
+        "first_tower_entry_seen": false,
+        "mode": "Freeform",
+        "profile": {
+          "alertness": 100.0,
+          "budget": 1500,
+          "callsign": "FLUGLOTSE-01",
+          "rank": "Trainee Controller",
+          "reputation": 92.0,
+          "story_chapter": 1,
+          "story_completed": false,
+          "swearing_enabled": true,
+          "total_bags_rescued": 0,
+          "total_emergencies_handled": 0,
+          "total_landings": 0,
+          "total_takeoffs": 0,
+          "unlocked": [
+            "EDDI",
+            "EGSS",
+            "ESUP",
+            "KSAN",
+            "KSFO",
+            "LSGG"
+          ],
+          "upgrades": [],
+          "xp": 0
+        },
+        "shift_movements": 0,
+        "shift_period": "Afternoon",
+        "story_chapter_state": 1,
+        "story_ending_triggered": false,
+        "swearing_engine": true,
+        "time_of_day_hours": 14.0,
+        "weather": "Clear"
+      }
+    },
+    {
+      "caption": [
+        "ATC Tower",
+        "VHHX",
+        "Freeform shift initialized at VHHX. Press [E] on the computer or [Tab] for Radar.",
+        6.0
+      ],
+      "hour": -1.5,
+      "icao": "VHHX",
+      "state": {
+        "current_airport": "VHHX",
+        "first_tower_entry_seen": false,
+        "mode": "Freeform",
+        "profile": {
+          "alertness": 100.0,
+          "budget": 1500,
+          "callsign": "FLUGLOTSE-01",
+          "rank": "Trainee Controller",
+          "reputation": 92.0,
+          "story_chapter": 1,
+          "story_completed": false,
+          "swearing_enabled": true,
+          "total_bags_rescued": 0,
+          "total_emergencies_handled": 0,
+          "total_landings": 0,
+          "total_takeoffs": 0,
+          "unlocked": [
+            "EDDI",
+            "EGSS",
+            "ESUP",
+            "KSAN",
+            "LSGG",
+            "VHHX"
+          ],
+          "upgrades": [],
+          "xp": 0
+        },
+        "shift_movements": 0,
+        "shift_period": "Afternoon",
+        "story_chapter_state": 1,
+        "story_ending_triggered": false,
+        "swearing_engine": true,
+        "time_of_day_hours": 22.5,
+        "weather": "Clear"
+      }
+    },
+    {
+      "caption": [
+        "ATC Tower",
+        "KJFK",
+        "Freeform shift initialized at KJFK. Press [E] on the computer or [Tab] for Radar.",
+        6.0
+      ],
+      "hour": 26.25,
+      "icao": "KJFK",
+      "state": {
+        "current_airport": "KJFK",
+        "first_tower_entry_seen": false,
+        "mode": "Freeform",
+        "profile": {
+          "alertness": 100.0,
+          "budget": 1500,
+          "callsign": "FLUGLOTSE-01",
+          "rank": "Trainee Controller",
+          "reputation": 92.0,
+          "story_chapter": 1,
+          "story_completed": false,
+          "swearing_enabled": true,
+          "total_bags_rescued": 0,
+          "total_emergencies_handled": 0,
+          "total_landings": 0,
+          "total_takeoffs": 0,
+          "unlocked": [
+            "EDDI",
+            "EGSS",
+            "ESUP",
+            "KJFK",
+            "KSAN",
+            "LSGG"
+          ],
+          "upgrades": [],
+          "xp": 0
+        },
+        "shift_movements": 0,
+        "shift_period": "Afternoon",
+        "story_chapter_state": 1,
+        "story_ending_triggered": false,
+        "swearing_engine": true,
+        "time_of_day_hours": 2.25,
+        "weather": "Fog"
+      }
+    },
+    {
+      "caption": [
+        "ATC Tower",
+        "EGLL",
+        "Freeform shift initialized at EGLL. Press [E] on the computer or [Tab] for Radar.",
+        6.0
+      ],
+      "hour": null,
+      "icao": "EGLL",
+      "state": {
+        "current_airport": "EGLL",
+        "first_tower_entry_seen": false,
+        "mode": "Freeform",
+        "profile": {
+          "alertness": 100.0,
+          "budget": 1500,
+          "callsign": "FLUGLOTSE-01",
+          "rank": "Trainee Controller",
+          "reputation": 92.0,
+          "story_chapter": 1,
+          "story_completed": false,
+          "swearing_enabled": true,
+          "total_bags_rescued": 0,
+          "total_emergencies_handled": 0,
+          "total_landings": 0,
+          "total_takeoffs": 0,
+          "unlocked": [
+            "EDDI",
+            "EGLL",
+            "EGSS",
+            "ESUP",
+            "KSAN",
+            "LSGG"
+          ],
+          "upgrades": [],
+          "xp": 0
+        },
+        "shift_movements": 0,
+        "shift_period": "Afternoon",
+        "story_chapter_state": 1,
+        "story_ending_triggered": false,
+        "swearing_engine": true,
+        "time_of_day_hours": 17.25,
+        "weather": "Clear"
+      }
+    }
+  ],
+  "log_cap": {
+    "first": "entry 100",
+    "len": 550
+  },
+  "logs": [
+    [
+      0.0,
+      "00:00:00Z"
+    ],
+    [
+      1.5,
+      "01:30:00Z"
+    ],
+    [
+      9.99899959564209,
+      "09:59:56Z"
+    ],
+    [
+      17.25,
+      "17:15:00Z"
+    ],
+    [
+      23.999900817871094,
+      "23:59:59Z"
+    ],
+    [
+      12.345600128173828,
+      "12:20:44Z"
+    ]
+  ],
+  "ranks": [
+    [
+      0,
+      "Trainee Controller"
+    ],
+    [
+      1,
+      "Trainee Controller"
+    ],
+    [
+      699,
+      "Trainee Controller"
+    ],
+    [
+      700,
+      "Certified Local Controller"
+    ],
+    [
+      701,
+      "Certified Local Controller"
+    ],
+    [
+      1799,
+      "Certified Local Controller"
+    ],
+    [
+      1800,
+      "Lead Approach Controller"
+    ],
+    [
+      3499,
+      "Lead Approach Controller"
+    ],
+    [
+      3500,
+      "Senior Tower Supervisor"
+    ],
+    [
+      5999,
+      "Senior Tower Supervisor"
+    ],
+    [
+      6000,
+      "Chief Air Traffic Controller"
+    ],
+    [
+      100000,
+      "Chief Air Traffic Controller"
+    ],
+    [
+      "completed",
+      "Chief Air Traffic Controller"
+    ]
+  ],
+  "starts": [
+    {
+      "asked": 1,
+      "captions": {
+        "active": [
+          [
+            "Chapter 1: Arctic Dawn",
+            "STORY",
+            "Welcome to Pajala in Swedish Lapland. Ride the elevator up to the timber tower cab, brew coffee, open your ATC Computer, and guide 4 movements beneath the Northern Lights.",
+            8.0,
+            "System"
+          ]
+        ],
+        "pending": [
+          [
+            "Lukas Lindqvist",
+            "SUPERVISOR",
+            "Morning, rookie! Grab the elevator up to the cab — coffee's still hot on the counter.",
+            5.949999809265137,
+            "Colleague"
+          ],
+          [
+            "Astrid Berg",
+            "GROUND",
+            "We've got Nordic commuters inbound beneath the Aurora. Open your Yosemite ATC Console when ready.",
+            5.669999599456787,
+            "Colleague"
+          ]
+        ]
+      },
+      "state": {
+        "current_airport": "ESUP",
+        "first_tower_entry_seen": false,
+        "mode": "Story",
+        "profile": {
+          "alertness": 100.0,
+          "budget": 1500,
+          "callsign": "FLUGLOTSE-01",
+          "rank": "Trainee Controller",
+          "reputation": 92.0,
+          "story_chapter": 1,
+          "story_completed": false,
+          "swearing_enabled": true,
+          "total_bags_rescued": 0,
+          "total_emergencies_handled": 0,
+          "total_landings": 0,
+          "total_takeoffs": 0,
+          "unlocked": [
+            "EDDI",
+            "EGSS",
+            "ESUP",
+            "KSAN",
+            "LSGG"
+          ],
+          "upgrades": [],
+          "xp": 0
+        },
+        "shift_movements": 0,
+        "shift_period": "Afternoon",
+        "story_chapter_state": 1,
+        "story_ending_triggered": false,
+        "swearing_engine": true,
+        "time_of_day_hours": 5.400000095367432,
+        "weather": "Clear"
+      }
+    },
+    {
+      "asked": 4,
+      "captions": {
+        "active": [
+          [
+            "Chapter 4: Dual Approaches",
+            "STORY",
+            "Manage SFO's famous simultaneous parallel landings on 28L and 28R as Pacific marine fog rolls across the Bay. Complete 8 movements.",
+            8.0,
+            "System"
+          ]
+        ],
+        "pending": [
+          [
+            "Hannah Cho",
+            "LOCAL",
+            "Marine layer is hugging the Golden Gate. Pair heavies onto 28R and narrowbodies onto 28L!",
+            7.190000057220459,
+            "Colleague"
+          ],
+          [
+            "United 889",
+            "PILOT",
+            "San Francisco Tower, United 889 Heavy established on 28R, parallel traffic in sight.",
+            6.539999485015869,
+            "Colleague"
+          ]
+        ]
+      },
+      "state": {
+        "current_airport": "KSFO",
+        "first_tower_entry_seen": false,
+        "mode": "Story",
+        "profile": {
+          "alertness": 100.0,
+          "budget": 1500,
+          "callsign": "FLUGLOTSE-01",
+          "rank": "Trainee Controller",
+          "reputation": 92.0,
+          "story_chapter": 4,
+          "story_completed": false,
+          "swearing_enabled": true,
+          "total_bags_rescued": 0,
+          "total_emergencies_handled": 0,
+          "total_landings": 0,
+          "total_takeoffs": 0,
+          "unlocked": [
+            "EDDI",
+            "EGSS",
+            "ESUP",
+            "KSAN",
+            "KSFO",
+            "LSGG"
+          ],
+          "upgrades": [],
+          "xp": 0
+        },
+        "shift_movements": 0,
+        "shift_period": "Afternoon",
+        "story_chapter_state": 4,
+        "story_ending_triggered": false,
+        "swearing_engine": true,
+        "time_of_day_hours": 17.5,
+        "weather": "Fog"
+      }
+    },
+    {
+      "asked": 7,
+      "captions": {
+        "active": [
+          [
+            "Chapter 7: The Golden Shift (Finale)",
+            "STORY",
+            "The Grand Finale at Atlanta! Coordinate five parallel runways, take the airside shuttle to the South Tower, and bring an engine-fire heavy safely home through a thunderstorm.",
+            8.0,
+            "System"
+          ]
+        ],
+        "pending": [
+          [
+            "Chief Davis",
+            "SUPERVISOR",
+            "This is your graduation shift, Fluglotse. Handle ATL's five runways — and try the shuttle to South Tower!",
+            6.659999847412109,
+            "Colleague"
+          ],
+          [
+            "Delta 104",
+            "PILOT",
+            "Atlanta Tower, Delta 104 Heavy inbound 09L, lightning visible south of the field.",
+            6.539999485015869,
+            "Colleague"
+          ]
+        ]
+      },
+      "state": {
+        "current_airport": "KATL",
+        "first_tower_entry_seen": false,
+        "mode": "Story",
+        "profile": {
+          "alertness": 100.0,
+          "budget": 1500,
+          "callsign": "FLUGLOTSE-01",
+          "rank": "Trainee Controller",
+          "reputation": 92.0,
+          "story_chapter": 7,
+          "story_completed": false,
+          "swearing_enabled": true,
+          "total_bags_rescued": 0,
+          "total_emergencies_handled": 0,
+          "total_landings": 0,
+          "total_takeoffs": 0,
+          "unlocked": [
+            "EDDI",
+            "EGSS",
+            "ESUP",
+            "KATL",
+            "KSAN",
+            "LSGG"
+          ],
+          "upgrades": [],
+          "xp": 0
+        },
+        "shift_movements": 0,
+        "shift_period": "Afternoon",
+        "story_chapter_state": 7,
+        "story_ending_triggered": false,
+        "swearing_engine": true,
+        "time_of_day_hours": 18.0,
+        "weather": "Thunderstorm"
+      }
+    },
+    {
+      "asked": 9,
+      "captions": {
+        "active": [
+          [
+            "Chapter 1: Arctic Dawn",
+            "STORY",
+            "Welcome to Pajala in Swedish Lapland. Ride the elevator up to the timber tower cab, brew coffee, open your ATC Computer, and guide 4 movements beneath the Northern Lights.",
+            8.0,
+            "System"
+          ]
+        ],
+        "pending": [
+          [
+            "Lukas Lindqvist",
+            "SUPERVISOR",
+            "Morning, rookie! Grab the elevator up to the cab — coffee's still hot on the counter.",
+            5.949999809265137,
+            "Colleague"
+          ],
+          [
+            "Astrid Berg",
+            "GROUND",
+            "We've got Nordic commuters inbound beneath the Aurora. Open your Yosemite ATC Console when ready.",
+            5.669999599456787,
+            "Colleague"
+          ]
+        ]
+      },
+      "state": {
+        "current_airport": "ESUP",
+        "first_tower_entry_seen": false,
+        "mode": "Story",
+        "profile": {
+          "alertness": 100.0,
+          "budget": 1500,
+          "callsign": "FLUGLOTSE-01",
+          "rank": "Trainee Controller",
+          "reputation": 92.0,
+          "story_chapter": 1,
+          "story_completed": false,
+          "swearing_enabled": true,
+          "total_bags_rescued": 0,
+          "total_emergencies_handled": 0,
+          "total_landings": 0,
+          "total_takeoffs": 0,
+          "unlocked": [
+            "EDDI",
+            "EGSS",
+            "ESUP",
+            "KSAN",
+            "LSGG"
+          ],
+          "upgrades": [],
+          "xp": 0
+        },
+        "shift_movements": 0,
+        "shift_period": "Afternoon",
+        "story_chapter_state": 1,
+        "story_ending_triggered": false,
+        "swearing_engine": true,
+        "time_of_day_hours": 5.400000095367432,
+        "weather": "Clear"
+      }
+    },
+    {
+      "asked": 0,
+      "captions": {
+        "active": [
+          [
+            "Chapter 1: Arctic Dawn",
+            "STORY",
+            "Welcome to Pajala in Swedish Lapland. Ride the elevator up to the timber tower cab, brew coffee, open your ATC Computer, and guide 4 movements beneath the Northern Lights.",
+            8.0,
+            "System"
+          ]
+        ],
+        "pending": [
+          [
+            "Lukas Lindqvist",
+            "SUPERVISOR",
+            "Morning, rookie! Grab the elevator up to the cab — coffee's still hot on the counter.",
+            5.949999809265137,
+            "Colleague"
+          ],
+          [
+            "Astrid Berg",
+            "GROUND",
+            "We've got Nordic commuters inbound beneath the Aurora. Open your Yosemite ATC Console when ready.",
+            5.669999599456787,
+            "Colleague"
+          ]
+        ]
+      },
+      "state": {
+        "current_airport": "ESUP",
+        "first_tower_entry_seen": false,
+        "mode": "Story",
+        "profile": {
+          "alertness": 100.0,
+          "budget": 1500,
+          "callsign": "FLUGLOTSE-01",
+          "rank": "Trainee Controller",
+          "reputation": 92.0,
+          "story_chapter": 1,
+          "story_completed": false,
+          "swearing_enabled": true,
+          "total_bags_rescued": 0,
+          "total_emergencies_handled": 0,
+          "total_landings": 0,
+          "total_takeoffs": 0,
+          "unlocked": [
+            "EDDI",
+            "EGSS",
+            "ESUP",
+            "KSAN",
+            "LSGG"
+          ],
+          "upgrades": [],
+          "xp": 0
+        },
+        "shift_movements": 0,
+        "shift_period": "Afternoon",
+        "story_chapter_state": 1,
+        "story_ending_triggered": false,
+        "swearing_engine": true,
+        "time_of_day_hours": 5.400000095367432,
+        "weather": "Clear"
+      }
+    }
+  ],
+  "trace": [
+    {
+      "active_captions": 1,
+      "after_movement": 1,
+      "airport": "ESUP",
+      "budget": 1720,
+      "chapter": 1,
+      "completed": false,
+      "ending": false,
+      "hour": 5.400000095367432,
+      "landings": 1,
+      "mode": "Story",
+      "pending_captions": 2,
+      "rank": "Trainee Controller",
+      "rep": 92.80000305175781,
+      "shift_movements": 1,
+      "story_chapter": 1,
+      "takeoffs": 0,
+      "unlocked": 5,
+      "weather": "Clear",
+      "xp": 120
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 2,
+      "airport": "ESUP",
+      "budget": 1940,
+      "chapter": 1,
+      "completed": false,
+      "ending": false,
+      "hour": 5.400000095367432,
+      "landings": 1,
+      "mode": "Story",
+      "pending_captions": 2,
+      "rank": "Trainee Controller",
+      "rep": 93.60000610351562,
+      "shift_movements": 2,
+      "story_chapter": 1,
+      "takeoffs": 1,
+      "unlocked": 5,
+      "weather": "Clear",
+      "xp": 240
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 3,
+      "airport": "ESUP",
+      "budget": 2160,
+      "chapter": 1,
+      "completed": false,
+      "ending": false,
+      "hour": 5.400000095367432,
+      "landings": 2,
+      "mode": "Story",
+      "pending_captions": 2,
+      "rank": "Trainee Controller",
+      "rep": 94.40000915527344,
+      "shift_movements": 3,
+      "story_chapter": 1,
+      "takeoffs": 1,
+      "unlocked": 5,
+      "weather": "Clear",
+      "xp": 360
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 4,
+      "airport": "KSAN",
+      "budget": 3030,
+      "chapter": 1,
+      "completed": false,
+      "ending": false,
+      "hour": 10.5,
+      "landings": 2,
+      "mode": "Story",
+      "pending_captions": 4,
+      "rank": "Certified Local Controller",
+      "rep": 95.20001220703125,
+      "shift_movements": 0,
+      "story_chapter": 2,
+      "takeoffs": 2,
+      "unlocked": 5,
+      "weather": "Cloudy",
+      "xp": 830
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 1,
+      "airport": "KSAN",
+      "budget": 3250,
+      "chapter": 2,
+      "completed": false,
+      "ending": false,
+      "hour": 10.5,
+      "landings": 3,
+      "mode": "Story",
+      "pending_captions": 4,
+      "rank": "Certified Local Controller",
+      "rep": 96.00001525878906,
+      "shift_movements": 1,
+      "story_chapter": 2,
+      "takeoffs": 2,
+      "unlocked": 5,
+      "weather": "Cloudy",
+      "xp": 950
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 2,
+      "airport": "KSAN",
+      "budget": 3470,
+      "chapter": 2,
+      "completed": false,
+      "ending": false,
+      "hour": 10.5,
+      "landings": 3,
+      "mode": "Story",
+      "pending_captions": 4,
+      "rank": "Certified Local Controller",
+      "rep": 96.80001831054688,
+      "shift_movements": 2,
+      "story_chapter": 2,
+      "takeoffs": 3,
+      "unlocked": 5,
+      "weather": "Cloudy",
+      "xp": 1070
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 3,
+      "airport": "KSAN",
+      "budget": 3690,
+      "chapter": 2,
+      "completed": false,
+      "ending": false,
+      "hour": 10.5,
+      "landings": 4,
+      "mode": "Story",
+      "pending_captions": 4,
+      "rank": "Certified Local Controller",
+      "rep": 97.60002136230469,
+      "shift_movements": 3,
+      "story_chapter": 2,
+      "takeoffs": 3,
+      "unlocked": 5,
+      "weather": "Cloudy",
+      "xp": 1190
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 4,
+      "airport": "KSAN",
+      "budget": 3910,
+      "chapter": 2,
+      "completed": false,
+      "ending": false,
+      "hour": 10.5,
+      "landings": 4,
+      "mode": "Story",
+      "pending_captions": 4,
+      "rank": "Certified Local Controller",
+      "rep": 98.4000244140625,
+      "shift_movements": 4,
+      "story_chapter": 2,
+      "takeoffs": 4,
+      "unlocked": 5,
+      "weather": "Cloudy",
+      "xp": 1310
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 5,
+      "airport": "KSAN",
+      "budget": 4130,
+      "chapter": 2,
+      "completed": false,
+      "ending": false,
+      "hour": 10.5,
+      "landings": 5,
+      "mode": "Story",
+      "pending_captions": 4,
+      "rank": "Certified Local Controller",
+      "rep": 99.20002746582031,
+      "shift_movements": 5,
+      "story_chapter": 2,
+      "takeoffs": 4,
+      "unlocked": 5,
+      "weather": "Cloudy",
+      "xp": 1430
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 6,
+      "airport": "LSGG",
+      "budget": 5250,
+      "chapter": 2,
+      "completed": false,
+      "ending": false,
+      "hour": 15.800000190734863,
+      "landings": 5,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Lead Approach Controller",
+      "rep": 100.0,
+      "shift_movements": 0,
+      "story_chapter": 3,
+      "takeoffs": 5,
+      "unlocked": 5,
+      "weather": "Snow",
+      "xp": 1900
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 1,
+      "airport": "LSGG",
+      "budget": 5470,
+      "chapter": 3,
+      "completed": false,
+      "ending": false,
+      "hour": 15.800000190734863,
+      "landings": 6,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Lead Approach Controller",
+      "rep": 100.0,
+      "shift_movements": 1,
+      "story_chapter": 3,
+      "takeoffs": 5,
+      "unlocked": 5,
+      "weather": "Snow",
+      "xp": 2020
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 2,
+      "airport": "LSGG",
+      "budget": 5690,
+      "chapter": 3,
+      "completed": false,
+      "ending": false,
+      "hour": 15.800000190734863,
+      "landings": 6,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Lead Approach Controller",
+      "rep": 100.0,
+      "shift_movements": 2,
+      "story_chapter": 3,
+      "takeoffs": 6,
+      "unlocked": 5,
+      "weather": "Snow",
+      "xp": 2140
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 3,
+      "airport": "LSGG",
+      "budget": 5910,
+      "chapter": 3,
+      "completed": false,
+      "ending": false,
+      "hour": 15.800000190734863,
+      "landings": 7,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Lead Approach Controller",
+      "rep": 100.0,
+      "shift_movements": 3,
+      "story_chapter": 3,
+      "takeoffs": 6,
+      "unlocked": 5,
+      "weather": "Snow",
+      "xp": 2260
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 4,
+      "airport": "LSGG",
+      "budget": 6130,
+      "chapter": 3,
+      "completed": false,
+      "ending": false,
+      "hour": 15.800000190734863,
+      "landings": 7,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Lead Approach Controller",
+      "rep": 100.0,
+      "shift_movements": 4,
+      "story_chapter": 3,
+      "takeoffs": 7,
+      "unlocked": 5,
+      "weather": "Snow",
+      "xp": 2380
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 5,
+      "airport": "LSGG",
+      "budget": 6350,
+      "chapter": 3,
+      "completed": false,
+      "ending": false,
+      "hour": 15.800000190734863,
+      "landings": 8,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Lead Approach Controller",
+      "rep": 100.0,
+      "shift_movements": 5,
+      "story_chapter": 3,
+      "takeoffs": 7,
+      "unlocked": 5,
+      "weather": "Snow",
+      "xp": 2500
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 6,
+      "airport": "KSFO",
+      "budget": 7770,
+      "chapter": 3,
+      "completed": false,
+      "ending": false,
+      "hour": 17.5,
+      "landings": 8,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Lead Approach Controller",
+      "rep": 100.0,
+      "shift_movements": 0,
+      "story_chapter": 4,
+      "takeoffs": 8,
+      "unlocked": 6,
+      "weather": "Fog",
+      "xp": 2970
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 1,
+      "airport": "KSFO",
+      "budget": 7990,
+      "chapter": 4,
+      "completed": false,
+      "ending": false,
+      "hour": 17.5,
+      "landings": 9,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Lead Approach Controller",
+      "rep": 100.0,
+      "shift_movements": 1,
+      "story_chapter": 4,
+      "takeoffs": 8,
+      "unlocked": 6,
+      "weather": "Fog",
+      "xp": 3090
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 2,
+      "airport": "KSFO",
+      "budget": 8210,
+      "chapter": 4,
+      "completed": false,
+      "ending": false,
+      "hour": 17.5,
+      "landings": 9,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Lead Approach Controller",
+      "rep": 100.0,
+      "shift_movements": 2,
+      "story_chapter": 4,
+      "takeoffs": 9,
+      "unlocked": 6,
+      "weather": "Fog",
+      "xp": 3210
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 3,
+      "airport": "KSFO",
+      "budget": 8430,
+      "chapter": 4,
+      "completed": false,
+      "ending": false,
+      "hour": 17.5,
+      "landings": 10,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Lead Approach Controller",
+      "rep": 100.0,
+      "shift_movements": 3,
+      "story_chapter": 4,
+      "takeoffs": 9,
+      "unlocked": 6,
+      "weather": "Fog",
+      "xp": 3330
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 4,
+      "airport": "KSFO",
+      "budget": 8650,
+      "chapter": 4,
+      "completed": false,
+      "ending": false,
+      "hour": 17.5,
+      "landings": 10,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Lead Approach Controller",
+      "rep": 100.0,
+      "shift_movements": 4,
+      "story_chapter": 4,
+      "takeoffs": 10,
+      "unlocked": 6,
+      "weather": "Fog",
+      "xp": 3450
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 5,
+      "airport": "KSFO",
+      "budget": 8870,
+      "chapter": 4,
+      "completed": false,
+      "ending": false,
+      "hour": 17.5,
+      "landings": 11,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Senior Tower Supervisor",
+      "rep": 100.0,
+      "shift_movements": 5,
+      "story_chapter": 4,
+      "takeoffs": 10,
+      "unlocked": 6,
+      "weather": "Fog",
+      "xp": 3570
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 6,
+      "airport": "KSFO",
+      "budget": 9090,
+      "chapter": 4,
+      "completed": false,
+      "ending": false,
+      "hour": 17.5,
+      "landings": 11,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Senior Tower Supervisor",
+      "rep": 100.0,
+      "shift_movements": 6,
+      "story_chapter": 4,
+      "takeoffs": 11,
+      "unlocked": 6,
+      "weather": "Fog",
+      "xp": 3690
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 7,
+      "airport": "KSFO",
+      "budget": 9310,
+      "chapter": 4,
+      "completed": false,
+      "ending": false,
+      "hour": 17.5,
+      "landings": 12,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Senior Tower Supervisor",
+      "rep": 100.0,
+      "shift_movements": 7,
+      "story_chapter": 4,
+      "takeoffs": 11,
+      "unlocked": 6,
+      "weather": "Fog",
+      "xp": 3810
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 8,
+      "airport": "VHHX",
+      "budget": 11030,
+      "chapter": 4,
+      "completed": false,
+      "ending": false,
+      "hour": 19.200000762939453,
+      "landings": 12,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Senior Tower Supervisor",
+      "rep": 100.0,
+      "shift_movements": 0,
+      "story_chapter": 5,
+      "takeoffs": 12,
+      "unlocked": 7,
+      "weather": "Rain",
+      "xp": 4280
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 1,
+      "airport": "VHHX",
+      "budget": 11250,
+      "chapter": 5,
+      "completed": false,
+      "ending": false,
+      "hour": 19.200000762939453,
+      "landings": 13,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Senior Tower Supervisor",
+      "rep": 100.0,
+      "shift_movements": 1,
+      "story_chapter": 5,
+      "takeoffs": 12,
+      "unlocked": 7,
+      "weather": "Rain",
+      "xp": 4400
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 2,
+      "airport": "VHHX",
+      "budget": 11470,
+      "chapter": 5,
+      "completed": false,
+      "ending": false,
+      "hour": 19.200000762939453,
+      "landings": 13,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Senior Tower Supervisor",
+      "rep": 100.0,
+      "shift_movements": 2,
+      "story_chapter": 5,
+      "takeoffs": 13,
+      "unlocked": 7,
+      "weather": "Rain",
+      "xp": 4520
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 3,
+      "airport": "VHHX",
+      "budget": 11690,
+      "chapter": 5,
+      "completed": false,
+      "ending": false,
+      "hour": 19.200000762939453,
+      "landings": 14,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Senior Tower Supervisor",
+      "rep": 100.0,
+      "shift_movements": 3,
+      "story_chapter": 5,
+      "takeoffs": 13,
+      "unlocked": 7,
+      "weather": "Rain",
+      "xp": 4640
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 4,
+      "airport": "VHHX",
+      "budget": 11910,
+      "chapter": 5,
+      "completed": false,
+      "ending": false,
+      "hour": 19.200000762939453,
+      "landings": 14,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Senior Tower Supervisor",
+      "rep": 100.0,
+      "shift_movements": 4,
+      "story_chapter": 5,
+      "takeoffs": 14,
+      "unlocked": 7,
+      "weather": "Rain",
+      "xp": 4760
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 5,
+      "airport": "VHHX",
+      "budget": 12130,
+      "chapter": 5,
+      "completed": false,
+      "ending": false,
+      "hour": 19.200000762939453,
+      "landings": 15,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Senior Tower Supervisor",
+      "rep": 100.0,
+      "shift_movements": 5,
+      "story_chapter": 5,
+      "takeoffs": 14,
+      "unlocked": 7,
+      "weather": "Rain",
+      "xp": 4880
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 6,
+      "airport": "VHHX",
+      "budget": 12350,
+      "chapter": 5,
+      "completed": false,
+      "ending": false,
+      "hour": 19.200000762939453,
+      "landings": 15,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Senior Tower Supervisor",
+      "rep": 100.0,
+      "shift_movements": 6,
+      "story_chapter": 5,
+      "takeoffs": 15,
+      "unlocked": 7,
+      "weather": "Rain",
+      "xp": 5000
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 7,
+      "airport": "VHHX",
+      "budget": 12570,
+      "chapter": 5,
+      "completed": false,
+      "ending": false,
+      "hour": 19.200000762939453,
+      "landings": 16,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Senior Tower Supervisor",
+      "rep": 100.0,
+      "shift_movements": 7,
+      "story_chapter": 5,
+      "takeoffs": 15,
+      "unlocked": 7,
+      "weather": "Rain",
+      "xp": 5120
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 8,
+      "airport": "EGLL",
+      "budget": 14640,
+      "chapter": 5,
+      "completed": false,
+      "ending": false,
+      "hour": 7.5,
+      "landings": 16,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Senior Tower Supervisor",
+      "rep": 100.0,
+      "shift_movements": 0,
+      "story_chapter": 6,
+      "takeoffs": 16,
+      "unlocked": 8,
+      "weather": "Cloudy",
+      "xp": 5590
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 1,
+      "airport": "EGLL",
+      "budget": 14860,
+      "chapter": 6,
+      "completed": false,
+      "ending": false,
+      "hour": 7.5,
+      "landings": 17,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Senior Tower Supervisor",
+      "rep": 100.0,
+      "shift_movements": 1,
+      "story_chapter": 6,
+      "takeoffs": 16,
+      "unlocked": 8,
+      "weather": "Cloudy",
+      "xp": 5710
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 2,
+      "airport": "EGLL",
+      "budget": 15080,
+      "chapter": 6,
+      "completed": false,
+      "ending": false,
+      "hour": 7.5,
+      "landings": 17,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Senior Tower Supervisor",
+      "rep": 100.0,
+      "shift_movements": 2,
+      "story_chapter": 6,
+      "takeoffs": 17,
+      "unlocked": 8,
+      "weather": "Cloudy",
+      "xp": 5830
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 3,
+      "airport": "EGLL",
+      "budget": 15300,
+      "chapter": 6,
+      "completed": false,
+      "ending": false,
+      "hour": 7.5,
+      "landings": 18,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Senior Tower Supervisor",
+      "rep": 100.0,
+      "shift_movements": 3,
+      "story_chapter": 6,
+      "takeoffs": 17,
+      "unlocked": 8,
+      "weather": "Cloudy",
+      "xp": 5950
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 4,
+      "airport": "EGLL",
+      "budget": 15520,
+      "chapter": 6,
+      "completed": false,
+      "ending": false,
+      "hour": 7.5,
+      "landings": 18,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Chief Air Traffic Controller",
+      "rep": 100.0,
+      "shift_movements": 4,
+      "story_chapter": 6,
+      "takeoffs": 18,
+      "unlocked": 8,
+      "weather": "Cloudy",
+      "xp": 6070
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 5,
+      "airport": "EGLL",
+      "budget": 15740,
+      "chapter": 6,
+      "completed": false,
+      "ending": false,
+      "hour": 7.5,
+      "landings": 19,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Chief Air Traffic Controller",
+      "rep": 100.0,
+      "shift_movements": 5,
+      "story_chapter": 6,
+      "takeoffs": 18,
+      "unlocked": 8,
+      "weather": "Cloudy",
+      "xp": 6190
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 6,
+      "airport": "EGLL",
+      "budget": 15960,
+      "chapter": 6,
+      "completed": false,
+      "ending": false,
+      "hour": 7.5,
+      "landings": 19,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Chief Air Traffic Controller",
+      "rep": 100.0,
+      "shift_movements": 6,
+      "story_chapter": 6,
+      "takeoffs": 19,
+      "unlocked": 8,
+      "weather": "Cloudy",
+      "xp": 6310
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 7,
+      "airport": "EGLL",
+      "budget": 16180,
+      "chapter": 6,
+      "completed": false,
+      "ending": false,
+      "hour": 7.5,
+      "landings": 20,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Chief Air Traffic Controller",
+      "rep": 100.0,
+      "shift_movements": 7,
+      "story_chapter": 6,
+      "takeoffs": 19,
+      "unlocked": 8,
+      "weather": "Cloudy",
+      "xp": 6430
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 8,
+      "airport": "EGLL",
+      "budget": 16400,
+      "chapter": 6,
+      "completed": false,
+      "ending": false,
+      "hour": 7.5,
+      "landings": 20,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Chief Air Traffic Controller",
+      "rep": 100.0,
+      "shift_movements": 8,
+      "story_chapter": 6,
+      "takeoffs": 20,
+      "unlocked": 8,
+      "weather": "Cloudy",
+      "xp": 6550
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 9,
+      "airport": "KATL",
+      "budget": 18920,
+      "chapter": 6,
+      "completed": false,
+      "ending": false,
+      "hour": 18.0,
+      "landings": 21,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Chief Air Traffic Controller",
+      "rep": 100.0,
+      "shift_movements": 0,
+      "story_chapter": 7,
+      "takeoffs": 20,
+      "unlocked": 9,
+      "weather": "Thunderstorm",
+      "xp": 7020
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 1,
+      "airport": "KATL",
+      "budget": 19140,
+      "chapter": 7,
+      "completed": false,
+      "ending": false,
+      "hour": 18.0,
+      "landings": 22,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Chief Air Traffic Controller",
+      "rep": 100.0,
+      "shift_movements": 1,
+      "story_chapter": 7,
+      "takeoffs": 20,
+      "unlocked": 9,
+      "weather": "Thunderstorm",
+      "xp": 7140
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 2,
+      "airport": "KATL",
+      "budget": 19360,
+      "chapter": 7,
+      "completed": false,
+      "ending": false,
+      "hour": 18.0,
+      "landings": 22,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Chief Air Traffic Controller",
+      "rep": 100.0,
+      "shift_movements": 2,
+      "story_chapter": 7,
+      "takeoffs": 21,
+      "unlocked": 9,
+      "weather": "Thunderstorm",
+      "xp": 7260
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 3,
+      "airport": "KATL",
+      "budget": 19580,
+      "chapter": 7,
+      "completed": false,
+      "ending": false,
+      "hour": 18.0,
+      "landings": 23,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Chief Air Traffic Controller",
+      "rep": 100.0,
+      "shift_movements": 3,
+      "story_chapter": 7,
+      "takeoffs": 21,
+      "unlocked": 9,
+      "weather": "Thunderstorm",
+      "xp": 7380
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 4,
+      "airport": "KATL",
+      "budget": 19800,
+      "chapter": 7,
+      "completed": false,
+      "ending": false,
+      "hour": 18.0,
+      "landings": 23,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Chief Air Traffic Controller",
+      "rep": 100.0,
+      "shift_movements": 4,
+      "story_chapter": 7,
+      "takeoffs": 22,
+      "unlocked": 9,
+      "weather": "Thunderstorm",
+      "xp": 7500
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 5,
+      "airport": "KATL",
+      "budget": 20020,
+      "chapter": 7,
+      "completed": false,
+      "ending": false,
+      "hour": 18.0,
+      "landings": 24,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Chief Air Traffic Controller",
+      "rep": 100.0,
+      "shift_movements": 5,
+      "story_chapter": 7,
+      "takeoffs": 22,
+      "unlocked": 9,
+      "weather": "Thunderstorm",
+      "xp": 7620
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 6,
+      "airport": "KATL",
+      "budget": 20240,
+      "chapter": 7,
+      "completed": false,
+      "ending": false,
+      "hour": 18.0,
+      "landings": 24,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Chief Air Traffic Controller",
+      "rep": 100.0,
+      "shift_movements": 6,
+      "story_chapter": 7,
+      "takeoffs": 23,
+      "unlocked": 9,
+      "weather": "Thunderstorm",
+      "xp": 7740
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 7,
+      "airport": "KATL",
+      "budget": 20460,
+      "chapter": 7,
+      "completed": false,
+      "ending": false,
+      "hour": 18.0,
+      "landings": 25,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Chief Air Traffic Controller",
+      "rep": 100.0,
+      "shift_movements": 7,
+      "story_chapter": 7,
+      "takeoffs": 23,
+      "unlocked": 9,
+      "weather": "Thunderstorm",
+      "xp": 7860
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 8,
+      "airport": "KATL",
+      "budget": 20680,
+      "chapter": 7,
+      "completed": false,
+      "ending": false,
+      "hour": 18.0,
+      "landings": 25,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Chief Air Traffic Controller",
+      "rep": 100.0,
+      "shift_movements": 8,
+      "story_chapter": 7,
+      "takeoffs": 24,
+      "unlocked": 9,
+      "weather": "Thunderstorm",
+      "xp": 7980
+    },
+    {
+      "active_captions": 1,
+      "after_movement": 9,
+      "airport": "KATL",
+      "budget": 20900,
+      "chapter": 7,
+      "completed": false,
+      "ending": false,
+      "hour": 18.0,
+      "landings": 26,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Chief Air Traffic Controller",
+      "rep": 100.0,
+      "shift_movements": 9,
+      "story_chapter": 7,
+      "takeoffs": 24,
+      "unlocked": 9,
+      "weather": "Thunderstorm",
+      "xp": 8100
+    },
+    {
+      "active_captions": 2,
+      "after_movement": 10,
+      "airport": "KATL",
+      "budget": 26120,
+      "chapter": 7,
+      "completed": true,
+      "ending": true,
+      "hour": 18.0,
+      "landings": 26,
+      "mode": "Story",
+      "pending_captions": 6,
+      "rank": "Chief Air Traffic Controller",
+      "rep": 100.0,
+      "shift_movements": 10,
+      "story_chapter": 7,
+      "takeoffs": 25,
+      "unlocked": 28,
+      "weather": "Thunderstorm",
+      "xp": 8570
+    }
+  ],
+  "transfers": [
+    {
+      "after_budget": 300,
+      "airport": "KSFO",
+      "budget": 1500,
+      "caption": [
+        "Transfer Complete",
+        "KSFO",
+        "Transferred to San Francisco International Airport (San Francisco, CA) — Simultaneous parallel landings on 28L & 28R + iconic twisted glass tower",
+        7.0
+      ],
+      "icao": "KSFO",
+      "mode": "Freeform",
+      "result": "ok",
+      "shift_movements": 0,
+      "unlock_cost": 1200,
+      "unlocked": true
+    },
+    {
+      "after_budget": 100,
+      "airport": "KSFO",
+      "budget": 100,
+      "caption": null,
+      "icao": "KSFO",
+      "mode": "Freeform",
+      "result": {
+        "err": "Need $1200 to unlock KSFO (or enable sandbox transfer)"
+      },
+      "shift_movements": 5,
+      "unlock_cost": 1200,
+      "unlocked": false
+    },
+    {
+      "after_budget": 99999,
+      "airport": "KSFO",
+      "budget": 99999,
+      "caption": null,
+      "icao": "KSFO",
+      "mode": "Story",
+      "result": {
+        "err": "Complete Story chapters to unlock this airport!"
+      },
+      "shift_movements": 5,
+      "unlock_cost": 1200,
+      "unlocked": false
+    },
+    {
+      "after_budget": 99999,
+      "airport": "ESUP",
+      "budget": 99999,
+      "caption": [
+        "Transfer Complete",
+        "ESUP",
+        "Transferred to Pajala Airport (Pajala, Lapland) — Arctic Circle Aurora Borealis sky & cozy Lapland timber tower",
+        7.0
+      ],
+      "icao": "ESUP",
+      "mode": "Freeform",
+      "result": "ok",
+      "shift_movements": 0,
+      "unlock_cost": 0,
+      "unlocked": true
+    },
+    {
+      "after_budget": 47800,
+      "airport": "KATL",
+      "budget": 50000,
+      "caption": [
+        "Transfer Complete",
+        "KATL",
+        "Transferred to Hartsfield-Jackson Atlanta International (Atlanta, GA) — Five parallel runways & North/South Tower Shuttle",
+        7.0
+      ],
+      "icao": "KATL",
+      "mode": "Freeform",
+      "result": "ok",
+      "shift_movements": 0,
+      "unlock_cost": 2200,
+      "unlocked": true
+    },
+    {
+      "after_budget": 99999,
+      "airport": "KSFO",
+      "budget": 99999,
+      "caption": null,
+      "icao": "KLAX",
+      "mode": "Landing",
+      "result": {
+        "err": "Complete Story chapters to unlock this airport!"
+      },
+      "shift_movements": 5,
+      "unlock_cost": 1400,
+      "unlocked": false
+    },
+    {
+      "icao": "ZZZZ",
+      "result": {
+        "err": "Unknown airport ZZZZ"
+      }
+    }
+  ],
+  "upgrades": [
+    {
+      "base": 600,
+      "desc": "Extends radar vectoring range and adds conflict-alert rings.",
+      "id": "AdvancedRadar",
+      "max": 3,
+      "name": "STARS+ Predictive Radar"
+    },
+    {
+      "base": 800,
+      "desc": "Allows precision landings in dense fog and low-ceiling storms.",
+      "id": "CatIiiIls",
+      "max": 3,
+      "name": "CAT-III Autoland Array"
+    },
+    {
+      "base": 550,
+      "desc": "Cuts winter snow de-icing turnaround time by 35% per level.",
+      "id": "ExpressDeIce",
+      "max": 3,
+      "name": "Express De-Icing Fleet"
+    },
+    {
+      "base": 500,
+      "desc": "Faster tugs, baggage trains, fueling, and sky-cargo loading.",
+      "id": "ExtraGroundCrew",
+      "max": 3,
+      "name": "Extra Ramp & Ground Crew"
+    },
+    {
+      "base": 350,
+      "desc": "Doubles alertness recovery and slows fatigue during night shifts.",
+      "id": "EspressoBar",
+      "max": 3,
+      "name": "Barista Espresso Machine"
+    },
+    {
+      "base": 450,
+      "desc": "High-speed airside shuttle transfer between multi-tower cabs.",
+      "id": "HighSpeedShuttle",
+      "max": 2,
+      "name": "Airside Express Shuttle"
+    },
+    {
+      "base": 700,
+      "desc": "Fire & medical trucks clear runway emergencies twice as fast.",
+      "id": "ArffRapidResponse",
+      "max": 3,
+      "name": "ARFF Rapid Crash Tender"
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+[package]
+name = "save_fixtures"
+version = "0.1.0"
+edition = "2021"
+description = "Generates golden fixtures (DFL1 save codes, phraseology, speech estimates) from the real Rust game code for the C++ state/comms tests."
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+base64 = "0.22"
+rand = "0.8"
+png = "0.17"

@@ -50,3 +50,16 @@ If you need a change in a file you do not own, do not edit it: describe the exac
   signatures, misspelled engine names, missing `UPROPERTY`/`GENERATED_BODY`/`.generated.h` lines, const-correctness.
 - Frame budget: the game must hold 60 fps on a laptop RTX 5080: no per-frame allocations in hot loops, no O(n^2) over thousands.
 - Be economical: do not re-read the whole repo; read what you need (FEATURES.md sections for your area, the Rust files they cite).
+
+## Lessons from the first real compile (MSVC, UE 5.9) - READ BEFORE WRITING C++
+The code is built by MSVC with warnings-as-errors for shadowing and a strict /W4-ish set. Things that already broke the build:
+- **Never declare a local/parameter that has the same name as a member of any base class** (error C4458). Seen: `bVisible` (USceneComponent),
+  `Tag` (SWidget). Likely others: `Name`, `Owner`, `Visibility`, `Cursor`, `Layer`, `Mobility`, `Brush`, `Style`, `Font`, `Color`, `Priority`,
+  `Enabled`, `Bounds`. Prefix locals (`bPartShown`, `ChipTag`, `LocalColor`). Check the base classes you inherit from.
+- No GCC/Clang-only syntax: no `__attribute__`, `__builtin_*`, `__int128`, statement expressions, variable-length arrays.
+- UE macros collide with identifiers: do not name things `check`, `verify`, `ensure`, `TEXT`, `PI`, `min`, `max` (plain-C++ `Dfl/` code too).
+- `ERGBFormat::Gray16` does not exist (use `Gray` + 16 bits). `bUsedAsAtmosphereSunLight` is not accessible.
+- Plain-C++ tests run with g++ in the cloud: `make -C unreal/Tools/coretests test` must stay green. Unreal-facing files can only be checked by reading.
+- Prefer boring, widely used engine APIs. If unsure whether an API exists in 5.9, use an older well-known one or guard it behind a
+  `#define DF_xxx 0/1` switch at the top of the file and log when it is off.
+- Runtime-created assets must work in the editor and in a cooked build; do not depend on a Python script having been run.

@@ -1,26 +1,22 @@
 // Story chapters, shift periods, weather names. Port of src/state/story.rs (F-STORY-01).
 #pragma once
-#include "Dfl/sim_api.h"      // WeatherType (shared contract)
+#include "Dfl/sim_api.h"
+#include "Dfl/env_model.h"      // WeatherType (shared contract)
 #include <cstdint>
 #include <string>
 #include <vector>
 
 namespace dfl {
 
-enum class ShiftPeriod {
-    Morning,     // 06:00 - 14:00
-    Afternoon,   // 14:00 - 22:00
-    Night        // 22:00 - 06:00
-};
+// ShiftPeriod is defined in sim_api.h (shared contract).
 
 /** Shift period for a time of day in hours (mirrors sim/environment.rs::shift_from_hour). */
 ShiftPeriod shift_period_for_hour(float hour);
 
 /** Rust `{:?}` names: "Clear", "Cloudy", "Rain", "Fog", "Snow", "Thunderstorm", "WindShear". */
-const char* weather_name(WeatherType w);
+// weather_name() / shift_name() live in env_model.h (same strings).
 bool weather_from_name(const std::string& s, WeatherType& out);
 /** "Morning" / "Afternoon" / "Night". */
-const char* shift_name(ShiftPeriod s);
 bool shift_from_name(const std::string& s, ShiftPeriod& out);
 
 struct IntroCaption { const char* speaker; const char* badge; const char* text; };

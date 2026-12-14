@@ -11,32 +11,10 @@ ShiftPeriod shift_period_for_hour(float hour) {
     return ShiftPeriod::Night;
 }
 
-const char* weather_name(WeatherType w) {
-    switch (w) {
-        case WeatherType::Clear: return "Clear";
-        case WeatherType::Cloudy: return "Cloudy";
-        case WeatherType::Rain: return "Rain";
-        case WeatherType::Fog: return "Fog";
-        case WeatherType::Snow: return "Snow";
-        case WeatherType::Thunderstorm: return "Thunderstorm";
-        case WeatherType::WindShear: return "WindShear";
-    }
-    return "Clear";
-}
-
 bool weather_from_name(const std::string& s, WeatherType& out) {
     static const WeatherType all[] = {WeatherType::Clear, WeatherType::Cloudy, WeatherType::Rain, WeatherType::Fog, WeatherType::Snow, WeatherType::Thunderstorm, WeatherType::WindShear};
     for (WeatherType w : all) if (s == weather_name(w)) { out = w; return true; }
     return false;
-}
-
-const char* shift_name(ShiftPeriod s) {
-    switch (s) {
-        case ShiftPeriod::Morning: return "Morning";
-        case ShiftPeriod::Afternoon: return "Afternoon";
-        case ShiftPeriod::Night: return "Night";
-    }
-    return "Morning";
 }
 
 bool shift_from_name(const std::string& s, ShiftPeriod& out) {

@@ -294,9 +294,9 @@ void scatter_trees(const uint8_t* rgba, int lc_size, const ExclusionMask* excl, 
             t.scale = 0.75f + 0.5f * rand01(h ^ 0x4444u);
             t.yaw = 360.f * rand01(h ^ 0x5555u);
             const float rv = rand01(h ^ 0x6666u);
-            if (f > 0.3f) { t.variant = rv < 0.55f ? TreeConifer : TreeBroadleaf; }
-            else if (b > 0.3f) { t.variant = rv < 0.7f ? TreeBroadleaf : TreeBush; }
-            else { t.variant = rv < 0.5f ? TreeBush : TreeBroadleaf; }
+            if (f > 0.3f) { t.variant = static_cast<uint8_t>(rv < 0.55f ? TreeConifer : TreeBroadleaf); }
+            else if (b > 0.3f) { t.variant = static_cast<uint8_t>(rv < 0.7f ? TreeBroadleaf : TreeBush); }
+            else { t.variant = static_cast<uint8_t>(rv < 0.5f ? TreeBush : TreeBroadleaf); }
             Cand c;
             c.t = t;
             c.key = std::sqrt(x * x + z * z) / prm.radius_m * 0.8f + rand01(h ^ 0x7777u) * 0.4f;

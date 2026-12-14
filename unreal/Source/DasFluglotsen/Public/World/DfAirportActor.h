@@ -113,6 +113,6 @@ private:
 	TArray<TObjectPtr<UInstancedStaticMeshComponent>> VegetationComponents;
 
 	void BuildAll();
-	void BuildVegetation(const FDfTerrain& Ter, const FDfGeoData* Geo, double T0);
+	void BuildVegetation(const FDfTerrain& Ter, const FDfGeoData* Geo);
 	UMaterialInterface* ResolveMaterial() const;
 };

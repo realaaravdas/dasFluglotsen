@@ -25,13 +25,13 @@ void UDfModelComponent::BuildSection(int32 GlobalId, const dfl::RoleColors& Colo
 		const FColor Col(dfl::color_to_byte(C.r), dfl::color_to_byte(C.g), dfl::color_to_byte(C.b), 255);
 		TArray<FColor> Tinted;
 		Tinted.Init(Col, D.NumVerts);
-		Comp->CreateMeshSection(Local, D.V, D.T, D.N, D.UV, Tinted, TArray<FProcMeshTangent>(), false);
+		Comp->CreateMeshSection(Local, D.V, D.T, D.N, D.UV, Tinted, D.Tan, false);
 	}
 	else
 	{
-		Comp->CreateMeshSection(Local, D.V, D.T, D.N, D.UV, D.C, TArray<FProcMeshTangent>(), false);
+		Comp->CreateMeshSection(Local, D.V, D.T, D.N, D.UV, D.C, D.Tan, false);
 	}
-	if (UMaterialInterface* Mat = Lib ? Lib->GetLookMaterial(Asset->Model.looks[S.look]) : nullptr) { Comp->SetMaterial(Local, Mat); }
+	if (UMaterialInterface* Mat = Lib ? Lib->GetSectionMaterial(*Asset, GlobalId) : nullptr) { Comp->SetMaterial(Local, Mat); }
 	Comp->SetMeshSectionVisible(Local, SectionShown[GlobalId] != 0);
 }
 

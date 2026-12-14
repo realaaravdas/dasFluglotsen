@@ -252,7 +252,9 @@ fn civ_look(seed: u32) -> Look {
         [0.80, 0.45, 0.12],
         [0.45, 0.45, 0.50],
     ];
-    Look { model: "civ", vest: SHIRTS[seed as usize % SHIRTS.len()], helm: [0.9; 3] }
+    const MODELS: [&str; 4] = ["civ", "civ_f", "civ_d", "civ_g"];
+    // `helm` tints the trousers of the new `staff_*` people; civilians wear fixed jeans so the value is unused for them
+    Look { model: MODELS[(seed as usize / 8) % MODELS.len()], vest: SHIRTS[seed as usize % SHIRTS.len()], helm: [0.9; 3] }
 }
 
 fn push_rigged(b: &mut SceneBatches, name: &str, xf: Mat4, j: &[f32; N_JOINTS], look: &Look, bag: Option<[f32; 3]>, night: f32) {
@@ -1635,4 +1637,107 @@ pub fn pax(b: &mut SceneBatches, pos: Vec3, hdg: f32, pose: PaxPose, seed: u32, 
     put(MeshKind::Cylinder, pos + Vec3::new(0.0, torso_y + 0.72 * sc, 0.0), Vec3::new(0.20, 0.24, 0.20) * sc, skin);
     put(MeshKind::Cylinder, pos + Vec3::new(0.0, torso_y + 0.79 * sc, 0.0), Vec3::new(0.215, 0.14, 0.215) * sc, hair);
     true
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+//  tower watch team (articulated `staff_*` models, behaviour in `sim/colwork.rs`)
+// ---------------------------------------------------------------------------------------------------------------
+fn lerp_rig(a: &Rig, b: &Rig, k: f32) -> Rig {
+    let mut r = Rig::blank();
+    for i in 0..N_JOINTS {
+        r.j[i] = a.j[i] + (b.j[i] - a.j[i]) * k;
+    }
+    r.dy = a.dy + (b.dy - a.dy) * k;
+    r
+}
+
+/// Pose of a colleague from its work state.  `t` is real time in seconds, `seed` de-synchronises the idle sway.
+pub fn colleague_rig(c: &crate::sim::tower::Colleague, t: f32) -> Rig {
+    use crate::sim::colwork::ColPose as P;
+    let seed = c.name.len() as f32 * 1.7;
+    let w = c.pose_t;
+    // standing base for the current action
+    let mut stand = match c.pose {
+        P::Walk => Rig::walk(c.walk_phase, 1.0),
+        _ => Rig::stand(t, seed),
+    };
+    match c.pose {
+        P::Walk | P::Stand => {}
+        P::Read => {
+            stand.j[J_TORSO] = 0.10;
+            stand.reach(-1, Vec3::new(-0.16, 1.12, -0.34));
+            stand.reach(1, Vec3::new(0.10, 1.05 + 0.03 * (w * 0.8).sin().max(0.0), -0.36));
+            stand.j[J_HEAD] = 0.25 * (w * 0.5 + seed).sin();
+        }
+        P::Gesture => {
+            stand.j[J_HEAD] = 0.15 * (w * 0.7 + seed).sin();
+            stand.reach(1, Vec3::new(0.26 + 0.08 * (w * 1.9).sin(), 1.22 + 0.06 * (w * 1.3).cos(), -0.38));
+            stand.reach(-1, Vec3::new(-0.16, 1.02, -0.28));
+        }
+        P::Sip => {
+            // 0-4.5 s: hold the cup under the spout; then sip, lower, sip again
+            let cyc = (w % 9.0) / 9.0;
+            let sip = sm((cyc - 0.5) / 0.1) * (1.0 - sm((cyc - 0.72) / 0.1)) + sm((cyc - 0.82) / 0.05) * (1.0 - sm((cyc - 0.94) / 0.05));
+            let cup = Vec3::new(0.14, 1.12, -0.40).lerp(Vec3::new(0.03, 1.50, -0.20), sip);
+            stand.reach(1, cup);
+            stand.reach(-1, Vec3::new(-0.20, 1.02, -0.30));
+            stand.j[J_HEAD] = -0.2 * (1.0 - sip);
+        }
+        P::Rack => {
+            stand.j[J_TORSO] = 0.12;
+            let pk = 0.5 + 0.5 * (w * 0.9).sin();
+            stand.reach(1, Vec3::new(0.10 + 0.08 * pk, 1.36 - 0.18 * pk, -0.54));
+            stand.reach(-1, Vec3::new(-0.20, 1.02, -0.30));
+            stand.j[J_HEAD] = 0.35 * (w * 0.4 + seed).sin();
+        }
+        P::Binoc => {
+            let up = sm(w / 1.2);
+            let h = Vec3::new(0.0, 1.62, -0.19);
+            let rest_l = Vec3::new(-0.22, 1.02, -0.2);
+            let rest_r = Vec3::new(0.22, 1.02, -0.2);
+            stand.reach(-1, rest_l.lerp(h + Vec3::new(-0.045, 0.0, 0.0), up));
+            stand.reach(1, rest_r.lerp(h + Vec3::new(0.045, 0.0, 0.0), up));
+            stand.j[J_HEAD] = 0.5 * (w * 0.25).sin() * up;
+        }
+        P::Rail => {
+            stand.j[J_TORSO] = 0.22;
+            stand.reach(-1, Vec3::new(-0.24, 1.07, -0.56));
+            stand.reach(1, Vec3::new(0.24, 1.07, -0.56));
+            stand.j[J_HEAD] = 0.6 * (w * 0.18 + seed).sin();
+        }
+        P::Clip => {
+            stand.j[J_TORSO] = 0.12;
+            stand.reach(1, Vec3::new(0.12, 1.0 - 0.05 * (w * 1.2).sin().max(0.0), -0.46));
+            stand.reach(-1, Vec3::new(-0.14, 1.22, -0.32));
+            stand.j[J_HEAD] = 0.1 * (w * 0.6).sin();
+        }
+        P::Type => {}
+    }
+    if c.sit_k < 0.001 {
+        return stand;
+    }
+    // seated: thighs horizontal, pelvis on the seat, hands on keyboard / desk
+    let mut seated = Rig::blank();
+    seated.sit();
+    seated.j[J_TORSO] = 0.14;
+    seated.dy = -0.371;
+    let wob = (w * 11.0 + seed).sin() * 0.012;
+    let typing = c.pose == P::Type;
+    let (kl, kr) = if typing {
+        (Vec3::new(-0.13 + wob, 0.80, -0.46), Vec3::new(0.13 - wob, 0.80 + 0.01 * (w * 13.0).sin().max(0.0), -0.46))
+    } else {
+        (Vec3::new(-0.15, 0.80, -0.50), Vec3::new(0.14, 0.82, -0.48))
+    };
+    seated.reach(-1, kl);
+    seated.reach(1, kr);
+    seated.j[J_HEAD] = 0.30 * (w * 0.35 + seed).sin() * (w * 0.11 + seed).cos();
+    lerp_rig(&stand, &seated, sm(c.sit_k))
+}
+
+/// Draw one tower colleague at cab origin `origin` (world position of the cab floor centre).
+pub fn colleague(b: &mut SceneBatches, c: &crate::sim::tower::Colleague, origin: Vec3, t: f32, night: f32) {
+    let rig = colleague_rig(c, t);
+    let look = Look { model: c.model, vest: c.shirt_rgb, helm: c.pants_rgb };
+    let xf = fig_xf(origin + Vec3::from(c.local_pos), c.yaw_deg, 1.0, &rig);
+    push_rigged(b, c.model, xf, &rig.j, &look, None, night);
 }

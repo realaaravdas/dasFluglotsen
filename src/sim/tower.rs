@@ -220,12 +220,66 @@ pub struct CabInteractable {
 pub struct Colleague {
     pub name: &'static str,
     pub role: &'static str,
+    /// Articulated person model (`assets/models/staff_*.glb`, see `tools/people.py`).
+    pub model: &'static str,
     pub local_pos: [f32; 3],
+    /// Seat (console / desk) position; the cutscene staging uses it.
     pub base_pos: [f32; 3],
     pub yaw_deg: f32,
     pub anim_phase: f32,
     pub shirt_rgb: [f32; 3],
+    pub pants_rgb: [f32; 3],
     pub callout_timer_s: f32,
+    // --- work behaviour (see `colwork.rs`) ---
+    pub task: super::colwork::ColTask,
+    pub pose: super::colwork::ColPose,
+    pub arrived: bool,
+    pub task_left_s: f32,
+    pub path: Vec<[f32; 2]>,
+    pub path_i: usize,
+    pub spot_pos: [f32; 2],
+    pub spot_yaw: f32,
+    pub spot_pose: super::colwork::ColPose,
+    pub spot_seated: bool,
+    /// 0 = standing, 1 = fully seated (blended for the sit / stand transition).
+    pub sit_k: f32,
+    pub walk_phase: f32,
+    pub pose_t: f32,
+    pub wait_s: f32,
+    pub rng: u32,
+}
+
+impl Colleague {
+    fn new(name: &'static str, role: &'static str, model: &'static str, shirt: [f32; 3], pants: [f32; 3], callout: f32) -> Self {
+        use super::colwork::{ColPose, ColTask};
+        Self {
+            name,
+            role,
+            model,
+            local_pos: [0.0; 3],
+            base_pos: [0.0; 3],
+            yaw_deg: 0.0,
+            anim_phase: 0.0,
+            shirt_rgb: shirt,
+            pants_rgb: pants,
+            callout_timer_s: callout,
+            task: ColTask::Console,
+            pose: ColPose::Stand,
+            arrived: true,
+            task_left_s: 10.0,
+            path: Vec::new(),
+            path_i: 0,
+            spot_pos: [0.0; 2],
+            spot_yaw: 0.0,
+            spot_pose: ColPose::Stand,
+            spot_seated: false,
+            sit_k: 0.0,
+            walk_phase: 0.0,
+            pose_t: 0.0,
+            wait_s: 0.0,
+            rng: 1,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -284,6 +338,8 @@ pub struct PaperAirplaneState {
 
 #[derive(Debug, Clone)]
 pub struct TowerSim {
+    /// Cab radius the layout was last synced to (metres).
+    pub cab_r: f32,
     pub player_local_pos: [f32; 3], // relative to cab floor center
     pub yaw_deg: f32,
     pub default_yaw_deg: f32,
@@ -353,39 +409,13 @@ impl Default for TowerSim {
         ];
 
         let colleagues = vec![
-            Colleague {
-                name: "Elena",
-                role: "Ground Controller",
-                local_pos: [-3.4, 0.0, -2.6],
-                base_pos: [-3.4, 0.0, -2.6],
-                yaw_deg: -25.0,
-                anim_phase: 0.4,
-                shirt_rgb: [0.18, 0.36, 0.62],
-                callout_timer_s: 16.0,
-            },
-            Colleague {
-                name: "Marcus",
-                role: "Local Controller",
-                local_pos: [3.2, 0.0, -2.5],
-                base_pos: [3.2, 0.0, -2.5],
-                yaw_deg: 22.0,
-                anim_phase: 2.1,
-                shirt_rgb: [0.22, 0.48, 0.38],
-                callout_timer_s: 24.0,
-            },
-            Colleague {
-                name: "Chief Weber",
-                role: "Watch Supervisor",
-                local_pos: [2.2, 0.0, 1.4],
-                base_pos: [2.2, 0.0, 1.4],
-                yaw_deg: -135.0,
-                anim_phase: 4.0,
-                shirt_rgb: [0.76, 0.78, 0.82],
-                callout_timer_s: 34.0,
-            },
+            Colleague::new("Elena", "Ground Controller", "staff_a", [0.20, 0.40, 0.66], [0.10, 0.11, 0.15], 16.0),
+            Colleague::new("Marcus", "Local Controller", "staff_b", [0.86, 0.87, 0.89], [0.09, 0.10, 0.13], 24.0),
+            Colleague::new("Chief Weber", "Watch Supervisor", "staff_c", [0.90, 0.91, 0.93], [0.18, 0.19, 0.22], 34.0),
         ];
 
         Self {
+            cab_r: 9.0,
             player_local_pos: [0.0, 1.68, -2.0],
             yaw_deg: 0.0,
             default_yaw_deg: 0.0,
@@ -461,27 +491,10 @@ impl TowerSim {
             };
         }
 
-        // Stand each colleague just behind their workstation, clear of every obstacle, facing the glass.
-        let stations = [(-0.5_f32, -0.78_f32), (0.5, -0.78), (-0.24 * cab_radius / edge_r.max(0.1), 0.16 * cab_radius / edge_r.max(0.1))];
-        for (i, st) in stations.iter().enumerate() {
-            let len = (st.0 * st.0 + st.1 * st.1).sqrt().max(0.01);
-            let (dx, dz) = (st.0 / len, st.1 / len);
-            let mut dist = if i < 2 { edge_r - 1.75 } else { len * edge_r };
-            let mut pos = [dx * dist, dz * dist];
-            let mut guard = 0;
-            while cab_blocked(cab_radius, pos[0], pos[1], &[]) && guard < 40 {
-                dist -= 0.15;
-                pos = [dx * dist, dz * dist];
-                guard += 1;
-            }
-            if let Some(c) = self.colleagues.get_mut(i) {
-                c.base_pos = [pos[0], 0.0, pos[1]];
-                c.local_pos = c.base_pos;
-                if i < 2 {
-                    // face the console / window (outward from centre)
-                    c.yaw_deg = dx.atan2(-dz).to_degrees();
-                }
-            }
+        // Seat each colleague at their console / desk and restart their shift routine.
+        self.cab_r = cab_radius;
+        for (i, c) in self.colleagues.iter_mut().enumerate() {
+            super::colwork::init_colleague(c, i, cab_radius);
         }
         self.paper_plane.local_pos = [1.25, 1.08, -edge_r + 0.15];
     }
@@ -906,13 +919,8 @@ impl TowerSim {
             }
         }
 
-        // Animate colleagues subtly patrolling/gesturing at consoles
-        for (i, c) in self.colleagues.iter_mut().enumerate() {
-            c.anim_phase += dt * (1.2 + i as f32 * 0.2);
-            // stay planted at the workstation: only a faint weight shift, no gliding around the room
-            c.local_pos[0] = c.base_pos[0] + (c.anim_phase * 0.35).sin() * 0.02;
-            c.local_pos[2] = c.base_pos[2] + (c.anim_phase * 0.28).cos() * 0.02;
-        }
+        // Watch team: work at the consoles, walk to coffee / printer / racks / windows / the balcony and back
+        super::colwork::update(self, dt);
 
         // Cutscene progression
         if self.cutscene != CutsceneKind::None {

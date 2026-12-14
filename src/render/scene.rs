@@ -3943,10 +3943,9 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         false,
     );
 
-    // --- colleagues ---
+    // --- colleagues (articulated, working / walking: sim/colwork.rs) ---
     for col in &sim.tower.colleagues {
-        let lv = Livery { primary: col.shirt_rgb, secondary: [0.0; 3], tail: [0.0; 3], pattern: 0 };
-        push_model(batches, "tower_controller", make_transform(origin + Vec3::from(col.local_pos), col.yaw_deg, 0.0, 0.0, Vec3::ONE), Some(&lv), &pose, night);
+        crate::render::crew::colleague(batches, col, origin, time_s, night);
     }
 }
 

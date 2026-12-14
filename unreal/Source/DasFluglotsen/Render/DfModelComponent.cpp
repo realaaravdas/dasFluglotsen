@@ -124,21 +124,21 @@ void UDfModelComponent::ApplyPose(const dfl::AircraftPose& Pose, const float* Jo
 		if (!Comp) { continue; }
 		const std::vector<dfl::AnimLink>& Chain = M.parts[P].chain;
 		dfl::Mat4 Mat;
-		bool bVisible = true;
+		bool bPartShown = true;
 		if (Chain[0].ch == dfl::Ch::Joint)
 		{
 			if (Joints) { Mat = dfl::joint_chain_matrix(Chain, Joints); }
 		}
 		else
 		{
-			bVisible = dfl::aircraft_part_matrix(Chain, Pose, Mat);
+			bPartShown = dfl::aircraft_part_matrix(Chain, Pose, Mat);
 		}
-		if ((PartVisible[P] != 0) != bVisible)
+		if ((PartVisible[P] != 0) != bPartShown)
 		{
-			PartVisible[P] = bVisible ? 1 : 0;
-			Comp->SetVisibility(bVisible);
+			PartVisible[P] = bPartShown ? 1 : 0;
+			Comp->SetVisibility(bPartShown);
 		}
-		if (!bVisible) { continue; }
+		if (!bPartShown) { continue; }
 		const dfl::UeTransform T = dfl::to_unreal_transform(Mat);
 		const FTransform Xf(FQuat(T.qx, T.qy, T.qz, T.qw), FVector(T.tx, T.ty, T.tz));
 		if (!Xf.Equals(LastPartXf[P], 0.001f))

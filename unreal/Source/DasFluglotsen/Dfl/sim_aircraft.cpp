@@ -11,7 +11,6 @@ namespace dfl {
 namespace {
 const float kKt = 0.5144f;
 bool is_stand_kind(TaxiNodeKind k) { return k == TaxiNodeKind::Gate || k == TaxiNodeKind::RemoteStand; }
-std::string fmt(const char* f, ...) __attribute__((format(printf, 1, 2)));
 std::string fmt(const char* f, ...) {
     char b[320]; va_list ap; va_start(ap, f); std::vsnprintf(b, sizeof b, f, ap); va_end(ap); return b;
 }

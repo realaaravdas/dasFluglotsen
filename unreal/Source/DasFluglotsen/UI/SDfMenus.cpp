@@ -212,12 +212,12 @@ TSharedRef<SWidget> SDfMainMenu::BuildFreeShiftTab()
 	TSharedRef<SHorizontalBox> Regions = SNew(SHorizontalBox);
 	for (const FRegionChip& R : kRegions)
 	{
-		const int32 Tag = R.Tag;
+		const int32 ChipTag = R.Tag;
 		const FString Name = R.Name;
 		Regions->AddSlot().AutoWidth().Padding(0, 0, 4, 4)
 		[
-			MakeToggleButton([Name]() { return Name; }, [this, Tag]() { return RegionFilter == Tag; },
-				[this, Tag]() { RegionFilter = Tag; RebuildAirportList(); }, 11)
+			MakeToggleButton([Name]() { return Name; }, [this, ChipTag]() { return RegionFilter == ChipTag; },
+				[this, ChipTag]() { RegionFilter = ChipTag; RebuildAirportList(); }, 11)
 		];
 	}
 	TSharedRef<SHorizontalBox> Weathers = SNew(SHorizontalBox);

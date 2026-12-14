@@ -74,6 +74,10 @@ public:
 	/** EV the image is darkened at full night (the Rust game keeps night about 2 stops darker than day). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dfl|Look|Light") float NightExposureEV = 2.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dfl|Look|Light") float TransitionSeconds = 6.f;
+	/** Extra auto-exposure bias (EV) in full daylight: the landscape is dark (albedo 0.03-0.15) so the histogram meter under-exposes slightly at 0. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dfl|Look|Exposure") float DayExposureBiasEV = 0.5f;
+	/** Lower limit of the UE FogDensity (UE default 0.02): keeps a little ground haze on clear days so distance reads. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dfl|Look|Fog") float MinFogDensity = 0.004f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dfl|Look|Fog") float FogDensityScale = 1.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dfl|Look|Fog") float FogLuminanceScale = 0.35f;
@@ -106,6 +110,7 @@ private:
 	float NightFactor = 0.f;
 	float EnvAccum = 1.f;
 	bool bSnapNext = true;
+	bool bSummaryPending = true;
 
 	// smoothed outputs
 	float CurSunLux = 0, CurMoonLux = 0, CurSkyScale = 1, CurSourceAngle = 0.5357f;

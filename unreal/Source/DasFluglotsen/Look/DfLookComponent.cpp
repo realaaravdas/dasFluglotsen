@@ -1,6 +1,7 @@
 #include "Look/DfLookComponent.h"
 #include "Look/DfLookMath.h"
 #include "Look/DfLookMaterials.h"
+#include "Look/DfMaterialLibrary.h"
 #include "DasFluglotsen.h"
 #include "World/DfEnvironmentActor.h"
 
@@ -80,7 +81,7 @@ void UDfLookComponent::BeginPlay()
 {
 	Super::BeginPlay();
 	Mpc = LoadObject<UMaterialParameterCollection>(nullptr, GMpcPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
-	if (!Mpc) { UE_LOG(LogDfl, Warning, TEXT("Look: %s missing - run Tools/look_materials.py. Weather will not drive wetness/snow/night windows."), GMpcPath); }
+	if (!Mpc) { UE_LOG(LogDfl, Log, TEXT("Look: optional %s not found: weather/night values drive the runtime-generated materials directly (UDfMaterialLibrary::SetEnvironment)."), GMpcPath); }
 	ApplyTuningFile();
 	AcquireEnvironment();
 	if (bManagePostProcess) { EnsurePostProcessVolume(); }
@@ -309,7 +310,7 @@ void UDfLookComponent::ApplyPostProcessDynamic(float GoldenBand, float NightF, f
 	S.bOverride_ColorGain = true;       S.ColorGain = FVector4(G.wb.r, G.wb.g, G.wb.b, 1.0);
 	S.bOverride_ColorContrast = true;   S.ColorContrast = FVector4(Contrast, Contrast, Contrast, 1.0);
 	S.bOverride_AutoExposureBias = true;
-	S.AutoExposureBias = ExposureBiasEV;
+	S.AutoExposureBias = ExposureBiasEV + DayExposureBiasEV * (1.f - NightF);
 }
 
 // ----------------------------------------------------------------------------------------------- spawned scene objects
@@ -353,6 +354,11 @@ void UDfLookComponent::EnsureStarDome()
 {
 	if (StarDome || !bEnableStars) { return; }
 	UMaterialInterface* Mat = DfLook::LoadMaterial(TEXT("M_DfStars"));
+	if (!Mat)
+	{
+		UDfMaterialLibrary* Lib = UDfMaterialLibrary::Get();
+		Mat = Lib ? Lib->GetStarMaterial() : nullptr;
+	}
 	if (!Mat) { return; }
 	StarDome = MakeShapeComponent(GetOwner(), TEXT("/Engine/BasicShapes/Sphere.Sphere"), Mat);
 	if (StarDome)
@@ -440,7 +446,7 @@ void UDfLookComponent::UpdateEnvironment(float Dt)
 	Ease(CurSnowI, W == dflook::Weather::Snow ? 1.f : 0.f);
 	Ease(CurOvercast, dflook::clamp01((Slab.cover - 0.3f) / 0.7f));
 	Ease(CurChop, FMath::Clamp(Knots / 26.f + (bRainy ? 0.2f : 0.f), 0.1f, 1.f));
-	Ease(CurFogDensity, Row.density_per_m * 10.f * FogDensityScale);   // UE FogDensity = per-metre extinction * 1000 / 100 (see README)
+	Ease(CurFogDensity, FMath::Max(Row.density_per_m * 10.f * FogDensityScale, MinFogDensity));   // UE FogDensity = per-metre extinction * 1000 / 100 (see README)
 	const float Falloff = (W == dflook::Weather::Fog) ? 0.05f : (bRainy ? 0.10f : 0.15f);
 	Ease(CurFogFalloff, Falloff);
 	const dflook::Rgbf FogC = dflook::fog_color_night(Row.rgb, L.night_factor);
@@ -513,8 +519,25 @@ void UDfLookComponent::UpdateEnvironment(float Dt)
 	SetMpc(TEXT("WindDir"), WindFromDeg);
 	SetMpc(TEXT("AmbientLuma"), dflook::clamp01(0.12f + 0.88f * L.day_t * L.wm.amb_dim));
 
+	// ---- runtime-generated materials (windows at night, wet / snowy surfaces) ----
+	const float BuildingLitNow = FMath::Clamp(L.night_factor * 0.55f + (1.f - L.wm.amb_dim) * 0.1f + (L.wm.sun_dim < 0.3f ? 0.1f : 0.f), 0.f, 0.65f);
+	if (UDfMaterialLibrary* MatLib = UDfMaterialLibrary::GetIfBuilt())
+	{
+		MatLib->SetEnvironment(L.night_factor, CurWet, CurSnowCover, BuildingLitNow + 0.15f * L.night_factor);
+	}
+
 	// ---- post process (grade + exposure bias) ----
 	if (bManagePostProcess) { ApplyPostProcessDynamic(L.sunset_band, L.night_factor, P.exposure_bias_ev); }
+
+	if (bSummaryPending)
+	{
+		bSummaryPending = false;
+		const FString Msg = FString::Printf(TEXT("DfLook applied: hour %.1f, weather %d, sun %.1f lux, moon %.2f lux, sky x%.2f, fog density %.4f, exposure EV %.1f..%.1f bias %.1f (+%.1f day), env actor %s, post volume %s, materials %s"),
+			Hour, static_cast<int32>(Weather), CurSunLux, CurMoonLux, CurSkyIntensity, CurFogDensity, ExposureMinEV, ExposureMaxEV, P.exposure_bias_ev, DayExposureBiasEV,
+			Env.IsValid() ? TEXT("yes") : TEXT("NO"), PostVolume ? TEXT("yes") : TEXT("NO"), (UDfMaterialLibrary::GetIfBuilt() && UDfMaterialLibrary::GetIfBuilt()->IsReady()) ? TEXT("runtime OK") : TEXT("fallback"));
+		UE_LOG(LogDfl, Log, TEXT("%s"), *Msg);
+		if (GEngine) { GEngine->AddOnScreenDebugMessage(-1, 8.f, FColor::Cyan, Msg); }
+	}
 	bSnapNext = false;
 }
 

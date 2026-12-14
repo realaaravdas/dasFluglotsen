@@ -3,7 +3,90 @@
 Source of truth for porting the Rust game (wgpu 30 + winit + egui 0.38, repo `realaaravdas/dasFluglotsen`, branch `claude/beautiful-mayer-28v8qu`) to Unreal Engine 5.
 Every statement here was read from code (`file:line` references are to the revision that introduced this file) or from work performed in the session that produced it. Where something is half-built the missing half is named.
 
-> **Document state:** first commit is intentionally partial. Sections marked `(DETAIL PENDING)` have a status row but their long-form section is still being written. See `
+
+> **Document state:** work in progress, committed in batches. Every feature in the status table has a row; the long-form section for each is under *Feature sections* (a row with no section yet is still `DETAIL PENDING`). `## Changelog` at the bottom records every addition/change.
+
+Status vocabulary: `SHIPPED` (code exists, works as far as it was verified), `WIP` (code exists, incomplete — missing part named), `IN-PROGRESS-UNCOMMITTED` (being written right now, not in git), `PLANNED` (not started), `CUT` (dropped/abandoned).
+As of the commit that created this file the working tree had **no uncommitted changes**; every feature below that is "being built" is already in git and is marked `WIP` with the missing half stated.
+
+## 0. Status table
+
+| ID | Name | Status | Owner files |
+|---|---|---|---|
+| F-WORLD-01 | Airport data model + 28 airports | SHIPPED | `src/data/airports/*.rs`, `src/data/real/*.rs`, `src/data/mod.rs` |
+| F-WORLD-02 | Baked real-data pipeline consumption (.geo / DEM / land cover) | SHIPPED (KSFO re-baked with extras; others older bake) | `src/render/geomesh.rs`, `assets/real/*`, `src/data/real/geo.rs` |
+| F-WORLD-03 | Terrain, land cover, shoreline | SHIPPED | `src/render/geomesh.rs`, `src/render/shader.wgsl` (`shade_ground`) |
+| F-WORLD-04 | Environment: 24 h sun, weather, shift timer | SHIPPED | `src/sim/environment.rs`, `src/sim/mod.rs` |
+| F-WORLD-05 | Ambient road traffic, boats, surroundings | SHIPPED | `src/render/scene.rs`, `src/sim/environment.rs` |
+| F-WORLD-06 | KSFO landmark architecture / iconic buildings | SHIPPED (KSFO only) | `src/render/iconic.rs`, `src/render/landmarks.rs`, `assets/models/sfo_*.glb` |
+| F-WORLD-07 | Vegetation, trees, building dressing | SHIPPED | `src/render/dress.rs`, `src/render/geomesh.rs`, `src/render/shader.wgsl` |
+| F-WORLD-08 | Terminal interiors (SFO) | WIP (see section) | `src/render/interior.rs` |
+| F-WORLD-09 | Terminal walk map / collision export | SHIPPED (KSFO only) | `src/render/walkmap.rs`, `src/sim/walk.rs` |
+| F-WORLD-10 | Control-tower exterior, balcony, door | SHIPPED | `tools/tower_models.py`, `assets/models/tower_shell.glb`, `src/render/scene.rs` |
+| F-AIR-01 | Aircraft lifecycle + spawning | SHIPPED | `src/sim/aircraft.rs`, `src/sim/mod.rs` |
+| F-AIR-02 | Approach, flare, landing, takeoff, go-around | SHIPPED | `src/sim/mod.rs` |
+| F-AIR-03 | Clearance-gated gameplay + nagging + reputation | SHIPPED | `src/sim/mod.rs`, `src/state/mod.rs` |
+| F-AIR-04 | Taxi network + player-built routes | SHIPPED | `src/sim/taxinet.rs`, `src/sim/mod.rs`, `src/desktop_ui/radar.rs` |
+| F-AIR-05 | Ground separation, hold-short, runway incursion | SHIPPED | `src/sim/mod.rs` |
+| F-AIR-06 | Disasters / emergencies | SHIPPED | `src/sim/disasters.rs` |
+| F-AIR-07 | Aircraft pose animation (gear, flaps, fans) | SHIPPED | `src/render/models.rs`, `src/render/scene.rs` |
+| F-AIR-08 | Airlines, aircraft types, stand fitting | SHIPPED | `src/data/airlines.rs`, `src/data/airports/mod.rs` |
+| F-GROUND-01 | Ramp operations (tugs, baggage, fuel, stairs…) | SHIPPED | `src/sim/ground.rs`, `src/render/crew.rs` |
+| F-GROUND-02 | Jetbridges | SHIPPED | `src/render/scene.rs`, `tools/make_jetbridge.py` (if present, else `tools/make_models.py`) |
+| F-GROUND-03 | People, passengers, crew animation | SHIPPED | `src/render/crew.rs`, `src/render/interior.rs` |
+| F-PLAYER-01 | Tower cab + interactables | SHIPPED | `src/sim/tower.rs` |
+| F-PLAYER-02 | Cab movement, collision, seated camera, balcony | SHIPPED | `src/sim/tower.rs` |
+| F-PLAYER-03 | Camera drone | SHIPPED | `src/sim/mod.rs`, `src/sim/tower.rs` |
+| F-PLAYER-04 | Elevator (cab ⇄ terminal ⇄ ground) | WIP (verify in section) | `src/sim/player.rs`, `src/render/worldplay.rs`, `src/sim/tower.rs` |
+| F-PLAYER-05 | On-foot movement, horror-style | WIP (never played interactively) | `src/sim/player.rs`, `src/sim/walk.rs` |
+| F-PLAYER-06 | Flashlight + carried items | WIP | `src/sim/player.rs`, `src/render/worldplay.rs`, `src/render/shader.wgsl` |
+| F-PLAYER-07 | Buggies | WIP | `src/sim/player.rs`, `src/render/worldplay.rs` |
+| F-PLAYER-08 | Relief controller / colleague handover | WIP | `src/sim/colleague.rs`, `src/sim/player.rs`, `src/desktop_ui/world.rs` |
+| F-PLAYER-09 | Handheld radio quick-menu | WIP | `src/sim/player.rs`, `src/desktop_ui/world.rs` |
+| F-PLAYER-10 | Terminal interactions (coffee, benches, board…) | WIP (logic only, not screenshot-verified) | `src/sim/player.rs` |
+| F-UI-01 | Main menu, mode/airport/difficulty, globe | SHIPPED | `src/desktop_ui.rs`, `src/render/globe.rs` |
+| F-UI-02 | In-game HUD, prompts, captions, drone HUD | SHIPPED | `src/desktop_ui/hud.rs`, `src/desktop_ui.rs` |
+| F-UI-03 | ATC computer (radar, strips, ATIS, upgrades, log) | SHIPPED | `src/desktop_ui/computer.rs`, `radar.rs`, `ops.rs` |
+| F-UI-04 | Radar zoom/pan + taxi route builder | SHIPPED (live issue of route not screenshot-verified) | `src/desktop_ui/radar.rs` |
+| F-UI-05 | Pause menu, settings, saves | SHIPPED | `src/desktop_ui.rs`, `src/bin/desktop.rs` |
+| F-UI-06 | Tutorial | SHIPPED | `src/tutorial.rs` |
+| F-UI-07 | World-mode HUD (on-foot / buggy / elevator) | WIP | `src/desktop_ui/world.rs` |
+| F-UI-08 | Web (WASM/WebGPU) build + Yosemite UI | CUT (code still in repo) | `web/`, `src/lib.rs` (`wasm_api`) |
+| F-CCTV-01 | Camera network definitions | SHIPPED | `src/sim/cctv.rs` |
+| F-CCTV-02 | Security desk + viewer + channel picker | WIP | `src/desktop_ui/cctv.rs`, `src/sim/tower.rs`, `src/render/scene.rs` |
+| F-CCTV-03 | CCTV post filter | SHIPPED | `src/render/post.wgsl` (`cctv_final`) |
+| F-CCTV-04 | Living terminal scenes for cameras | WIP | `src/render/interior.rs`, `src/render/crew.rs` |
+| F-AUDIO-01 | Half-duplex radio queue + captions | SHIPPED | `src/state/captions.rs` |
+| F-AUDIO-02 | Procedural ATC phraseology (chat engine) | SHIPPED | `src/state/chat_engine.rs` |
+| F-AUDIO-03 | Voice engine (bank stitching, normaliser, radio FX) | WIP (never heard on a device) | `src/audio/{mod,bank,normalise,synth,fx}.rs` |
+| F-AUDIO-04 | Spatial/proximity audio + ambience | WIP (never heard) | `src/audio/{spatial,ambience}.rs` |
+| F-AUDIO-05 | Player foley (footsteps, breath…) | WIP (never heard) | `src/audio/foley.rs` |
+| F-AUDIO-06 | Voice bank generation pipeline | SHIPPED | `tools/voice/*`, `assets/audio/*` |
+| F-STORY-01 | Story mode (7 chapters + ending), Freeform | SHIPPED | `src/state/story.rs`, `src/state/mod.rs` |
+| F-STORY-02 | Difficulty slider + scaling | SHIPPED | `src/state/mod.rs` |
+| F-STORY-03 | Reputation, scoring, shift stats, ATC log | SHIPPED | `src/state/mod.rs`, `src/sim/mod.rs` |
+| F-STORY-04 | Save codes, disk saves, settings.cfg | SHIPPED | `src/state/mod.rs`, `src/bin/desktop.rs` |
+| F-STORY-05 | Upgrades and airport transfers | SHIPPED | `src/state/upgrades.rs` |
+| F-CINE-01 | Tower entry cutscene | SHIPPED | `src/sim/tower.rs` |
+| F-CINE-02 | Multi-tower shuttle cutscene | SHIPPED | `src/sim/tower.rs` |
+| F-CINE-03 | Story ending cutscene | SHIPPED | `src/sim/tower.rs` |
+| F-GFX-01 | Sky, atmosphere, volumetric clouds | SHIPPED | `src/render/shader.wgsl` |
+| F-GFX-02 | Weather rendering (rain, snow, storm, fog) | SHIPPED | `src/render/shader.wgsl`, `src/render/scene.rs` |
+| F-GFX-03 | Water / ocean | SHIPPED | `src/render/shader.wgsl` (`water_surface`) |
+| F-GFX-04 | Post-processing stack | SHIPPED | `src/render/post.wgsl`, `src/render/mod.rs` |
+| F-GFX-05 | Ground/pavement/facade materials | SHIPPED | `src/render/shader.wgsl`, `src/render/textures.rs` |
+| F-GFX-06 | Aircraft/vehicle models + embedded PBR textures + LOD | SHIPPED (verified on software Vulkan only) | `src/render/models.rs`, `tools/*.py` |
+| F-GFX-07 | Night airfield lighting | SHIPPED | `src/render/airlights.rs` |
+| F-GFX-08 | Glass (interior mapping, reflections) | SHIPPED | `src/render/shader.wgsl` |
+| F-GFX-09 | Globe renderer | SHIPPED | `src/render/globe.rs`, `src/render/globe.wgsl` |
+| F-GFX-10 | Quality profiles, shadows, instancing | SHIPPED | `src/render/mod.rs` |
+| F-TOOLS-01 | `bake_airport.py` real-data baker | SHIPPED | `tools/bake_airport.py` |
+| F-TOOLS-02 | Model generators (aircraft/vehicles/tower/jetbridge/people) | SHIPPED | `tools/make_models.py`, `aircraft_hd.py`, `aircraft_skin.py`, `aircraft_nose.py`, `vehicles.py`, `tower_models.py`, `texgen.py` |
+| F-TOOLS-03 | Voice pipeline | SHIPPED | `tools/voice/*` |
+| F-TOOLS-04 | Debug/shoot harness (`--shoot`, `DFL_*`) | SHIPPED | `src/bin/desktop.rs` |
+
+(Table is refined as sections are written; rows may be re-statused when a section proves the status wrong. Changelog at the bottom records every refinement.)
+
 ## Feature sections
 
 ### F-WORLD-04 Environment: 24 h sun, weather, shift timer
@@ -24,7 +107,6 @@ Every statement here was read from code (`file:line` references are to the revis
 - **Assets:** `car_hatch/car_sedan/car_suv/car_taxi/bus_city/airport_shuttle_coach.glb`.
 - **Depends on:** F-WORLD-02.
 
-## Feature sections
 
 ### F-AIR-01 Aircraft lifecycle + spawning
 - **Status:** SHIPPED.
@@ -117,89 +199,110 @@ Every statement here was read from code (`file:line` references are to the revis
 - **Status:** SHIPPED. Seven upgrades (`src/state/upgrades.rs`), cost of next level = `base_cost * (current_level + 1)`, level cap `max_level`: AdvancedRadar "STARS+ Predictive Radar" 600/3; CatIiiIls "CAT-III Autoland Array" 800/3 (lets aircraft land in Fog); ExpressDeIce "Express De-Icing Fleet" 550/3 (`deice_mult = 1 + 0.35*lvl`); ExtraGroundCrew "Extra Ramp & Ground Crew" 500/3 (`crew_mult = 1 + 0.3*lvl` to ground ops, `1 + 0.25*lvl` to aircraft taxi speed/turnaround); EspressoBar "Barista Espresso Machine" 350/3 (alertness drain `/(1+0.4*lvl)`); HighSpeedShuttle "Airside Express Shuttle" 450/2; ArffRapidResponse "ARFF Rapid Crash Tender" 700/3.
 - **Transfers (`unlock_or_transfer_airport`):** locked airport in Freeform costs `ap.unlock_cost` budget; in Story the player must progress. Transfer resets `current_tower_idx`, `shift_movements`, `shift_elapsed_s`, posts "Transfer Complete — Transferred to <name> (<city>) — <famous_for>".
 
-## Changelog` at the bottom for what has been filled in.
+### F-PLAYER-01 Tower cab + interactables
+- **Status:** SHIPPED. All 15 interactables work in code (`sim/mod.rs:392-633`); none of the colleague/chat props has any gameplay effect beyond the effects listed.
+- **Behaviour:** The player stands/sits in a circular glass cab (radius `tw.cab_radius_m`, KSFO tower ≈ 9 m class; all layout numbers scale with `s = cab_radius/9`). A crosshair focus picks the best interactable: candidate if `dist ≤ item.radius + 1.8` and look-dot `> 0.72`; score `= dist − dot·1.4`, lowest wins (`tower.rs` focus update). `E` = `Simulation::interact_focused()` (`sim/mod.rs:383`): first `world_interact()` (colleague relief in cab, see F-PLAYER-08), otherwise `interact_with(focused)`.
+- **Interactables (cab-local x,y,z from cab centre, radius m) and effects:**
+  | id | pos | r | effect |
+  |---|---|---|---|
+  | AtcComputer | 0,1.05,−4.4 | 2.3 | toggle computer UI (F-UI-03); refused while `player.is_away()` with caption "You are away from the console…" |
+  | OfficeChair | 0,0.7,−3.1 | 1.8 | toggle seated; seated z = `−(edge_r−1.15)+0.1`, standing z = `−(edge_r−2.35)`, x=0; A/D spin chair 140°/s while seated (eye 1.28) |
+  | CoffeeMachine | −4.2,1.1,2.2 | 2.0 | `coffee_brewing_s=3.2`; alertness `+24 + 12·EspressoBar_level` (cap 100) |
+  | DonutBox | −3.3,1.05,2.5 | 1.8 | 6 donuts; each +8 alertness; at 0 left refills to 6 ("Marcus" caption) |
+  | Elevator | 0,1.2,5.2 | 2.3 | opens elevator menu at Cab level (F-PLAYER-04) |
+  | Binoculars | 2.6,1.3,−4.2 | 2.0 | toggle `binoculars_zoom`; FOV 62 → 18 ("3.5x") |
+  | LightGun | −2.4,1.25,−4.1 | 2.0 | `light_gun_flash_s=1.6`; cycles colour `LightGunColor::next()`. If the *current* colour is Green and an aircraft has `EmergencyKind::RadioBlackout`: sets `cleared_to_land` (inbound/final) or `cleared_for_takeoff`, clears the emergency, `total_emergencies_handled += 1`, resolves the RadioBlackout disaster |
+  | WindowBlinds | 4.2,1.5,−2.5 | 2.1 | `blinds_tint = 0.08 if tint>0.4 else tint+0.18` (cab glare tint; shader uniform) |
+  | EmergencyAlarm | 4.0,1.4,2.2 | 2.1 | `alarm_flash_s=5`; every `FireTruck`/`Ambulance` ground vehicle gets `target_pos` = first emergency aircraft (else first runway centre), `beacon_on`, `speed_mps=24`; if active disaster is `TowerPowerOutage` → resolves it ("BACKUP GEN") |
+  | DeskPlant | −1.4,1.15,−4.2 | 1.7 | `plant_watered += 1` (cosmetic) |
+  | PaperAirplane | 1.3,1.05,−4.1 | 1.7 | spawns a projectile at eye height 1.45 m, 0.6 m ahead, velocity `(sin yaw·4.5, 0.7, −cos yaw·4.5)` m/s (cosmetic) |
+  | WallClock | 2.5,2.1,4.2 | 2.4 | caption with local time, shift period, movements |
+  | StickyNotes | −0.8,1.2,−4.45 | 1.6 | caption with `ap.famous_for` fact |
+  | ShuttleCall | −1.6,1.25,4.9 | 2.2 | `call_shuttle()` → F-CINE-02 (single-tower airports: caption "single central tower"); `HighSpeedShuttle` upgrade halves cutscene duration |
+  | SecurityPc | −7.5,1.1,1.7 | 2.2 | opens CCTV viewer (`cctv_open=true`, computer closed) → F-CCTV-02 |
+  Per-radius sync of positions: `tower.rs:431-448`; default list `tower.rs:324-340`. Three colleagues: Elena (Ground Controller), Marcus (Local Controller), Chief Weber (Watch Supervisor) — they stand at fixed cab positions with idle chatter every `rand(22..38) s` each.
+- **Cab geometry (collision) `cab_obstacles(r)`, `s = r/9`:** AABB list `[cx, cz, hx, hz]`: elevator core `[0, 5s, 2.05s, 1.1s]`; supervisor desk `[−3.3s, −0.9s+0.3, 1.4, 0.75]`; strip island `[3.3s, −0.9s+0.3, 1.1, 0.6]`; coffee island `[−0.38r−0.5, 0.34r, 1.7, 0.75]`; podium `[2.05, 0.46r−1.35, 0.6, 0.5]`; pillar `[0.42r, 0.32r, 0.35, 0.35]`; security desk `[−0.84r, 0.19r, 0.5, 1.15]`; four equipment racks at bearings 118/142/218/242° at radius `0.86r`, half-size 0.6. Player radius 0.35, colleague radius 0.55. Console arc: `z < 1 && hypot(x,z) > edge_r − 1.25` is blocked except in the door corridor (`edge_r = max(0.84 r, 4.4)`).
+- **Controls:** `E` interact, `B` drone, `Tab` computer, mouse drag (LMB held) look, WASD/arrows move (see F-PLAYER-02), `H` relief hand-over (F-PLAYER-08), `X` stop tracking an aircraft.
+- **Data:** `struct TowerSim` (`tower.rs`), `CabInteractable {id, local_pos, radius}`, `InteractableId` (15 variants above), `LightGunColor {Green, Red, White…}` with `.next()` and `.label()`.
+- **Assets:** `tower_shell.glb` + procedural interior props in `scene.rs`; see F-WORLD-10.
+- **Depends on:** F-STORY-05 (EspressoBar, HighSpeedShuttle levels), F-AIR-06 (RadioBlackout, TowerPowerOutage), F-GROUND-01 (emergency vehicles).
+- **Acceptance:** (1) Looking at the coffee machine within 3.8 m shows prompt and pressing E sets alertness to `min(100, a+24)` (Espresso level 0). (2) With a NORDO aircraft and the light-gun colour at Green, E clears the emergency and the aircraft becomes cleared. (3) Walking into the elevator core AABB is impossible (collision test in `tower.rs`). (4) Donut box: 6 presses reduce count to 0, 7th press refills to 6.
 
-Status vocabulary: `SHIPPED` (code exists, works as far as it was verified), `WIP` (code exists, incomplete — missing part named), `IN-PROGRESS-UNCOMMITTED` (being written right now, not in git), `PLANNED` (not started), `CUT` (dropped/abandoned).
-As of the commit that created this file the working tree had **no uncommitted changes**; every feature below that is "being built" is already in git and is marked `WIP` with the missing half stated.
+### F-PLAYER-02 Cab movement, collision, seated camera, balcony
+- **Status:** SHIPPED.
+- **Behaviour:** `TowerSim::move_player(fwd, right, yaw_delta, pitch_delta, cab_radius, dt)` (called every frame while `player.cab_camera_active()`): mouse yaw/pitch (pitch clamp −78°..72°), movement at **4.2 m/s** in the look direction, per-axis sliding collision against `cab_blocked` and, once the player passes through the balcony door, `balcony_walkable`. Seated in the chair: no translation; A/D spin the chair at 140°/s. Eye height 1.68 (seated 1.28). Default FOV 62°; binoculars 18°; opening the computer eases FOV to 42° (`computer_zoom` smoothing 7.5/s). Default view pitch −11.5° (airport sync −10.5°); default yaw faces the airfield (runway-weighted 0.65 + terminal centroid 0.35).
+- **Balcony:** door at `BALCONY_DOOR_DEG = 105°` bearing; balcony projects `BALCONY_OUT_M = 1.9 m`; `balcony_walkable`: inside the cab `r ≤ max(r_cab−1.4, 3.5)`; door corridor half-width 0.55; balcony ring from `edge_r` to `edge_r+1.9−0.35`. (Weather does not enter the cab: rain/snow particles are suppressed under the roof — see F-GFX-02.)
+- **Elevator ride dip:** camera y offset `−sin(riding_s/3·π)·cab_y·0.72` during the cab-elevator animation; elevator door open while `riding_s < 0.8`.
+- **Camera priority (final camera pose, `TowerSim::camera_world_pose`):** CCTV pose → `world_cam` (on-foot/buggy/elevator-terminal) → drone → cutscene → cab.
+- **Controls:** W/A/S/D or arrow keys; LMB-drag look (`0.18°` per pixel, `bin/desktop.rs:710-714`); `E`; chair spin A/D.
+- **Acceptance:** (1) 4.2 m/s forward for 1 s from open floor moves the player 4.2 m. (2) Player cannot enter any `cab_obstacles` AABB (inflated by 0.35). (3) Standing in the door corridor lets the player exit onto the balcony ring but not beyond 1.55 m from the glass edge.
 
-## 0. Status table
+### F-PLAYER-03 Camera drone
+- **Status:** SHIPPED.
+- **Behaviour:** `B` (when not away) → `toggle_drone()` (`sim/mod.rs:1903`): spawns at the player's eye `[tw.pos + local_pos, cab_height+1.6]` with the cab yaw/pitch; computer closes; refused in `Landing` mode and during cutscenes. While active the drone replaces the camera; mouse look (pitch ±85°); WASD flies along view direction (strafe horizontal), Space up / Ctrl or C down. Speed **22 m/s**, **70 m/s** with Shift; altitude clamped 1.5..450 m (`tower.rs:750-761`). FOV 74°. No collision with anything.
+- **Aircraft reaction (`sim/mod.rs:1343-1404`, only when the drone is active and not auto mode):** if the distance from an aircraft (point 4 m above its position) to the drone is `< length/2 + 22 m`: taxiing/pushback/hold/line-up → speed set to 0 every tick; if it was moving the callsign is queued for a complaint; takeoff roll/rollout → brakes `−75 kt/s`, aborted takeoff ends in `HoldShort` (clearances reset); inbound/final → `GoAround`, `go_arounds += 1`. Complaint caption (`drone_cd` 4.5 s), swearing variants depend on `chat_engine.swearing_enabled`; `rep −= 1.5`, `incidents += 1` per complaint (`sim/mod.rs:1829-1850`).
+- **Controls:** `B` launch/recall, WASD, Space/Ctrl(C), Shift boost.
+- **Acceptance:** test `drone_in_the_way_stops_a_taxiing_aircraft` (`sim/mod.rs:2239`): a drone 6 m above a taxiing aircraft stops it; moving it away lets the aircraft continue.
 
-| ID | Name | Status | Owner files |
-|---|---|---|---|
-| F-WORLD-01 | Airport data model + 28 airports | SHIPPED | `src/data/airports/*.rs`, `src/data/real/*.rs`, `src/data/mod.rs` |
-| F-WORLD-02 | Baked real-data pipeline consumption (.geo / DEM / land cover) | SHIPPED (KSFO re-baked with extras; others older bake) | `src/render/geomesh.rs`, `assets/real/*`, `src/data/real/geo.rs` |
-| F-WORLD-03 | Terrain, land cover, shoreline | SHIPPED | `src/render/geomesh.rs`, `src/render/shader.wgsl` (`shade_ground`) |
-| F-WORLD-04 | Environment: 24 h sun, weather, shift timer | SHIPPED | `src/sim/environment.rs`, `src/sim/mod.rs` |
-| F-WORLD-05 | Ambient road traffic, boats, surroundings | SHIPPED | `src/render/scene.rs`, `src/sim/environment.rs` |
-| F-WORLD-06 | KSFO landmark architecture / iconic buildings | SHIPPED (KSFO only) | `src/render/iconic.rs`, `src/render/landmarks.rs`, `assets/models/sfo_*.glb` |
-| F-WORLD-07 | Vegetation, trees, building dressing | SHIPPED | `src/render/dress.rs`, `src/render/geomesh.rs`, `src/render/shader.wgsl` |
-| F-WORLD-08 | Terminal interiors (SFO) | WIP (see section) | `src/render/interior.rs` |
-| F-WORLD-09 | Terminal walk map / collision export | SHIPPED (KSFO only) | `src/render/walkmap.rs`, `src/sim/walk.rs` |
-| F-WORLD-10 | Control-tower exterior, balcony, door | SHIPPED | `tools/tower_models.py`, `assets/models/tower_shell.glb`, `src/render/scene.rs` |
-| F-AIR-01 | Aircraft lifecycle + spawning | SHIPPED | `src/sim/aircraft.rs`, `src/sim/mod.rs` |
-| F-AIR-02 | Approach, flare, landing, takeoff, go-around | SHIPPED | `src/sim/mod.rs` |
-| F-AIR-03 | Clearance-gated gameplay + nagging + reputation | SHIPPED | `src/sim/mod.rs`, `src/state/mod.rs` |
-| F-AIR-04 | Taxi network + player-built routes | SHIPPED | `src/sim/taxinet.rs`, `src/sim/mod.rs`, `src/desktop_ui/radar.rs` |
-| F-AIR-05 | Ground separation, hold-short, runway incursion | SHIPPED | `src/sim/mod.rs` |
-| F-AIR-06 | Disasters / emergencies | SHIPPED | `src/sim/disasters.rs` |
-| F-AIR-07 | Aircraft pose animation (gear, flaps, fans) | SHIPPED | `src/render/models.rs`, `src/render/scene.rs` |
-| F-AIR-08 | Airlines, aircraft types, stand fitting | SHIPPED | `src/data/airlines.rs`, `src/data/airports/mod.rs` |
-| F-GROUND-01 | Ramp operations (tugs, baggage, fuel, stairs…) | SHIPPED | `src/sim/ground.rs`, `src/render/crew.rs` |
-| F-GROUND-02 | Jetbridges | SHIPPED | `src/render/scene.rs`, `tools/make_jetbridge.py` (if present, else `tools/make_models.py`) |
-| F-GROUND-03 | People, passengers, crew animation | SHIPPED | `src/render/crew.rs`, `src/render/interior.rs` |
-| F-PLAYER-01 | Tower cab + interactables | SHIPPED | `src/sim/tower.rs` |
-| F-PLAYER-02 | Cab movement, collision, seated camera, balcony | SHIPPED | `src/sim/tower.rs` |
-| F-PLAYER-03 | Camera drone | SHIPPED | `src/sim/mod.rs`, `src/sim/tower.rs` |
-| F-PLAYER-04 | Elevator (cab ⇄ terminal ⇄ ground) | WIP (verify in section) | `src/sim/player.rs`, `src/render/worldplay.rs`, `src/sim/tower.rs` |
-| F-PLAYER-05 | On-foot movement, horror-style | WIP (never played interactively) | `src/sim/player.rs`, `src/sim/walk.rs` |
-| F-PLAYER-06 | Flashlight + carried items | WIP | `src/sim/player.rs`, `src/render/worldplay.rs`, `src/render/shader.wgsl` |
-| F-PLAYER-07 | Buggies | WIP | `src/sim/player.rs`, `src/render/worldplay.rs` |
-| F-PLAYER-08 | Relief controller / colleague handover | WIP | `src/sim/colleague.rs`, `src/sim/player.rs`, `src/desktop_ui/world.rs` |
-| F-PLAYER-09 | Handheld radio quick-menu | WIP | `src/sim/player.rs`, `src/desktop_ui/world.rs` |
-| F-PLAYER-10 | Terminal interactions (coffee, benches, board…) | WIP (logic only, not screenshot-verified) | `src/sim/player.rs` |
-| F-UI-01 | Main menu, mode/airport/difficulty, globe | SHIPPED | `src/desktop_ui.rs`, `src/render/globe.rs` |
-| F-UI-02 | In-game HUD, prompts, captions, drone HUD | SHIPPED | `src/desktop_ui/hud.rs`, `src/desktop_ui.rs` |
-| F-UI-03 | ATC computer (radar, strips, ATIS, upgrades, log) | SHIPPED | `src/desktop_ui/computer.rs`, `radar.rs`, `ops.rs` |
-| F-UI-04 | Radar zoom/pan + taxi route builder | SHIPPED (live issue of route not screenshot-verified) | `src/desktop_ui/radar.rs` |
-| F-UI-05 | Pause menu, settings, saves | SHIPPED | `src/desktop_ui.rs`, `src/bin/desktop.rs` |
-| F-UI-06 | Tutorial | SHIPPED | `src/tutorial.rs` |
-| F-UI-07 | World-mode HUD (on-foot / buggy / elevator) | WIP | `src/desktop_ui/world.rs` |
-| F-UI-08 | Web (WASM/WebGPU) build + Yosemite UI | CUT (code still in repo) | `web/`, `src/lib.rs` (`wasm_api`) |
-| F-CCTV-01 | Camera network definitions | SHIPPED | `src/sim/cctv.rs` |
-| F-CCTV-02 | Security desk + viewer + channel picker | WIP | `src/desktop_ui/cctv.rs`, `src/sim/tower.rs`, `src/render/scene.rs` |
-| F-CCTV-03 | CCTV post filter | SHIPPED | `src/render/post.wgsl` (`cctv_final`) |
-| F-CCTV-04 | Living terminal scenes for cameras | WIP | `src/render/interior.rs`, `src/render/crew.rs` |
-| F-AUDIO-01 | Half-duplex radio queue + captions | SHIPPED | `src/state/captions.rs` |
-| F-AUDIO-02 | Procedural ATC phraseology (chat engine) | SHIPPED | `src/state/chat_engine.rs` |
-| F-AUDIO-03 | Voice engine (bank stitching, normaliser, radio FX) | WIP (never heard on a device) | `src/audio/{mod,bank,normalise,synth,fx}.rs` |
-| F-AUDIO-04 | Spatial/proximity audio + ambience | WIP (never heard) | `src/audio/{spatial,ambience}.rs` |
-| F-AUDIO-05 | Player foley (footsteps, breath…) | WIP (never heard) | `src/audio/foley.rs` |
-| F-AUDIO-06 | Voice bank generation pipeline | SHIPPED | `tools/voice/*`, `assets/audio/*` |
-| F-STORY-01 | Story mode (7 chapters + ending), Freeform | SHIPPED | `src/state/story.rs`, `src/state/mod.rs` |
-| F-STORY-02 | Difficulty slider + scaling | SHIPPED | `src/state/mod.rs` |
-| F-STORY-03 | Reputation, scoring, shift stats, ATC log | SHIPPED | `src/state/mod.rs`, `src/sim/mod.rs` |
-| F-STORY-04 | Save codes, disk saves, settings.cfg | SHIPPED | `src/state/mod.rs`, `src/bin/desktop.rs` |
-| F-STORY-05 | Upgrades and airport transfers | SHIPPED | `src/state/upgrades.rs` |
-| F-CINE-01 | Tower entry cutscene | SHIPPED | `src/sim/tower.rs` |
-| F-CINE-02 | Multi-tower shuttle cutscene | SHIPPED | `src/sim/tower.rs` |
-| F-CINE-03 | Story ending cutscene | SHIPPED | `src/sim/tower.rs` |
-| F-GFX-01 | Sky, atmosphere, volumetric clouds | SHIPPED | `src/render/shader.wgsl` |
-| F-GFX-02 | Weather rendering (rain, snow, storm, fog) | SHIPPED | `src/render/shader.wgsl`, `src/render/scene.rs` |
-| F-GFX-03 | Water / ocean | SHIPPED | `src/render/shader.wgsl` (`water_surface`) |
-| F-GFX-04 | Post-processing stack | SHIPPED | `src/render/post.wgsl`, `src/render/mod.rs` |
-| F-GFX-05 | Ground/pavement/facade materials | SHIPPED | `src/render/shader.wgsl`, `src/render/textures.rs` |
-| F-GFX-06 | Aircraft/vehicle models + embedded PBR textures + LOD | SHIPPED (verified on software Vulkan only) | `src/render/models.rs`, `tools/*.py` |
-| F-GFX-07 | Night airfield lighting | SHIPPED | `src/render/airlights.rs` |
-| F-GFX-08 | Glass (interior mapping, reflections) | SHIPPED | `src/render/shader.wgsl` |
-| F-GFX-09 | Globe renderer | SHIPPED | `src/render/globe.rs`, `src/render/globe.wgsl` |
-| F-GFX-10 | Quality profiles, shadows, instancing | SHIPPED | `src/render/mod.rs` |
-| F-TOOLS-01 | `bake_airport.py` real-data baker | SHIPPED | `tools/bake_airport.py` |
-| F-TOOLS-02 | Model generators (aircraft/vehicles/tower/jetbridge/people) | SHIPPED | `tools/make_models.py`, `aircraft_hd.py`, `aircraft_skin.py`, `aircraft_nose.py`, `vehicles.py`, `tower_models.py`, `texgen.py` |
-| F-TOOLS-03 | Voice pipeline | SHIPPED | `tools/voice/*` |
-| F-TOOLS-04 | Debug/shoot harness (`--shoot`, `DFL_*`) | SHIPPED | `src/bin/desktop.rs` |
+### F-PLAYER-04 Elevator (cab ⇄ terminal ⇄ ground)
+- **Status:** WIP — logic + camera + menu implemented and unit-tested (`elevator_ride_round_trip`, `player.rs:2527`); never played interactively. Terminal level exists **only at KSFO** (`level_spot` returns `None` for other airports / secondary towers).
+- **Behaviour:** `open_elevator_menu(from)` (E on the cab elevator, E at the terminal-level elevator door when within 3.6 m and |Δy|<1, or at the tower-lobby door within 4.5 m): refused during an existing ride or in `Landing` mode; computer closes; player enters `PlayerLocation::Elevator`, `Ride{phase: Menu}`, ding sound. Menu keys: `1` Terminal concourse, `2` Ground/apron, `3` Cab (`order = [Terminal, Ground, Cab]`), `Esc` cancels. Choosing the current level errors "You are already on this level"; a level that does not exist errors "No terminal is modelled at this airport". On choose: `phase = Moving`, `fade = 1`, caption "Doors closing — going to: …"; if leaving the cab without an active relief: Chief Weber caption + Warning log "Left the cab without handing over the position…".
+- **Ride animation (`step_elevator`, `player.rs:1896`):** total `ELEVATOR_RIDE_S = 6.0 s`; movement window `u = clamp((t−0.9)/4.3)`, smootherstep `e = u³(6u²−15u+10)`; `y = y_from + (y_to − y_from)·e`; level heights: Cab = `tw.cab_height_m`, Terminal = 3.4 m, Ground = 0; eye `[tw.x, y+1.62+shake, tw.z]` looking along −Z (pitch −0.15/10); shake `0.0045·((sin 37t)+0.6·cos 23t)` while `0.9<t<5.2`; FOV 66°; fade-in 0.45 s, fade-out last 0.55 s; ding at `t > 5.0`. At 6 s → `arrive_at(to)`.
+- **Arrival (`arrive_at`, `player.rs:1157`):** Cab: place at local `(0, 1.68, 2.9·s)` stepping z by −0.15 until not blocked, yaw 0, pitch −6, elevator door open, if relief active → `take_back()`, if away > 20 s a "Back at the console after XmYYs — N aircraft waiting" caption (N = wait_s > 10). Terminal/Ground: `OnFoot` at the level spot (`tower_elevator_car` entry for Terminal; `tower_ground_door` spot for Ground), `arrive_lock_s = 0.9`, fade ≥ 1.
+- **Data:** `PlayerLocation{Cab,Elevator,OnFoot,InBuggy}`, `Level{Cab,Terminal,Ground}`, `Ride{phase,t,from,to}`; walk map entries `tower_elevator_car`, `tower_elevator_exit` (F-WORLD-09).
+- **Acceptance:** (1) Ride cab→ground ends after exactly 6.0 s of sim time in `OnFoot` at the ground door spot. (2) Leaving the cab with `relief.active == false` logs a Warning. (3) At a non-KSFO airport choosing Terminal returns the error string above.
 
-(Table is refined as sections are written; rows may be re-statused when a section proves the status wrong. Changelog at the bottom records every refinement.)
+### F-PLAYER-05 On-foot movement (horror-game style)
+- **Status:** WIP — implemented and unit-tested (`walking_speed_is_slow_and_ramps`, `sprint_drains_stamina_and_crouch_is_slow`, `walking_into_a_wall_stops_and_never_tunnels`, `stairs_change_height_and_the_door_passes`, `aircraft_are_solid_and_buggy_stops`); never played interactively on a real GPU. KSFO has the full walk map; other airports only have the outdoor part (no terminal).
+- **Numbers (`player.rs:20-36`):** walk **1.6 m/s**, sprint **2.6 m/s**, crouch **0.8 m/s**, backward ×0.75, body radius 0.30, height 1.75, step-up 0.55 m; eye stand 1.7, crouch 1.1, sit 1.15; acceleration 5.5 m/s², deceleration 7.5 m/s²; crouch blend 6/s; eye-height smoothing `9/s`; stairs eye follow `11/s`; sit blend 3/s; look smoothing: input accumulated and released with `k = 1−exp(−dt/0.055)` (≈55 ms weighty feel), pitch clamp ±80°. Elevator arrival input lock 0.9 s; stun (jet blast) input lock.
+- **Stamina:** 1.0 full; sprint requires moving forward (`fwd > 0.2`), not exhausted, crouch < 0.3; drains `0.22/s`; after sprinting a 1.2 s delay then regen `0.14/s` (`0.08/s` while exhausted); reaching 0 → `exhausted` (no sprint) until stamina > 0.3. Breath sound events every 1.0 s (sprinting with stamina < 0.45) / 1.5 s (exhausted), strength `clamp(1−stamina, 0.2, 1)`.
+- **Movement & collision:** wish vector normalised; velocity ramps toward target with the above accel/decel; move substepped ≤ 0.12 cm… precisely `n = clamp(ceil(dist/0.12), 1, 24)` sub-steps per frame; each sub-step tries the full move, then x-only, then z-only; depenetration via `Walk::resolve` (terminal rooms/walls/boxes), grounded aircraft shapes (fuselage capsule radius `max(0.05·L, 1.2)` + wing OBB half `[span/2, 0.065 L]`; only when aircraft y ≤ 6 m), ground vehicles (OBBs 1.5×5.0 for bus/fire/de-ice, 1.4×4.2 for fuel/loader/stairs, 0.8×1.6 crew buggy, 1.2×2.6 other), parked buggies, and outdoor buildings (`StaticWorld::building_hit`); `standable()` rejects moves where floor step > 0.55 or outside map bounds, and (when y < 1) steps into terminal footprints without a room. A blocked sub-step halves velocity; if actual speed < 35 % of intended velocity is multiplied by 0.8.
+- **Footsteps:** stride 0.78 m walking, 1.0 m sprint, 0.6 m crouched (`step_phase += moved/stride`); event per integer phase; volume 0.62 / 1.0 / 0.35; surface from room (`Walk::surface_in`), stairs/bridge → Metal, else paved → Asphalt, else Grass.
+- **Camera (`foot_camera`):** head-bob `amp = (0.010+0.030·speedf)·(1.5 if sprinting)`, `bob = −amp·(1+cos 2π·phase)/2`; roll sway `0.55°·sin(π·phase)·speedf`; lateral sway 0.010 m; idle breathing `0.0032·tired·sin(1.7t)` (tired ×2.5 if exhausted); pitch bob `0.11·sin(1.25t)·tired + 0.25·speedf·cos(2π·phase)`; sprint FOV kick +5° (smoothed 4/s, only when speed > 1.9 m/s); base FOV 62°; stun pulls eye down 0.55 m and rolls up to ~26°.
+- **Controls:** W/A/S/D, mouse (LMB-drag look), Shift sprint, Ctrl/C crouch, Space brake (buggy), E interact, F flashlight, G drop item, R radio menu, H relief (cab only), 1–5 menu picks, Esc closes menus.
+- **Hazards from the player:** an on-foot player outdoors on the ground is a `Hazard{r=0.6, moving}`; jet-blast/incursion rules in F-PLAYER-07.
+- **Acceptance:** (1) Holding W from standstill reaches 1.6 m/s after ≈0.3 s and never exceeds it. (2) Sprinting from full stamina lasts `1/0.22 ≈ 4.5 s` then forces exhaustion. (3) Walking 10 s into a wall never crosses it (no tunnelling at 5 fps). (4) Crouch speed is 0.8 m/s and eye 1.1 m.
+
+### F-PLAYER-06 Flashlight + carried items
+- **Status:** WIP.
+- **Behaviour:** Two world items spawn at the cab gear station: Flashlight at `(tower.x−0.45, cab_h+0.08, tower.z+3·s)` yaw 20°, handheld Radio at `(+0.45, …)` yaw −15° (`reset_player_for_airport`, `player.rs:1090-1094`). `E` on a focused item (≤2.4 m, |Δy|<1.5, look-dot>0.9) picks it up. `F` toggles the flashlight (needs item held; dead battery → "The batteries are dead"); `G` drops the first held item 0.7 m ahead (0.6 m ahead in cab) and turns the flashlight off. Battery 1.0 drains `dt/720 s` while on (12 min); at 0 the light goes off.
+- **Beam (`flash_beam`):** only outside the cab; source = eye + 0.18 m right, −0.14 m; direction = look; intensity `k`: normal `1 − 0.03·(0.5+0.5 sin 31t)`; battery < 0.2 → `0.62 + 0.3·(b/0.2) + 0.18·sin(23t)cos(7.3t)` plus a dropout ×0.25 when `fract(1.7 t) > 0.93`. Renderer consumes it as a spot light with cookie/cone (see F-GFX-07/F-GFX-01 shader uniform `flash`).
+- **Acceptance:** (1) Flashlight on for 720 s empties the battery and switches off. (2) `F` without the item shows the "not carrying a flashlight" caption only when away from the cab.
+
+### F-PLAYER-07 Buggies, jet blast, incursions
+- **Status:** WIP — physics unit-tested (`buggy_has_a_speed_cap_and_turns_in_a_small_circle`, `aircraft_are_solid_and_buggy_stops`, `jet_blast_is_behind_an_accelerating_aircraft`, `aircraft_stop_for_a_person_ahead`); not driven interactively. Driver figure and some first-person geometry issues in Known Problems.
+- **Spawn:** up to 4 buggies per airport: two at the tower base (`spot` ∓6 m x, −3 m z; headings 90°/270°), plus buggies behind the stands 46 m from the 1st and 5th gate farther than 90 m from the tower (offset 7 m sideways); each placed by a free-spot ring search (2.5 m steps, 12 angles, 10 rings) avoiding buildings/terminal; paints `[0.95,0.95,0.96] [0.98,0.78,0.08] [0.15,0.45,0.80] [0.90,0.30,0.10]`.
+- **Driving (`step_buggy`):** wheelbase 1.9 m, body circles r 0.82 at −0.95/0/+0.95 m, OBB half 0.82×1.55 for obstacle tests; eye at `pos + 0.18 fwd − 0.36 right`, height 1.28. Speed cap from `StaticWorld::speed_cap(pos)` (**25 km/h = 6.94 m/s on taxiway, 40 km/h = 11.1 m/s service road** per feature text; hard clamp 11.1 forward, 2.5 reverse). Accel: throttle `2.6·thr·(1 − v/cap)`; over the cap −3.0; coming from reverse +5; reverse throttle −1.9; braking while moving forward −5.5 (throttle) or −8.0·sign(v) (Space); coast `−0.9·sign(v) − 0.12 v`. Steering: wheel smoothing 3.2/s; lock `0.56 → 0.17 rad` over 0..8 m/s; yaw rate `v/WB·tan(δ)`; (≈3 m radius from standstill). Collision: if the new pose's clearance < −0.02 and not better than old: stop dead with rebound `−0.12 v`; `Bump` event when |v| > 1.5 (caption + sound, cooldown 1.2 s). Camera: first person, FOV `68 + 3·|v|/11`, head turn ±115° relative to the body (re-centres at `0.5·min(|v|/5,1)` per s), pitch −60..+40, rumble `0.006·min(|v|/7,1)·(sin 31t + 0.5 sin 47t)`, pitch dip `−0.35·accel`, roll `−steer·min(|v|/8,1)·1.6°`.
+- **Enter/exit:** E near (≤3.6 m, look-dot > 0.55) → `enter_buggy` (caption with controls); E → `exit_buggy` steps to driver's side 1.6 m (fallbacks right, ±2.4 m front/back) where no building/terminal is.
+- **Aircraft reactions (`react_to_hazards`):** hazards = on-foot player (r 0.6) and every occupied or >10 m-from-home buggy (r 1.6). Taxiing/pushback aircraft: blocked if the hazard is ahead (in direction of travel) within `L/2+60 m` (pushback `L/2+45`), laterally within `min(span/2, 24)+3.5 m`, or closer than `L/2+6`; they brake `−34 kt/s` and stop; caption by `chat_engine` (swearing variant) at most every 5 s, `rep −1` per 15 s. Takeoff roll/rollout with a hazard on the same runway up to 1400 m ahead → hard brake `−75 kt/s`, takeoff becomes `HoldShort` (rejected). Inbound/final cleared to land with a hazard on its runway within 5200 m and y<900 → `GoAround`. Abandoned buggy blocking an aircraft for >18 s is towed back to `home` (`rep −1`, "Ramp Control" caption).
+- **Jet blast (`blast_params`/`jet_blast_at`):** applies only to aircraft with y ≤ 5: takeoff roll thrust `0.55 + min(speed/110, 0.45)`; moving taxi 0.14; holding/line-up 0.09; length `14 + 150·t²` m; cone behind `0.3 L` with half-width `5 + 0.22·behind + 0.08·span`; intensity `t·(1−behind/len)·(1−0.5·lat/half)`. When > 0.04: shove `= intensity·11` m/s·4/s (on foot: `push` capped 9 m/s, decays `exp(−2.2 dt)`; buggy: shifted 0.7×, slowed, heading noise ±30°/s·intensity); `blast += intensity·1.6 dt`; intensity > 0.3 (cooldown 6 s): sound, stun 1.6 s on foot, `rep −2`, incident, caption; `blast > 2.4` on foot → `rep −5`, "medics" caption, teleported to ground door.
+- **Runway incursion by player:** standing on a runway (rectangle half-length `L/2+15`, half-width `w/2+6`) that has an active aircraft (rolling, or cleared-to-land within 5200 m) → once per 30 s per runway: `rep −8`, incident + log + caption.
+- **Controls:** W/S throttle/reverse, A/D steer, Space brake, mouse look, E exit, F/R/G still work.
+- **Acceptance:** (1) Buggy on a service road tops out at 11.1 m/s (≈40 km/h); on taxiway 6.9 m/s. (2) Driving into an aircraft/building stops it (`speed ≈ −0.12·v`). (3) Parking a buggy ≥ 10 m from home on a taxiway an aircraft needs for > 18 s tows it and costs 1 reputation. (4) Standing 30 m behind a rolling aircraft at 100 kt produces a shove and a −2 reputation incident.
+
+### F-PLAYER-08 Relief controller / colleague handover
+- **Status:** WIP — fully implemented (`sim/colleague.rs`) and unit-tested (`handover_then_return_takes_the_position_back`, `leaving_without_handover_costs_reputation`); the crisis/blunder tuning has not been playtested.
+- **Hand over:** in the cab, look at a colleague (≤3.8 m, look-dot > 0.9; `compute_cab_focus`) and `E`, or `H` (nearest colleague). `hand_over(idx)`: refused in Landing or if already active. Colleague `skill = clamp(0.28 + 0.7·r^0.8, 0.25, 0.98)` with `r = rand(0..1)`; `blunder_s = 70 + skill·260 + rand(0..60)`. Captions + Info log "Anything that goes wrong now is on your record".
+- **Colleague work loop (`step_relief`, runs first in `tick`):** `think_s = 5.2 − 3.2·skill + rand(0..1.5)` between decisions. Each decision (`relief_decide`): `miss = rand > 0.55+0.45·skill`; `careless = rand > 0.3+0.7·skill` (skips safety checks). Aircraft order: final-approach first, then longest waiting. Per aircraft: inbound uncleared and `< 5200 m` → ClearLand if `careless || !runway_busy`; stationary `TaxiToGate` without taxi clearance → `TaxiRoute` along `find_taxi_path`; gate turnaround ended → `TaxiRoute` to `rw.node_a`; `hold_msg` contains "cross" → CrossRunway if `careless || !runway_busy`; TaxiToRunway uncleared → route; `HoldShort` → ClearTakeoff if `careless || (!runway_busy && !arrival_close<3200 m)`; `LineUpAndWait` → ClearTakeoff if `careless || !arrival_close`. If `miss` the command is skipped with 50 % chance. `handled += 1` per issued command. `runway_busy` = another aircraft on that runway in TakeoffRoll/LineUpAndWait/LandingRollout or uncleared stationary TaxiToGate.
+- **Crisis:** `waiting = aircraft with wait_s > 25`; `capacity = 1.5 + 3.5·skill`; if `waiting > capacity` → `overwhelmed_s += dt` else decays `0.5·dt`; trouble when `overwhelmed_s > 14` or `blunder_s <= 0`; then `crisis_s = 35 + 55·skill + rand(0..20)` s. While a crisis runs the colleague phones every 16 s with 3 escalating lines (thresholds at 60 % and 30 % of the total). At 0: `relief_blunder()`: clears an uncleared hold-short aircraft onto a busy runway (if any), `incidents += 1`, `rep −= 15`, `relief.disasters += 1`, Incident log "(-15 reputation)"; then `crisis_s = None`, `blunder_s = 80 + 200·skill`, `overwhelmed_s = 0`.
+- **Take back:** `E` on the colleague again, `H`, returning via the elevator (auto `take_back`). If a crisis was active (saved): Score log + `rep +1 (cap 100)`; else Info log.
+- **While away without handover** (`player_consequences`, `player.rs:2119`): unattended time `unattended_s` accumulates only if `!relief.active`; supervisor phone call at `unattended_s > 45` (cooldown 45 s, 28 s after 150 s) with 3 text tiers (<100 s, <200 s, else) and `rep −= (0.5 + min(t/120, 2)·0.5)·min(max(waiting,1),4)·0.5`; at `> 240 s` once: write-up `rep −6`, incident.
+- **Data:** `ReliefState {active, colleague, skill, on_duty_s, crisis_s, crisis_total_s, handled, disasters, …}` on `Simulation.relief` (not persisted in saves).
+- **Acceptance:** (1) After `hand_over`, `relief.active` is true and within ≈5 s the colleague issues a clearance for a waiting final-approach aircraft. (2) `take_back` clears `active`. (3) Leaving without handover for > 45 s costs reputation and logs "Position unattended…". (4) Forcing `skill=0.25` yields `crisis_s ≈ 49–69 s`.
+
+### F-PLAYER-09 Handheld radio quick-menu
+- **Status:** WIP (logic tested by `portable_radio_clears_the_longest_waiting`; UI overlay in F-UI-07).
+- **Behaviour:** `R` (only when away from the console, requires holding the Radio item) toggles a menu of up to 5 entries from `radio_options()`; `1–5` (digit keys) call `radio_issue(n)` → `issue_command` and caption "Transmitted: …". Entries sorted by `wait_s` descending: `ClearLand` (final/inbound, uncleared, < 7000 m from threshold), `CrossRunway` (hold_msg contains "cross"), `ContinueTaxi` ("continue"), `TaxiRoute` along `find_taxi_path` to gate (arrivals) / `rw.node_a` (departures or end of turnaround; "push and taxi"), `ClearTakeoff` (HoldShort/LineUp not cleared). Does not clear flights through `TaxiToRunway`→line-up.
+- **Acceptance:** with 3 aircraft needing clearance, entry 1 is the one with the largest `wait_s`; pressing `1` clears it.
+
+### F-PLAYER-10 Terminal interactions (coffee, benches, flight boards, talk, jetbridge door)
+- **Status:** WIP — logic only; not screenshot-verified in play.
+- **Behaviour (`compute_focus`/`world_interact`, `player.rs:1642-1790`, 1483-1565):** boxes of the walk map within 3.2 m, same floor (|y0−y| ≤ 1.2) and within 1.7 m surface distance: kind `gate_seating|seating|bench` (look-dot > 0.5) → "Sit down" (seat snapped to the bench, yaw = bench yaw; any move key or `E` stands); `shop|shop_counter|kiosk|food_court` (look-dot > 0.6) → "Buy a coffee" (+10 alertness, cycles 3 barista lines, counts `coffees`); `flight_board` (> 0.6) → opens FIDS overlay (`departures_board()`: flight, destination-ish, gate, runway, status text by phase: BOARDING mm:ss / GATE CLOSED / PUSHBACK / TAXIING / READY - AWAITING CLEARANCE / DEPARTING / DEPARTED / LANDING / ARRIVED); talk points (props of kind `K_TALK`, within 3 m, look-dot > 0.8) → random of 14 `TALK_LINES` (friendly or "Grumpy passenger"); `jetbridge_door_<gate>` entries (< 3.6 m, look-dot > 0.7) → caption about the boarding bridge (docked if a jetbridge for that gate has `extension > 0.9`).
+- **Acceptance:** each interaction shows the prompt text above when the player is within range and looking at it; the FIDS closes with `E` or `Esc`.
+
+<!-- SECTIONS-END -->
 
 ## Changelog
 2026-12-14  ALL  FEATURES.md created: status table only (partial commit); detail sections follow in subsequent commits.
 2026-12-14  F-AIR-01..06, F-WORLD-04/05, F-STORY-01..05  detail sections written (batch 1)
+2026-12-14  F-PLAYER-01..10  detail sections written (batch 2)

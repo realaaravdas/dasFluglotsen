@@ -1,0 +1,2666 @@
+{
+  "city": "London Docklands",
+  "country": "United Kingdom",
+  "description": "Tight docklands STOL strip surrounded by Royal Docks water and Canary Wharf skyscrapers requiring a steep 5.5° glideslope.",
+  "difficulty": 4,
+  "elevation_ft": 19,
+  "famous_for": "Steep 5.5° glideslope beside Canary Wharf & Royal Docks",
+  "has_real_geo": true,
+  "iata": "LCY",
+  "icao": "EGLC",
+  "landmarks": [],
+  "latitude_deg": 51.50529861450195,
+  "name": "London City Airport",
+  "region": "UK",
+  "runways": [
+    {
+      "center": [
+        -6.829999923706055,
+        7.079999923706055
+      ],
+      "curved_approach": false,
+      "designator_a": "09",
+      "designator_b": "27",
+      "has_ils": true,
+      "heading_deg": 92.87000274658203,
+      "length_m": 1505.0,
+      "name": "09/27",
+      "node_a": "RW09_A",
+      "node_b": "RW09_B",
+      "simultaneous_pair": null,
+      "steep_approach_deg": 5.5,
+      "width_m": 29.8700008392334
+    }
+  ],
+  "special_feature": "SteepGlideslope",
+  "taxi_edges": [
+    {
+      "from": "T49",
+      "taxiway": "D",
+      "to": "T50"
+    },
+    {
+      "from": "T31",
+      "taxiway": "T",
+      "to": "T36"
+    },
+    {
+      "from": "T79",
+      "taxiway": "F",
+      "to": "T80"
+    },
+    {
+      "from": "T76",
+      "taxiway": "F",
+      "to": "T79"
+    },
+    {
+      "from": "T14",
+      "taxiway": "C",
+      "to": "T15"
+    },
+    {
+      "from": "T10",
+      "taxiway": "B",
+      "to": "T22"
+    },
+    {
+      "from": "T42",
+      "taxiway": "T",
+      "to": "T47"
+    },
+    {
+      "from": "T77",
+      "taxiway": "F",
+      "to": "T78"
+    },
+    {
+      "from": "T10",
+      "taxiway": "B",
+      "to": "T11"
+    },
+    {
+      "from": "T11",
+      "taxiway": "B",
+      "to": "T37"
+    },
+    {
+      "from": "T57",
+      "taxiway": "K",
+      "to": "T84"
+    },
+    {
+      "from": "T43",
+      "taxiway": "D",
+      "to": "T44"
+    },
+    {
+      "from": "T73",
+      "taxiway": "Apron Twy",
+      "to": "T80"
+    },
+    {
+      "from": "T24",
+      "taxiway": "E",
+      "to": "T51"
+    },
+    {
+      "from": "T66",
+      "taxiway": "M",
+      "to": "T67"
+    },
+    {
+      "from": "T43",
+      "taxiway": "D",
+      "to": "T48"
+    },
+    {
+      "from": "T81",
+      "taxiway": "M",
+      "to": "T82"
+    },
+    {
+      "from": "T19",
+      "taxiway": "E",
+      "to": "T25"
+    },
+    {
+      "from": "T42",
+      "taxiway": "D",
+      "to": "T43"
+    },
+    {
+      "from": "T11",
+      "taxiway": "B",
+      "to": "T12"
+    },
+    {
+      "from": "T56",
+      "taxiway": "K",
+      "to": "T57"
+    },
+    {
+      "from": "T3",
+      "taxiway": "B",
+      "to": "T37"
+    },
+    {
+      "from": "T44",
+      "taxiway": "T",
+      "to": "T48"
+    },
+    {
+      "from": "T44",
+      "taxiway": "D",
+      "to": "T45"
+    },
+    {
+      "from": "T74",
+      "taxiway": "F",
+      "to": "T75"
+    },
+    {
+      "from": "T38",
+      "taxiway": "E",
+      "to": "T51"
+    },
+    {
+      "from": "T70",
+      "taxiway": "M",
+      "to": "T81"
+    },
+    {
+      "from": "T65",
+      "taxiway": "Apron Twy",
+      "to": "T73"
+    },
+    {
+      "from": "T18",
+      "taxiway": "E",
+      "to": "T38"
+    },
+    {
+      "from": "T61",
+      "taxiway": "L",
+      "to": "T62"
+    },
+    {
+      "from": "T58",
+      "taxiway": "K",
+      "to": "T59"
+    },
+    {
+      "from": "T20",
+      "taxiway": "Apron Twy",
+      "to": "T30"
+    },
+    {
+      "from": "T6",
+      "taxiway": "C",
+      "to": "T9"
+    },
+    {
+      "from": "T46",
+      "taxiway": "D",
+      "to": "T47"
+    },
+    {
+      "from": "T24",
+      "taxiway": "Apron Twy",
+      "to": "T25"
+    },
+    {
+      "from": "T33",
+      "taxiway": "Apron Twy",
+      "to": "T34"
+    },
+    {
+      "from": "T75",
+      "taxiway": "F",
+      "to": "T76"
+    },
+    {
+      "from": "T63",
+      "taxiway": "L",
+      "to": "T69"
+    },
+    {
+      "from": "T31",
+      "taxiway": "Apron Twy",
+      "to": "T32"
+    },
+    {
+      "from": "T9",
+      "taxiway": "C",
+      "to": "T14"
+    },
+    {
+      "from": "T25",
+      "taxiway": "Apron Twy",
+      "to": "T26"
+    },
+    {
+      "from": "T22",
+      "taxiway": "B",
+      "to": "T54"
+    },
+    {
+      "from": "T18",
+      "taxiway": "E",
+      "to": "T19"
+    },
+    {
+      "from": "T5",
+      "taxiway": "C",
+      "to": "T6"
+    },
+    {
+      "from": "T15",
+      "taxiway": "Apron Twy",
+      "to": "T27"
+    },
+    {
+      "from": "T43",
+      "taxiway": "D",
+      "to": "T47"
+    },
+    {
+      "from": "T41",
+      "taxiway": "D",
+      "to": "T42"
+    },
+    {
+      "from": "T28",
+      "taxiway": "Apron Twy",
+      "to": "T29"
+    },
+    {
+      "from": "T71",
+      "taxiway": "K",
+      "to": "T72"
+    },
+    {
+      "from": "T26",
+      "taxiway": "Apron Twy",
+      "to": "T27"
+    },
+    {
+      "from": "T7",
+      "taxiway": "C",
+      "to": "T8"
+    },
+    {
+      "from": "T17",
+      "taxiway": "E",
+      "to": "T18"
+    },
+    {
+      "from": "T20",
+      "taxiway": "B",
+      "to": "T21"
+    },
+    {
+      "from": "T30",
+      "taxiway": "A",
+      "to": "T36"
+    },
+    {
+      "from": "T69",
+      "taxiway": "L",
+      "to": "T70"
+    },
+    {
+      "from": "T67",
+      "taxiway": "M",
+      "to": "T68"
+    },
+    {
+      "from": "T9",
+      "taxiway": "C",
+      "to": "T53"
+    },
+    {
+      "from": "T12",
+      "taxiway": "B",
+      "to": "T13"
+    },
+    {
+      "from": "T29",
+      "taxiway": "B",
+      "to": "T54"
+    },
+    {
+      "from": "T46",
+      "taxiway": "D",
+      "to": "T52"
+    },
+    {
+      "from": "T23",
+      "taxiway": "Apron Twy",
+      "to": "T24"
+    },
+    {
+      "from": "T59",
+      "taxiway": "K",
+      "to": "T64"
+    },
+    {
+      "from": "T72",
+      "taxiway": "K",
+      "to": "T73"
+    },
+    {
+      "from": "T21",
+      "taxiway": "B",
+      "to": "T22"
+    },
+    {
+      "from": "T57",
+      "taxiway": "K",
+      "to": "T58"
+    },
+    {
+      "from": "T83",
+      "taxiway": "K",
+      "to": "T84"
+    },
+    {
+      "from": "T39",
+      "taxiway": "E",
+      "to": "T40"
+    },
+    {
+      "from": "T55",
+      "taxiway": "K",
+      "to": "T56"
+    },
+    {
+      "from": "T1",
+      "taxiway": "A",
+      "to": "T2"
+    },
+    {
+      "from": "T4",
+      "taxiway": "C",
+      "to": "T5"
+    },
+    {
+      "from": "T30",
+      "taxiway": "Apron Twy",
+      "to": "T31"
+    },
+    {
+      "from": "T26",
+      "taxiway": "D",
+      "to": "T45"
+    },
+    {
+      "from": "T62",
+      "taxiway": "L",
+      "to": "T63"
+    },
+    {
+      "from": "T64",
+      "taxiway": "K",
+      "to": "T65"
+    },
+    {
+      "from": "T16",
+      "taxiway": "E",
+      "to": "T17"
+    },
+    {
+      "from": "T65",
+      "taxiway": "Apron Twy",
+      "to": "T70"
+    },
+    {
+      "from": "T28",
+      "taxiway": "C",
+      "to": "T53"
+    },
+    {
+      "from": "T0",
+      "taxiway": "A",
+      "to": "T36"
+    },
+    {
+      "from": "T0",
+      "taxiway": "A",
+      "to": "T1"
+    },
+    {
+      "from": "T6",
+      "taxiway": "C",
+      "to": "T8"
+    },
+    {
+      "from": "T20",
+      "taxiway": "Apron Twy",
+      "to": "T29"
+    },
+    {
+      "from": "T60",
+      "taxiway": "L",
+      "to": "T61"
+    },
+    {
+      "from": "T23",
+      "taxiway": "Apron Twy",
+      "to": "T80"
+    },
+    {
+      "from": "T48",
+      "taxiway": "D",
+      "to": "T49"
+    },
+    {
+      "from": "T76",
+      "taxiway": "F",
+      "to": "T78"
+    },
+    {
+      "from": "T15",
+      "taxiway": "Apron Twy",
+      "to": "T28"
+    },
+    {
+      "from": "T18",
+      "taxiway": "E",
+      "to": "T39"
+    },
+    {
+      "from": "T34",
+      "taxiway": "Apron Twy",
+      "to": "T35"
+    },
+    {
+      "from": "T2",
+      "taxiway": "A",
+      "to": "T3"
+    },
+    {
+      "from": "T66",
+      "taxiway": "M",
+      "to": "T82"
+    },
+    {
+      "from": "T58",
+      "taxiway": "K",
+      "to": "T71"
+    },
+    {
+      "from": "T27",
+      "taxiway": "D",
+      "to": "T52"
+    },
+    {
+      "from": "T32",
+      "taxiway": "Apron Twy",
+      "to": "T33"
+    },
+    {
+      "from": "RW09_A",
+      "taxiway": "09",
+      "to": "RX1"
+    },
+    {
+      "from": "RX1",
+      "taxiway": "09",
+      "to": "RX2"
+    },
+    {
+      "from": "RX2",
+      "taxiway": "09",
+      "to": "RX11"
+    },
+    {
+      "from": "RX11",
+      "taxiway": "09",
+      "to": "RX7"
+    },
+    {
+      "from": "RX7",
+      "taxiway": "09",
+      "to": "RX8"
+    },
+    {
+      "from": "RX8",
+      "taxiway": "09",
+      "to": "RX5"
+    },
+    {
+      "from": "RX5",
+      "taxiway": "09",
+      "to": "RX6"
+    },
+    {
+      "from": "RX6",
+      "taxiway": "09",
+      "to": "RX4"
+    },
+    {
+      "from": "RX4",
+      "taxiway": "09",
+      "to": "RX3"
+    },
+    {
+      "from": "RX3",
+      "taxiway": "09",
+      "to": "RX14"
+    },
+    {
+      "from": "RX14",
+      "taxiway": "09",
+      "to": "RX15"
+    },
+    {
+      "from": "RX15",
+      "taxiway": "09",
+      "to": "RX16"
+    },
+    {
+      "from": "RX16",
+      "taxiway": "09",
+      "to": "RX13"
+    },
+    {
+      "from": "RX13",
+      "taxiway": "09",
+      "to": "RX12"
+    },
+    {
+      "from": "RX12",
+      "taxiway": "09",
+      "to": "RX10"
+    },
+    {
+      "from": "RX10",
+      "taxiway": "09",
+      "to": "RX9"
+    },
+    {
+      "from": "RX9",
+      "taxiway": "09",
+      "to": "RX25"
+    },
+    {
+      "from": "RX25",
+      "taxiway": "09",
+      "to": "RX26"
+    },
+    {
+      "from": "RX26",
+      "taxiway": "09",
+      "to": "RX24"
+    },
+    {
+      "from": "RX24",
+      "taxiway": "09",
+      "to": "RX23"
+    },
+    {
+      "from": "RX23",
+      "taxiway": "09",
+      "to": "RX17"
+    },
+    {
+      "from": "RX17",
+      "taxiway": "09",
+      "to": "RX18"
+    },
+    {
+      "from": "RX18",
+      "taxiway": "09",
+      "to": "RX28"
+    },
+    {
+      "from": "RX28",
+      "taxiway": "09",
+      "to": "RX27"
+    },
+    {
+      "from": "RX27",
+      "taxiway": "09",
+      "to": "RX19"
+    },
+    {
+      "from": "RX19",
+      "taxiway": "09",
+      "to": "RX20"
+    },
+    {
+      "from": "RX20",
+      "taxiway": "09",
+      "to": "RX22"
+    },
+    {
+      "from": "RX22",
+      "taxiway": "09",
+      "to": "RX21"
+    },
+    {
+      "from": "RX21",
+      "taxiway": "09",
+      "to": "RW09_B"
+    },
+    {
+      "from": "T2",
+      "taxiway": "T",
+      "to": "RX1"
+    },
+    {
+      "from": "T3",
+      "taxiway": "T",
+      "to": "RX2"
+    },
+    {
+      "from": "T4",
+      "taxiway": "T",
+      "to": "RX3"
+    },
+    {
+      "from": "T5",
+      "taxiway": "T",
+      "to": "RX4"
+    },
+    {
+      "from": "T7",
+      "taxiway": "T",
+      "to": "RX5"
+    },
+    {
+      "from": "T8",
+      "taxiway": "T",
+      "to": "RX6"
+    },
+    {
+      "from": "T12",
+      "taxiway": "T",
+      "to": "RX7"
+    },
+    {
+      "from": "T13",
+      "taxiway": "T",
+      "to": "RX8"
+    },
+    {
+      "from": "T16",
+      "taxiway": "T",
+      "to": "RX9"
+    },
+    {
+      "from": "T17",
+      "taxiway": "T",
+      "to": "RX10"
+    },
+    {
+      "from": "T37",
+      "taxiway": "T",
+      "to": "RX11"
+    },
+    {
+      "from": "T39",
+      "taxiway": "T",
+      "to": "RX12"
+    },
+    {
+      "from": "T40",
+      "taxiway": "T",
+      "to": "RX13"
+    },
+    {
+      "from": "T41",
+      "taxiway": "T",
+      "to": "RX14"
+    },
+    {
+      "from": "T49",
+      "taxiway": "T",
+      "to": "RX15"
+    },
+    {
+      "from": "T50",
+      "taxiway": "T",
+      "to": "RX16"
+    },
+    {
+      "from": "T55",
+      "taxiway": "T",
+      "to": "RX17"
+    },
+    {
+      "from": "T56",
+      "taxiway": "T",
+      "to": "RX18"
+    },
+    {
+      "from": "T60",
+      "taxiway": "T",
+      "to": "RX19"
+    },
+    {
+      "from": "T61",
+      "taxiway": "T",
+      "to": "RX20"
+    },
+    {
+      "from": "T62",
+      "taxiway": "T",
+      "to": "RX21"
+    },
+    {
+      "from": "T68",
+      "taxiway": "T",
+      "to": "RX22"
+    },
+    {
+      "from": "T74",
+      "taxiway": "T",
+      "to": "RX23"
+    },
+    {
+      "from": "T75",
+      "taxiway": "T",
+      "to": "RX24"
+    },
+    {
+      "from": "T77",
+      "taxiway": "T",
+      "to": "RX25"
+    },
+    {
+      "from": "T78",
+      "taxiway": "T",
+      "to": "RX26"
+    },
+    {
+      "from": "T83",
+      "taxiway": "T",
+      "to": "RX27"
+    },
+    {
+      "from": "T84",
+      "taxiway": "T",
+      "to": "RX28"
+    },
+    {
+      "from": "G_10",
+      "taxiway": "1",
+      "to": "T29"
+    },
+    {
+      "from": "G_5",
+      "taxiway": "5",
+      "to": "T28"
+    },
+    {
+      "from": "G_3",
+      "taxiway": "3",
+      "to": "T28"
+    },
+    {
+      "from": "G_6",
+      "taxiway": "6",
+      "to": "T28"
+    },
+    {
+      "from": "G_1",
+      "taxiway": "1",
+      "to": "T27"
+    },
+    {
+      "from": "G_2a",
+      "taxiway": "2",
+      "to": "T15"
+    },
+    {
+      "from": "G_4",
+      "taxiway": "4",
+      "to": "T28"
+    },
+    {
+      "from": "G_24",
+      "taxiway": "2",
+      "to": "T25"
+    },
+    {
+      "from": "G_8",
+      "taxiway": "8",
+      "to": "T29"
+    },
+    {
+      "from": "G_22",
+      "taxiway": "2",
+      "to": "T26"
+    },
+    {
+      "from": "G_7",
+      "taxiway": "7",
+      "to": "T29"
+    },
+    {
+      "from": "G_32",
+      "taxiway": "3",
+      "to": "T28"
+    },
+    {
+      "from": "G_42",
+      "taxiway": "4",
+      "to": "T28"
+    },
+    {
+      "from": "G_9",
+      "taxiway": "9",
+      "to": "T29"
+    },
+    {
+      "from": "G_52",
+      "taxiway": "5",
+      "to": "T28"
+    },
+    {
+      "from": "G_62",
+      "taxiway": "6",
+      "to": "T29"
+    },
+    {
+      "from": "G_82",
+      "taxiway": "8",
+      "to": "T29"
+    },
+    {
+      "from": "G_72",
+      "taxiway": "7",
+      "to": "T29"
+    },
+    {
+      "from": "G_23",
+      "taxiway": "2",
+      "to": "T25"
+    },
+    {
+      "from": "G_21",
+      "taxiway": "2",
+      "to": "T26"
+    },
+    {
+      "from": "G_222",
+      "taxiway": "2",
+      "to": "T26"
+    },
+    {
+      "from": "G_33",
+      "taxiway": "3",
+      "to": "T28"
+    },
+    {
+      "from": "G_43",
+      "taxiway": "4",
+      "to": "T28"
+    },
+    {
+      "from": "G_63",
+      "taxiway": "6",
+      "to": "T29"
+    },
+    {
+      "from": "G_73",
+      "taxiway": "7",
+      "to": "T29"
+    },
+    {
+      "from": "G_53",
+      "taxiway": "5",
+      "to": "T28"
+    },
+    {
+      "from": "G_83",
+      "taxiway": "8",
+      "to": "T29"
+    },
+    {
+      "from": "G_92",
+      "taxiway": "9",
+      "to": "T20"
+    },
+    {
+      "from": "G_212",
+      "taxiway": "2",
+      "to": "T26"
+    },
+    {
+      "from": "G_232",
+      "taxiway": "2",
+      "to": "T25"
+    },
+    {
+      "from": "G_242",
+      "taxiway": "2",
+      "to": "T24"
+    },
+    {
+      "from": "G_223",
+      "taxiway": "2",
+      "to": "T26"
+    },
+    {
+      "from": "G_102",
+      "taxiway": "1",
+      "to": "T20"
+    },
+    {
+      "from": "G_243",
+      "taxiway": "2",
+      "to": "T25"
+    },
+    {
+      "from": "G_103",
+      "taxiway": "1",
+      "to": "T31"
+    },
+    {
+      "from": "G_25",
+      "taxiway": "2",
+      "to": "T24"
+    },
+    {
+      "from": "G_S36",
+      "taxiway": "G",
+      "to": "T24"
+    },
+    {
+      "from": "G_11",
+      "taxiway": "1",
+      "to": "T32"
+    },
+    {
+      "from": "G_26",
+      "taxiway": "2",
+      "to": "T24"
+    },
+    {
+      "from": "G_S39",
+      "taxiway": "G",
+      "to": "T24"
+    },
+    {
+      "from": "R_S40",
+      "taxiway": "G",
+      "to": "T23"
+    },
+    {
+      "from": "R_28",
+      "taxiway": "2",
+      "to": "T23"
+    },
+    {
+      "from": "R_S42",
+      "taxiway": "G",
+      "to": "T23"
+    },
+    {
+      "from": "R_13",
+      "taxiway": "1",
+      "to": "T33"
+    },
+    {
+      "from": "R_27",
+      "taxiway": "2",
+      "to": "T23"
+    },
+    {
+      "from": "R_12",
+      "taxiway": "1",
+      "to": "T32"
+    }
+  ],
+  "taxi_nodes": [
+    {
+      "heading_deg": 0.0,
+      "id": "T0",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -751.5,
+        25.5
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T1",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -746.0999755859375,
+        -16.0
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T2",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -730.0,
+        -26.5
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T3",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -709.7000122070312,
+        -27.299999237060547
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T4",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -397.20001220703125,
+        -11.699999809265137
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T5",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -417.3999938964844,
+        -2.799999952316284
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T6",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -426.5,
+        15.899999618530273
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T7",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -452.70001220703125,
+        -14.5
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T8",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -434.1000061035156,
+        -4.0
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T9",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -428.0,
+        45.29999923706055
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T10",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -693.0,
+        29.0
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T11",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -691.5999755859375,
+        3.4000000953674316
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T12",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -680.5999755859375,
+        -17.700000762939453
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T13",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -661.2999877929688,
+        -24.899999618530273
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T14",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -419.20001220703125,
+        64.9000015258789
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T15",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -399.3999938964844,
+        74.0
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T16",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -86.30000305175781,
+        3.9000000953674316
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T17",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -106.19999694824219,
+        9.699999809265137
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T18",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -148.60000610351562,
+        47.400001525878906
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T19",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -164.89999389648438,
+        62.20000076293945
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T20",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -724.2999877929688,
+        55.599998474121094
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T21",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -702.2000122070312,
+        51.099998474121094
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T22",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -693.0999755859375,
+        32.400001525878906
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T23",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        52.400001525878906,
+        104.19999694824219
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T24",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -127.69999694824219,
+        95.19999694824219
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T25",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -208.89999389648438,
+        91.0
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T26",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -285.3999938964844,
+        87.19999694824219
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T27",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -371.0,
+        75.4000015258789
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T28",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -456.3999938964844,
+        71.0999984741211
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T29",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -669.0,
+        60.599998474121094
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T30",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -728.9000244140625,
+        53.70000076293945
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T31",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -764.5999755859375,
+        47.29999923706055
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T32",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -808.2999877929688,
+        34.70000076293945
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T33",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -896.9000244140625,
+        29.799999237060547
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T34",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -922.7999877929688,
+        16.399999618530273
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T35",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -981.7000122070312,
+        12.300000190734863
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T36",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -749.9000244140625,
+        30.899999618530273
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T37",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -695.2999877929688,
+        -18.899999618530273
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T38",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -153.5,
+        70.19999694824219
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T39",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -146.3000030517578,
+        17.200000762939453
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T40",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -171.0,
+        -0.4000000059604645
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T41",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -391.1000061035156,
+        -11.399999618530273
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T42",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -349.0,
+        26.399999618530273
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T43",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -341.70001220703125,
+        34.29999923706055
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T44",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -335.29998779296875,
+        41.29999923706055
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T45",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -327.70001220703125,
+        49.5
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T46",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -342.0,
+        48.099998474121094
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T47",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -341.8999938964844,
+        43.29999923706055
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T48",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -341.5,
+        25.200000762939453
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T49",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -334.1000061035156,
+        3.4000000953674316
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T50",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -310.5,
+        -7.400000095367432
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T51",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -145.3000030517578,
+        86.4000015258789
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T52",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -350.8999938964844,
+        66.80000305175781
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T53",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -436.0,
+        62.20000076293945
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T54",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -686.5,
+        49.29999923706055
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T55",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        511.3999938964844,
+        33.70000076293945
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T56",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        538.7999877929688,
+        46.20000076293945
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T57",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        559.4000244140625,
+        80.0
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T58",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        563.9000244140625,
+        88.9000015258789
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T59",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        569.9000244140625,
+        100.4000015258789
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T60",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        689.9000244140625,
+        42.900001525878906
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T61",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        704.2999877929688,
+        53.29999923706055
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T62",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        705.4000244140625,
+        71.19999694824219
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T63",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        667.7000122070312,
+        107.5
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T64",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        585.2999877929688,
+        124.5999984741211
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T65",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        602.2999877929688,
+        131.39999389648438
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T66",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        734.0999755859375,
+        103.69999694824219
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T67",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        732.7999877929688,
+        61.70000076293945
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T68",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        706.7999877929688,
+        43.70000076293945
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T69",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        644.0,
+        127.5999984741211
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T70",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        625.0999755859375,
+        132.39999389648438
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T71",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        565.2000122070312,
+        100.9000015258789
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T72",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        551.2000122070312,
+        123.30000305175781
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T73",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        530.4000244140625,
+        127.69999694824219
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T74",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        418.3999938964844,
+        29.100000381469727
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T75",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        399.3999938964844,
+        33.400001525878906
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T76",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        353.29998779296875,
+        73.5999984741211
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T77",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        337.29998779296875,
+        25.0
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T78",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        356.6000061035156,
+        40.900001525878906
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T79",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        328.70001220703125,
+        96.19999694824219
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T80",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        297.5,
+        116.0999984741211
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T81",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        713.2999877929688,
+        134.8000030517578
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T82",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        727.5999755859375,
+        124.80000305175781
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T83",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        587.7000122070312,
+        37.599998474121094
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "T84",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        562.4000244140625,
+        51.20000076293945
+      ]
+    },
+    {
+      "heading_deg": 92.9000015258789,
+      "id": "RW09_A",
+      "is_cargo": false,
+      "kind": "RunwayEnd",
+      "pos": [
+        -758.4000244140625,
+        -30.600000381469727
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX1",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -729.9000244140625,
+        -29.200000762939453
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX2",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -709.5999755859375,
+        -28.200000762939453
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX11",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -694.7999877929688,
+        -27.399999618530273
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX7",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -680.2000122070312,
+        -26.700000762939453
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX8",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -661.2999877929688,
+        -25.799999237060547
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX5",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -452.6000061035156,
+        -15.300000190734863
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX6",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -433.6000061035156,
+        -14.300000190734863
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX4",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -416.8999938964844,
+        -13.5
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX3",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -397.1000061035156,
+        -12.5
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX14",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -391.0,
+        -12.199999809265137
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX15",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -333.5,
+        -9.300000190734863
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX16",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -310.5,
+        -8.199999809265137
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX13",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -171.0,
+        -1.2000000476837158
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX12",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -145.5,
+        0.10000000149011612
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX10",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -105.80000305175781,
+        2.0999999046325684
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX9",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -86.30000305175781,
+        3.0999999046325684
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX25",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        337.29998779296875,
+        24.299999237060547
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX26",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        357.3999938964844,
+        25.399999618530273
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX24",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        399.70001220703125,
+        27.5
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX23",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        418.3999938964844,
+        28.399999618530273
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX17",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        511.3999938964844,
+        33.099998474121094
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX18",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        539.4000244140625,
+        34.5
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX28",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        563.2000122070312,
+        35.70000076293945
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX27",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        587.7999877929688,
+        36.900001525878906
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX19",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        690.0,
+        42.0
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX20",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        704.9000244140625,
+        42.79999923706055
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX22",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        706.9000244140625,
+        42.900001525878906
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "RX21",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        706.9000244140625,
+        42.900001525878906
+      ]
+    },
+    {
+      "heading_deg": 272.8999938964844,
+      "id": "RW09_B",
+      "is_cargo": false,
+      "kind": "RunwayEnd",
+      "pos": [
+        744.7000122070312,
+        44.79999923706055
+      ]
+    },
+    {
+      "heading_deg": 182.8000030517578,
+      "id": "G_10",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -688.1299438476562,
+        101.33103942871094
+      ]
+    },
+    {
+      "heading_deg": 2.799999952316284,
+      "id": "G_5",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -530.7448120117188,
+        175.6427001953125
+      ]
+    },
+    {
+      "heading_deg": 2.799999952316284,
+      "id": "G_3",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -458.75860595703125,
+        167.65701293945312
+      ]
+    },
+    {
+      "heading_deg": 2.799999952316284,
+      "id": "G_6",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -566.6701049804688,
+        152.46896362304688
+      ]
+    },
+    {
+      "heading_deg": 182.6999969482422,
+      "id": "G_1",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -372.3504638671875,
+        80.15773010253906
+      ]
+    },
+    {
+      "heading_deg": 2.799999952316284,
+      "id": "G_2a",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -405.70001220703125,
+        135.10000610351562
+      ]
+    },
+    {
+      "heading_deg": 2.799999952316284,
+      "id": "G_4",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -487.3999938964844,
+        131.1999969482422
+      ]
+    },
+    {
+      "heading_deg": 2.799999952316284,
+      "id": "G_24",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -214.6700897216797,
+        198.66896057128906
+      ]
+    },
+    {
+      "heading_deg": 2.799999952316284,
+      "id": "G_8",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -644.0724487304688,
+        148.1713409423828
+      ]
+    },
+    {
+      "heading_deg": 2.799999952316284,
+      "id": "G_22",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -289.9700927734375,
+        195.2689666748047
+      ]
+    },
+    {
+      "heading_deg": 2.799999952316284,
+      "id": "G_7",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -610.6724243164062,
+        149.97134399414062
+      ]
+    },
+    {
+      "heading_deg": 182.8000030517578,
+      "id": "G_32",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -436.3069152832031,
+        111.80716705322266
+      ]
+    },
+    {
+      "heading_deg": 182.8000030517578,
+      "id": "G_42",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -479.7069091796875,
+        109.60716247558594
+      ]
+    },
+    {
+      "heading_deg": 182.8000030517578,
+      "id": "G_9",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -696.504638671875,
+        100.80477905273438
+      ]
+    },
+    {
+      "heading_deg": 182.8000030517578,
+      "id": "G_52",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -522.6046142578125,
+        108.30477905273438
+      ]
+    },
+    {
+      "heading_deg": 182.8000030517578,
+      "id": "G_62",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -565.9046020507812,
+        105.50477600097656
+      ]
+    },
+    {
+      "heading_deg": 182.8000030517578,
+      "id": "G_82",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -652.8046264648438,
+        101.30477905273438
+      ]
+    },
+    {
+      "heading_deg": 182.8000030517578,
+      "id": "G_72",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -609.0022583007812,
+        104.60238647460938
+      ]
+    },
+    {
+      "heading_deg": 182.8000030517578,
+      "id": "G_23",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -210.0,
+        149.60000610351562
+      ]
+    },
+    {
+      "heading_deg": 179.6999969482422,
+      "id": "G_21",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -304.79998779296875,
+        143.60000610351562
+      ]
+    },
+    {
+      "heading_deg": 182.8000030517578,
+      "id": "G_222",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -257.3999938964844,
+        145.8000030517578
+      ]
+    },
+    {
+      "heading_deg": 182.8000030517578,
+      "id": "G_33",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -454.1000061035156,
+        99.4000015258789
+      ]
+    },
+    {
+      "heading_deg": 182.8000030517578,
+      "id": "G_43",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -497.1000061035156,
+        96.69999694824219
+      ]
+    },
+    {
+      "heading_deg": 182.8000030517578,
+      "id": "G_63",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -584.4000244140625,
+        91.69999694824219
+      ]
+    },
+    {
+      "heading_deg": 182.8000030517578,
+      "id": "G_73",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -627.5,
+        89.4000015258789
+      ]
+    },
+    {
+      "heading_deg": 182.8000030517578,
+      "id": "G_53",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -541.2999877929688,
+        93.0
+      ]
+    },
+    {
+      "heading_deg": 182.8000030517578,
+      "id": "G_83",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -671.5999755859375,
+        86.0999984741211
+      ]
+    },
+    {
+      "heading_deg": 154.6999969482422,
+      "id": "G_92",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -712.9000244140625,
+        87.0999984741211
+      ]
+    },
+    {
+      "heading_deg": 232.5,
+      "id": "G_212",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -322.1000061035156,
+        116.5999984741211
+      ]
+    },
+    {
+      "heading_deg": 177.10000610351562,
+      "id": "G_232",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -227.1999969482422,
+        123.0
+      ]
+    },
+    {
+      "heading_deg": 245.1999969482422,
+      "id": "G_242",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -162.8000030517578,
+        150.60000610351562
+      ]
+    },
+    {
+      "heading_deg": 191.1999969482422,
+      "id": "G_223",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -275.20001220703125,
+        119.30000305175781
+      ]
+    },
+    {
+      "heading_deg": 114.30000305175781,
+      "id": "G_102",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -743.4000244140625,
+        97.80000305175781
+      ]
+    },
+    {
+      "heading_deg": 207.10000610351562,
+      "id": "G_243",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -180.8000030517578,
+        123.30000305175781
+      ]
+    },
+    {
+      "heading_deg": 125.69999694824219,
+      "id": "G_103",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -757.7000122070312,
+        75.4000015258789
+      ]
+    },
+    {
+      "heading_deg": 238.60000610351562,
+      "id": "G_25",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -130.39999389648438,
+        124.5
+      ]
+    },
+    {
+      "heading_deg": 257.79998779296875,
+      "id": "G_S36",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -114.5999984741211,
+        150.5
+      ]
+    },
+    {
+      "heading_deg": 105.4000015258789,
+      "id": "G_11",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -807.0281372070312,
+        88.16888427734375
+      ]
+    },
+    {
+      "heading_deg": 250.6999969482422,
+      "id": "G_26",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -83.0,
+        127.30000305175781
+      ]
+    },
+    {
+      "heading_deg": 262.79998779296875,
+      "id": "G_S39",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -67.30000305175781,
+        152.5
+      ]
+    },
+    {
+      "heading_deg": 24.799999237060547,
+      "id": "R_S40",
+      "is_cargo": true,
+      "kind": "RemoteStand",
+      "pos": [
+        27.200000762939453,
+        158.60000610351562
+      ]
+    },
+    {
+      "heading_deg": 56.20000076293945,
+      "id": "R_28",
+      "is_cargo": true,
+      "kind": "RemoteStand",
+      "pos": [
+        10.699999809265137,
+        132.0
+      ]
+    },
+    {
+      "heading_deg": 54.900001525878906,
+      "id": "R_S42",
+      "is_cargo": false,
+      "kind": "RemoteStand",
+      "pos": [
+        -20.0,
+        155.0
+      ]
+    },
+    {
+      "heading_deg": 335.70001220703125,
+      "id": "R_13",
+      "is_cargo": false,
+      "kind": "RemoteStand",
+      "pos": [
+        -873.9000244140625,
+        80.80000305175781
+      ]
+    },
+    {
+      "heading_deg": 74.5,
+      "id": "R_27",
+      "is_cargo": false,
+      "kind": "RemoteStand",
+      "pos": [
+        -35.900001525878906,
+        128.60000610351562
+      ]
+    },
+    {
+      "heading_deg": 30.799999237060547,
+      "id": "R_12",
+      "is_cargo": false,
+      "kind": "RemoteStand",
+      "pos": [
+        -837.2999877929688,
+        83.4000015258789
+      ]
+    }
+  ],
+  "terminals": [
+    {
+      "center": [
+        -455.29998779296875,
+        166.89999389648438
+      ],
+      "color": [
+        0.800000011920929,
+        0.8299999833106995,
+        0.8700000047683716
+      ],
+      "name": "Terminal 1",
+      "size": [
+        495.70001220703125,
+        7.800000190734863,
+        95.80000305175781
+      ],
+      "style": "Concourse",
+      "yaw_deg": 281.29998779296875
+    }
+  ],
+  "towers": [
+    {
+      "cab_height_m": 45.0,
+      "cab_radius_m": 9.0,
+      "id": "EGLC_T0",
+      "is_primary": true,
+      "name": "London City Digital Tower",
+      "pos": [
+        -432.1000061035156,
+        0.0,
+        51.29999923706055
+      ]
+    }
+  ],
+  "unlock_cost": 1300
+}

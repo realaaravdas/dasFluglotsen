@@ -1,0 +1,24 @@
+# Unreal Engine generated
+Binaries/
+Intermediate/
+Saved/
+DerivedDataCache/
+Build/
+.vs/
+.vscode/
+.idea/
+*.sln
+*.suo
+*.sdf
+*.opensdf
+*.VC.db
+*.VC.opendb
+*.xcodeproj
+*.xcworkspace
+
+# Raw assets copied from ../assets by Tools/sync_assets (not committed twice)
+Content/Raw/
+
+# Rust tool build output
+Tools/export_data/target/
+Tools/export_data/Cargo.lock

@@ -1,0 +1,104 @@
+{
+  "aircraft_types": [
+    {
+      "approach_speed_kts": 136.0,
+      "heavy": false,
+      "id": "A320",
+      "label": "A320",
+      "length_m": 38.5,
+      "model": "A320",
+      "super": false,
+      "wingspan_m": 35.79999923706055
+    },
+    {
+      "approach_speed_kts": 136.0,
+      "heavy": false,
+      "id": "B737",
+      "label": "B738",
+      "length_m": 38.5,
+      "model": "B737",
+      "super": false,
+      "wingspan_m": 35.79999923706055
+    },
+    {
+      "approach_speed_kts": 146.0,
+      "heavy": true,
+      "id": "B777",
+      "label": "B77W",
+      "length_m": 73.9000015258789,
+      "model": "B777",
+      "super": false,
+      "wingspan_m": 64.80000305175781
+    },
+    {
+      "approach_speed_kts": 142.0,
+      "heavy": true,
+      "id": "B787",
+      "label": "B789",
+      "length_m": 62.79999923706055,
+      "model": "B787",
+      "super": false,
+      "wingspan_m": 60.099998474121094
+    },
+    {
+      "approach_speed_kts": 142.0,
+      "heavy": true,
+      "id": "A350",
+      "label": "A359",
+      "length_m": 66.80000305175781,
+      "model": "A350",
+      "super": false,
+      "wingspan_m": 64.80000305175781
+    },
+    {
+      "approach_speed_kts": 146.0,
+      "heavy": true,
+      "id": "A380",
+      "label": "A388",
+      "length_m": 72.69999694824219,
+      "model": "A380",
+      "super": true,
+      "wingspan_m": 79.80000305175781
+    },
+    {
+      "approach_speed_kts": 154.0,
+      "heavy": true,
+      "id": "B747F",
+      "label": "B74F",
+      "length_m": 76.30000305175781,
+      "model": "B747F",
+      "super": false,
+      "wingspan_m": 68.4000015258789
+    },
+    {
+      "approach_speed_kts": 154.0,
+      "heavy": true,
+      "id": "MD11F",
+      "label": "MD11",
+      "length_m": 61.20000076293945,
+      "model": "MD11F",
+      "super": false,
+      "wingspan_m": 51.70000076293945
+    },
+    {
+      "approach_speed_kts": 126.0,
+      "heavy": false,
+      "id": "E190",
+      "label": "E190",
+      "length_m": 36.20000076293945,
+      "model": "E190",
+      "super": false,
+      "wingspan_m": 28.700000762939453
+    },
+    {
+      "approach_speed_kts": 68.0,
+      "heavy": false,
+      "id": "C172",
+      "label": "C172",
+      "length_m": 8.300000190734863,
+      "model": "C172",
+      "super": false,
+      "wingspan_m": 11.0
+    }
+  ]
+}

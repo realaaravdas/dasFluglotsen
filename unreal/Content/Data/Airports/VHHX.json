@@ -1,0 +1,247 @@
+{
+  "city": "Kowloon, Hong Kong",
+  "country": "China / Hong Kong",
+  "description": "The legendary Kowloon Bay airport: aircraft skim past glowing, active Kowloon apartment high-rises, spot Checkerboard Hill, and bank hard 47° right onto Runway 13!",
+  "difficulty": 5,
+  "elevation_ft": 15,
+  "famous_for": "Flying between active Kowloon buildings + Checkerboard Hill 47° turn!",
+  "has_real_geo": false,
+  "iata": "HKG*",
+  "icao": "VHHX",
+  "landmarks": [
+    {
+      "center": [
+        400.0,
+        950.0
+      ],
+      "kind": "WaterBay",
+      "size": [
+        5400.0,
+        1.0,
+        4200.0
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "center": [
+        -1100.0,
+        -1080.0
+      ],
+      "kind": "KowloonActiveApartments",
+      "size": [
+        1200.0,
+        125.0,
+        950.0
+      ],
+      "yaw_deg": 45.0
+    },
+    {
+      "center": [
+        600.0,
+        2500.0
+      ],
+      "kind": "CitySkyline",
+      "size": [
+        1600.0,
+        290.0,
+        950.0
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "center": [
+        -1550.0,
+        -680.0
+      ],
+      "kind": "CheckerboardHill",
+      "size": [
+        260.0,
+        98.0,
+        240.0
+      ],
+      "yaw_deg": 47.0
+    },
+    {
+      "center": [
+        -600.0,
+        950.0
+      ],
+      "kind": "HarborShips",
+      "size": [
+        420.0,
+        22.0,
+        420.0
+      ],
+      "yaw_deg": 0.0
+    }
+  ],
+  "latitude_deg": 22.3169002532959,
+  "name": "Hong Kong Kai Tak International",
+  "region": "ChinaHK",
+  "runways": [
+    {
+      "center": [
+        220.0,
+        260.0
+      ],
+      "curved_approach": true,
+      "designator_a": "13",
+      "designator_b": "31",
+      "has_ils": false,
+      "heading_deg": 136.0,
+      "length_m": 3390.0,
+      "name": "13/31",
+      "node_a": "RW13_A",
+      "node_b": "RW13_B",
+      "simultaneous_pair": null,
+      "steep_approach_deg": 3.0999999046325684,
+      "width_m": 60.0
+    }
+  ],
+  "special_feature": "KowloonBuildingApproach",
+  "taxi_edges": [
+    {
+      "from": "G_1",
+      "taxiway": "A",
+      "to": "TW_A"
+    },
+    {
+      "from": "G_5",
+      "taxiway": "A",
+      "to": "TW_A"
+    },
+    {
+      "from": "R_CARGO",
+      "taxiway": "K",
+      "to": "TW_A"
+    },
+    {
+      "from": "TW_A",
+      "taxiway": "A",
+      "to": "TW_B"
+    },
+    {
+      "from": "TW_A",
+      "taxiway": "A",
+      "to": "RW13_A"
+    },
+    {
+      "from": "TW_B",
+      "taxiway": "B",
+      "to": "RW13_B"
+    },
+    {
+      "from": "RW13_A",
+      "taxiway": "13",
+      "to": "RW13_B"
+    }
+  ],
+  "taxi_nodes": [
+    {
+      "heading_deg": 136.0,
+      "id": "G_1",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -340.0,
+        -340.0
+      ]
+    },
+    {
+      "heading_deg": 136.0,
+      "id": "G_5",
+      "is_cargo": false,
+      "kind": "Gate",
+      "pos": [
+        -140.0,
+        -380.0
+      ]
+    },
+    {
+      "heading_deg": 136.0,
+      "id": "R_CARGO",
+      "is_cargo": true,
+      "kind": "RemoteStand",
+      "pos": [
+        -520.0,
+        -260.0
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "TW_A",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        -220.0,
+        -220.0
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "TW_B",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        180.0,
+        160.0
+      ]
+    },
+    {
+      "heading_deg": 136.0,
+      "id": "RW13_A",
+      "is_cargo": false,
+      "kind": "RunwayEnd",
+      "pos": [
+        -957.0,
+        -960.0
+      ]
+    },
+    {
+      "heading_deg": 316.0,
+      "id": "RW13_B",
+      "is_cargo": false,
+      "kind": "RunwayEnd",
+      "pos": [
+        1397.0,
+        1480.0
+      ]
+    }
+  ],
+  "terminals": [
+    {
+      "center": [
+        -260.0,
+        -450.0
+      ],
+      "color": [
+        0.8600000143051147,
+        0.8500000238418579,
+        0.8199999928474426
+      ],
+      "name": "Kai Tak Passenger Terminal",
+      "size": [
+        320.0,
+        20.0,
+        95.0
+      ],
+      "style": "Concourse",
+      "yaw_deg": 136.0
+    }
+  ],
+  "towers": [
+    {
+      "cab_height_m": 48.0,
+      "cab_radius_m": 10.5,
+      "id": "KTX_MAIN",
+      "is_primary": true,
+      "name": "Kai Tak Control Tower",
+      "pos": [
+        -60.0,
+        0.0,
+        -360.0
+      ]
+    }
+  ],
+  "unlock_cost": 1500
+}

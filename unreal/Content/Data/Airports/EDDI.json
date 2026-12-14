@@ -1,0 +1,244 @@
+{
+  "city": "Berlin",
+  "country": "Germany",
+  "description": "The famously closed, monumental curved-arc 1930s airfield — now a public park where joggers, cyclists, and kite-flyers wander across the runways while rogue vintage props still try to land!",
+  "difficulty": 2,
+  "elevation_ft": 163,
+  "famous_for": "Abandoned joke airport: curved Tempelhof arc + joggers & kites on the runway!",
+  "has_real_geo": false,
+  "iata": "THF",
+  "icao": "EDDI",
+  "landmarks": [
+    {
+      "center": [
+        0.0,
+        20.0
+      ],
+      "kind": "TempelhofPark",
+      "size": [
+        2100.0,
+        1.0,
+        900.0
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "center": [
+        0.0,
+        1300.0
+      ],
+      "kind": "ResidentialHouses",
+      "size": [
+        2200.0,
+        12.0,
+        800.0
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "center": [
+        0.0,
+        -1550.0
+      ],
+      "kind": "CitySkyline",
+      "size": [
+        2800.0,
+        110.0,
+        1200.0
+      ],
+      "yaw_deg": 0.0
+    }
+  ],
+  "latitude_deg": 52.472999572753906,
+  "name": "Berlin Tempelhof (Tempelhofer Feld)",
+  "region": "Germany",
+  "runways": [
+    {
+      "center": [
+        0.0,
+        -80.0
+      ],
+      "curved_approach": false,
+      "designator_a": "27R",
+      "designator_b": "09L",
+      "has_ils": false,
+      "heading_deg": 272.0,
+      "length_m": 2094.0,
+      "name": "27R/09L",
+      "node_a": "RW27R_A",
+      "node_b": "RW27R_B",
+      "simultaneous_pair": null,
+      "steep_approach_deg": 3.0,
+      "width_m": 43.0
+    },
+    {
+      "center": [
+        0.0,
+        120.0
+      ],
+      "curved_approach": false,
+      "designator_a": "27L",
+      "designator_b": "09R",
+      "has_ils": false,
+      "heading_deg": 272.0,
+      "length_m": 1840.0,
+      "name": "27L/09R",
+      "node_a": "RW27L_A",
+      "node_b": "RW27L_B",
+      "simultaneous_pair": null,
+      "steep_approach_deg": 3.0,
+      "width_m": 43.0
+    }
+  ],
+  "special_feature": "AbandonedParkRunway",
+  "taxi_edges": [
+    {
+      "from": "G_ARC1",
+      "taxiway": "A",
+      "to": "TW_APRON"
+    },
+    {
+      "from": "G_ARC2",
+      "taxiway": "A",
+      "to": "TW_APRON"
+    },
+    {
+      "from": "TW_APRON",
+      "taxiway": "A",
+      "to": "RW27R_A"
+    },
+    {
+      "from": "TW_APRON",
+      "taxiway": "A",
+      "to": "RW27R_B"
+    },
+    {
+      "from": "RW27R_A",
+      "taxiway": "E",
+      "to": "RW27L_A"
+    },
+    {
+      "from": "RW27R_B",
+      "taxiway": "W",
+      "to": "RW27L_B"
+    },
+    {
+      "from": "RW27R_A",
+      "taxiway": "27R",
+      "to": "RW27R_B"
+    },
+    {
+      "from": "RW27L_A",
+      "taxiway": "27L",
+      "to": "RW27L_B"
+    }
+  ],
+  "taxi_nodes": [
+    {
+      "heading_deg": 182.0,
+      "id": "G_ARC1",
+      "is_cargo": false,
+      "kind": "RemoteStand",
+      "pos": [
+        -140.0,
+        -270.0
+      ]
+    },
+    {
+      "heading_deg": 182.0,
+      "id": "G_ARC2",
+      "is_cargo": false,
+      "kind": "RemoteStand",
+      "pos": [
+        140.0,
+        -270.0
+      ]
+    },
+    {
+      "heading_deg": 0.0,
+      "id": "TW_APRON",
+      "is_cargo": false,
+      "kind": "Taxi",
+      "pos": [
+        0.0,
+        -200.0
+      ]
+    },
+    {
+      "heading_deg": 272.0,
+      "id": "RW27R_A",
+      "is_cargo": false,
+      "kind": "RunwayEnd",
+      "pos": [
+        1046.0,
+        -117.0
+      ]
+    },
+    {
+      "heading_deg": 92.0,
+      "id": "RW27R_B",
+      "is_cargo": false,
+      "kind": "RunwayEnd",
+      "pos": [
+        -1046.0,
+        -43.0
+      ]
+    },
+    {
+      "heading_deg": 272.0,
+      "id": "RW27L_A",
+      "is_cargo": false,
+      "kind": "RunwayEnd",
+      "pos": [
+        919.0,
+        88.0
+      ]
+    },
+    {
+      "heading_deg": 92.0,
+      "id": "RW27L_B",
+      "is_cargo": false,
+      "kind": "RunwayEnd",
+      "pos": [
+        -919.0,
+        152.0
+      ]
+    }
+  ],
+  "terminals": [
+    {
+      "center": [
+        0.0,
+        -340.0
+      ],
+      "color": [
+        0.7599999904632568,
+        0.7400000095367432,
+        0.6899999976158142
+      ],
+      "name": "Tempelhof Monumental Arc",
+      "size": [
+        560.0,
+        26.0,
+        95.0
+      ],
+      "style": "TempelhofArc",
+      "yaw_deg": 0.0
+    }
+  ],
+  "towers": [
+    {
+      "cab_height_m": 42.0,
+      "cab_radius_m": 9.5,
+      "id": "THF_MAIN",
+      "is_primary": true,
+      "name": "Tempelhof Heritage Tower",
+      "pos": [
+        -220.0,
+        0.0,
+        -310.0
+      ]
+    }
+  ],
+  "unlock_cost": 500
+}

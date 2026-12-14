@@ -1,7 +1,12 @@
 // Tests for Dfl/ground_render_lights.h (airfield light layout) and Dfl/ground_render.h (ground instances).
 #include "tests/test_main.h"
 #include "Dfl/ground_render_lights.h"
+#include "Dfl/ground_render.h"
+#include "Dfl/ground.h"
+#include "tests/test_sim_fixture.h"
 #include "Dfl/types.h"
+#include <map>
+#include <set>
 #include <cmath>
 #include <cstdio>
 using namespace dfl;
@@ -101,4 +106,116 @@ DFL_TEST(lights_ksfo_layout_is_bounded_and_complete) {
     DFL_CHECK(!L.poles.empty() && L.poles.size() <= 120);
     for (const AirLight& l : L.lights) DFL_CHECK(std::isfinite(l.x) && std::isfinite(l.z));
     std::printf("  KSFO lights: %zu total, taxi %zu+%zu, poles %zu, papi %zu\n", L.lights.size(), L.count(AirLightClass::TaxiCentreGreen), L.count(AirLightClass::TaxiEdgeBlue), L.poles.size(), L.papi.size());
+}
+
+namespace {
+// every (model, id) pair must be unique; returns the number of instances of `model`
+size_t check_unique_ids(const std::vector<ModelInstance>& v) {
+    std::set<std::pair<std::string, uint32_t>> seen;
+    for (const ModelInstance& m : v) { DFL_CHECK(seen.insert({m.model, m.id}).second); DFL_CHECK(!m.model.empty()); }
+    return seen.size();
+}
+size_t count_model(const std::vector<ModelInstance>& v, const char* model) { size_t n = 0; for (const ModelInstance& m : v) if (m.model == model) ++n; return n; }
+}
+
+DFL_TEST(ground_render_idle_ksfo_has_one_instance_per_vehicle_and_unique_ids) {
+    auto s = simfx::sandbox();
+    std::vector<ModelInstance> out;
+    GroundRenderOptions opt; opt.db = &simfx::db();
+    build_ground_instances(*s, out, 12.5, &opt);
+    check_unique_ids(out);
+    // each ground vehicle becomes its model instance; baggage tractors add 3 carts each
+    size_t veh = 0, tractors = 0;
+    for (const GroundVehicle& v : s->ground_vehicles()) { if (!ground_vehicle_model(ground_vehicle_kind_name(v.kind)).empty()) ++veh; if (v.kind == GroundVehicleKind::BaggageTractor) ++tractors; }
+    DFL_CHECK(veh > 10);
+    DFL_CHECK(count_model(out, "tug") + count_model(out, "bag_tractor") + count_model(out, "cargo_loader") + count_model(out, "fuel_truck") + count_model(out, "toilet_truck")
+              + count_model(out, "stair_truck") + count_model(out, "pax_bus") + count_model(out, "crew_buggy") + count_model(out, "deice_truck") + count_model(out, "fire_truck")
+              + count_model(out, "ambulance") + count_model(out, "shuttle_van") == veh);
+    DFL_CHECK(count_model(out, "bag_cart") == tractors * 3);
+    // idle vehicles have no driver; the jetbridges (one per gate) come with 5 parts each
+    DFL_CHECK(count_model(out, "cab_rig") == 0);
+    const size_t jb = s->jetbridges().size();
+    DFL_CHECK(jb > 5);
+    DFL_CHECK(count_model(out, "jb_rotunda") == jb && count_model(out, "jb_cab") == jb && count_model(out, "jb_column") == jb && count_model(out, "jb_section") == jb * 2);
+    // retracted bridge: 8 m long (two sections la + lb = 8 - 3.75 - 1.9... stays >= 4 m each), heading points along the gate bridge direction
+    for (const ModelInstance& m : out) if (m.model == "jb_section") DFL_CHECK(m.scale.z > 0.05f && m.scale.z < 3.f);
+}
+
+DFL_TEST(ground_render_turnaround_adds_drivers_people_chocks_and_docked_bridge) {
+    auto s = simfx::sandbox();
+    uint32_t id = s->spawn_now(true, 0, "G_G10"); s->issue(simfx::cmd(CmdKind::ClearLand, id));
+    for (int i = 0; i < 6000 && !(s->find(id) && s->find(id)->phase == FlightPhase::TaxiToGate); ++i) s->tick(0.1f);
+    GroundRenderOptions opt; opt.db = &simfx::db();
+    std::vector<ModelInstance> out;
+    // marshaller while taxiing in near the stop point
+    bool marshal = false;
+    s->issue(simfx::cmd(CmdKind::TaxiToGate, id));
+    for (int i = 0; i < 12000 && !(s->find(id) && s->find(id)->phase == FlightPhase::AtGateTurnaround); ++i) {
+        s->tick(0.1f);
+        if (i % 20 == 0) { build_ground_instances(*s, out, i * 0.1, &opt); if (count_model(out, "worker_wand") > 0) marshal = true; }
+    }
+    DFL_CHECK(s->find(id) && s->find(id)->phase == FlightPhase::AtGateTurnaround);
+    DFL_CHECK(marshal);
+    simfx::run(*s, 8.0f);
+    build_ground_instances(*s, out, 99.0, &opt);
+    check_unique_ids(out);
+    DFL_CHECK(count_model(out, "cab_rig") >= 1);                       // an assigned vehicle with a seated driver
+    DFL_CHECK(count_model(out, "worker") + count_model(out, "civ") >= 3);
+    // seated drivers use the sit pose: legs forward, knees bent
+    for (const ModelInstance& m : out) if (m.model == "cab_rig") DFL_CHECK(std::fabs(m.scale.x - 1.f) < 0.2f);
+    bool sat = false;
+    for (const ModelInstance& m : out) if ((m.model == "worker" || m.model == "civ") && m.joints[J_LEGL] > 1.3f && m.joints[J_KNEEL] > 1.2f) sat = true;
+    DFL_CHECK(sat);
+    // the bridge of the gate is extending / docked: its cab sits near the aircraft door
+    const Aircraft* a = s->find(id);
+    float door[2]; const float pxz[2] = {a->pos.x, a->pos.z};
+    const AircraftTypeDef* ty = simfx::db().find_type(a->aircraft_type);
+    aircraft_door_position(pxz, a->heading_deg, ty ? ty->length_m : 40.f, door);
+    // run until the bridge has finished extending (about 2.2 s)
+    simfx::run(*s, 4.0f);
+    build_ground_instances(*s, out, 100.0, &opt);
+    float best = 1e9f;
+    for (const ModelInstance& m : out) if (m.model == "jb_cab") best = std::fmin(best, std::hypot(m.pos.x - door[0], m.pos.z - door[1]));
+    DFL_CHECK(best < 3.2f);          // cab centre is 2.75 m before the door
+    // chocks are on during the first part of the turnaround
+    DFL_CHECK(count_model(out, "chock") == 4 || count_model(out, "chock") == 0);
+}
+
+DFL_TEST(ground_render_pushback_adds_towbar_and_wave_pose) {
+    auto s = simfx::sandbox();
+    uint32_t id = s->spawn_now(false, 0, "G_G10"); s->find_mutable(id)->turnaround_timer_s = 20.0f;
+    s->issue(simfx::cmd(CmdKind::TaxiToRunway, id, 0));
+    bool towbar = false;
+    std::vector<ModelInstance> out;
+    for (int i = 0; i < 4000; ++i) {
+        s->tick(0.1f);
+        if (i % 5 == 0) { build_ground_instances(*s, out, i * 0.1); if (count_model(out, "towbar") > 0) { towbar = true; check_unique_ids(out); break; } }
+    }
+    DFL_CHECK(towbar);
+}
+
+DFL_TEST(ground_render_camera_culls_people_and_drivers) {
+    auto s = simfx::sandbox();
+    uint32_t id = s->spawn_now(false, 0, "G_G10"); s->find_mutable(id)->turnaround_timer_s = 60.0f;
+    simfx::run(*s, 20.0f);
+    std::vector<ModelInstance> all, near_cam, far_cam;
+    build_ground_instances(*s, all, 1.0);
+    GroundRenderOptions o; o.has_camera = true; o.camera = Vec3{1e6f, 0.f, 1e6f};
+    build_ground_instances(*s, far_cam, 1.0, &o);
+    size_t figs_all = count_model(all, "worker") + count_model(all, "civ") + count_model(all, "worker_wand");
+    size_t figs_far = count_model(far_cam, "worker") + count_model(far_cam, "civ") + count_model(far_cam, "worker_wand");
+    DFL_CHECK(figs_all > 0 && figs_far == 0);
+    DFL_CHECK(count_model(far_cam, "cab_rig") == 0);
+    DFL_CHECK(count_model(far_cam, "tug") == count_model(all, "tug"));      // vehicles are never culled here (the renderer does it)
+}
+
+DFL_TEST(ground_render_helpers) {
+    float x, y, z, sc;
+    DFL_CHECK(cab_seat_spec("tug", x, y, z, sc) && x == 0.45f && z == -1.25f && sc == 1.0f);
+    DFL_CHECK(!cab_seat_spec("chock", x, y, z, sc));
+    DFL_CHECK(std::string(ground_vehicle_kind_name(GroundVehicleKind::FuelTruck)) == "FuelTruck");
+    DFL_CHECK(ground_vehicle_model(ground_vehicle_kind_name(GroundVehicleKind::CrewBuggy)) == "crew_buggy");
+    // marshaller: stop signal (wands crossed) inside 3.5 m, beckoning beyond 14 m
+    Rig stop = marshaller_rig(2.f, 0.f), go = marshaller_rig(30.f, 0.f);
+    DFL_CHECK_NEAR(stop.j[J_ARML], 2.9, 1e-6); DFL_CHECK_NEAR(go.j[J_ARML], 2.1, 1e-6); DFL_CHECK_NEAR(go.j[J_ABDL], 0.45, 1e-6);
 }

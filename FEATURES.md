@@ -4,7 +4,7 @@ Source of truth for porting the Rust game (wgpu 30 + winit + egui 0.38, repo `re
 Every statement here was read from code (`file:line` references are to the revision that introduced this file) or from work performed in the session that produced it. Where something is half-built the missing half is named.
 
 
-> **Document state:** work in progress, committed in batches. Every feature in the status table has a row; the long-form section for each is under *Feature sections* (a row with no section yet is still `DETAIL PENDING`). `## Changelog` at the bottom records every addition/change.
+> **Document state:** complete first pass — every status-table row has a long-form section; cross-cutting specs (§A), asset pipeline (§B), known problems and port notes follow the feature sections. Keep it current: every feature change must update its section, the table row and add a `## Changelog` line in the same commit.
 
 Status vocabulary: `SHIPPED` (code exists, works as far as it was verified), `WIP` (code exists, incomplete — missing part named), `IN-PROGRESS-UNCOMMITTED` (being written right now, not in git), `PLANNED` (not started), `CUT` (dropped/abandoned).
 As of the commit that created this file the working tree had **no uncommitted changes**; every feature below that is "being built" is already in git and is marked `WIP` with the missing half stated.
@@ -103,7 +103,7 @@ As of the commit that created this file the working tree had **no uncommitted ch
 ### F-WORLD-05 Ambient road traffic, boats, surroundings
 - **Status:** SHIPPED (two systems: sim `AmbientTraffic` for landmark-driven entities and a renderer-side road-traffic loop).
 - **Behaviour (sim side, `environment.rs:36-95`):** per airport landmark: `Highway` → 14 cars (colours: red, white, blue, yellow, dark grey), alternating directions, speed `(24 + (i%4)*4) m/s`, looped along the landmark's length (`track_len = len*0.46`), lane shift ±6 m; `HarborShips` → 4 ships (heading `65+25i`°, 6.5 m/s, loop length 750 m); `MaglevTrack` (Shanghai) → 1 train at 118 m/s (~425 km/h), height 8.5 m, loop 1350 m. Entities wrap when `|track_offset| > track_len`.
-- **Renderer side:** ~260 cars/vans/buses/taxis drive looped OSM road centrelines (time-based wrap-around; not simulated, no collision, follow bridge deck heights). *DETAIL PENDING: exact constants live in `src/render/scene.rs` road-traffic function.*
+- **Renderer side:** ~260 cars/vans/buses/taxis drive looped OSM road centrelines (time-based wrap-around; not simulated, no collision, follow bridge deck heights). Constants (`scene.rs::push_road_traffic`): global budget **260** vehicles; per road `n = clamp(total_len / (major ? 38 : 70) m, 1, major ? 14 : 6)`; alternate directions by index; speed major `9 + (h%700)/100` m/s (9–16), minor `4.5 + (h%350)/100` m/s; position `s = (off + dir·speed·t) mod length`, `off` hashed; lane offset `road_width·0.25` to the driving side (**left-hand traffic for ICAO prefixes EG, VI, VA, VH**); model kinds from `[car_sedan, car_suv, car_hatch, car_sedan, car_taxi, van_delivery, car_suv, truck_box, car_hatch, bus_city]` (taxi yellow, bus blue, others from a 10-colour paint table), heave `|sin(7t+h)|·0.012` m; headlights/taillights within 420 m of the camera and a driver figure within 95 m.
 - **Assets:** `car_hatch/car_sedan/car_suv/car_taxi/bus_city/airport_shuttle_coach.glb`.
 - **Depends on:** F-WORLD-02.
 
@@ -797,6 +797,101 @@ Keyboard events are ignored while an egui text field wants focus (`egui_wants_ke
 ## §A8 Performance targets
 **There are no numeric performance budgets or measured frame times in the repository** — the game was only ever run on a software Vulkan device (llvmpipe-class) in the build container, so real-GPU performance is *unmeasured*. Limits that exist in code: instance buffer 65 536 (desktop) ; shadow map 4096²; 4× MSAA; 16× anisotropy; plane/vehicle texture memory ≈229 MB; `MAX_ACTIVE` captions 6; 8 ambience emitters; spawn cap via `traffic_mult` (F-STORY-02); LOD switch 520 m. Sensible UE5 targets to adopt (not derived from the Rust build): 60 fps at 1440p on a mid-range GPU with Lumen+VSM at "high", 30 fps floor in the busiest KSFO night/rain scene.
 
+---
+
+# Asset pipeline
+
+## §B0 `assets/` overview (sizes as of this commit)
+| Folder | Size | Contents | Producer | Consumer |
+|---|---|---|---|---|
+| `assets/models/` | 120 MB, 103 files | 102 `.glb` + `models.json` (89 entries) | `tools/make_models.py` & friends (F-TOOLS-02) | `render/models.rs` |
+| `assets/textures/` | 18 MB | `L0,L1,L2,L9` × `_albedo.png` + `_pbr.png` (1024² RGBA8) + `LICENSE.txt` (CC0 Poly Haven) | `tools/bake_textures.py` | `render/textures.rs::apply_photo_layers` (layers 0,1,2,9) |
+| `assets/globe/` | 2.9 MB | `day.jpg` 4096×2048 RGB, `night.jpg` 4096×2048 RGB, `topo.png` 2048×1024 8-bit gray, `water.png` 1600×800 RGB, `LICENSE.txt` (NASA Visible Earth, public domain, via three-globe) | downloaded once | `render/globe.rs` |
+| `assets/audio/` | 76 MB | 8 × (`<voice>.bank` + `<voice>.json`), `voices.json`, `README.md` | `tools/voice/*` | `audio/bank.rs` |
+| `assets/real/` | 115 MB | for 26 airports: `<ICAO>.geo`, `<ICAO>_lc.png`, `<ICAO>_dem.png` (78 files) | `tools/bake_airport.py` | `data/real/geo.rs`, `render/geomesh.rs` |
+Asset root lookup: `$DFL_ASSETS`, `<exe dir>/assets`, `./assets`; audio additionally `DFL_AUDIO_DIR`, parents of the exe, `CARGO_MANIFEST_DIR/assets/audio`. Missing optional assets degrade gracefully (no banks → silent, no photo layers → procedural, no `.geo` → hand-authored `AirportDef` only; EDDI and VHHX have no baked data).
+
+## §B1 Baked airport data (`assets/real`)
+- **`<ICAO>.geo`** (little-endian): bytes `"DFLG"`; `u32 version = 1`; then three blocks. **Polygons:** `u32 count`, each `u8 kind, f32 height, u32 n, n×(f32 x, f32 z)`; kinds `0 apron, 1 terminal, 2 building, 3 hangar, 4 parking`; `height` = roof height m (0 for flat). **Lines:** `u32 count`, each `u8 kindbyte, f32 width, u32 n, n×(f32 x, f32 z)`; `kind = kindbyte & 0x0F` (0 taxiway, 1 taxilane, 2 major road, 3 minor road, 4 rail, 5 jetbridge, 6 service road, 7 runway), `level = kindbyte >> 4` (0 at grade, 1–3 bridge/flyover layer). **Points:** `u32 count`, each `u8 kind, f32 x, f32 z, f32 heading_deg`; kinds `0 hold-short, 1 windsock, 2 PAPI, 3 tree, 4 lamp` and `5 gate/stand` (written by the baker as `PT_GATE`; **the Rust reader's constant list stops at 4** — gate points are consumed by the generated `AirportDef`, not by `GeoData`). Coordinates: metres in the ARP frame (§A1). KSFO.geo = 4.0 MB.
+- **`<ICAO>_lc.png`:** RGBA8, square, **4096²**, covering `±6000 m` (`LC_HALF_EXTENT_M`) centred on the ARP; **R forest, G water, B built-up, A farmland** (0–255 coverage). Pixel lookup (`geomesh.rs::lc_at`): `col = (x+6000)/12000·4096`, `row = (z+6000)/12000·4096` — row 0 = north edge (z = −6000), column 0 = west edge; the shader uses the same mapping with `geo_params.x` as half extent (0 = no data).
+- **`<ICAO>_dem.png`:** 16-bit grayscale (`I;16`), **1024²** covering **36 000 m** (`DEM_SIZE_M`) square centred on the ARP; `height_m = v/40 − 200` (i.e. `v = (h+200)·40`, 0.025 m resolution, range −200…+1 438 m), source AWS Terrarium (SRTM/ASTER/NED). Heights are absolute (above sea level); the sim subtracts the field elevation.
+- **Generated Rust** `src/data/real/<icao>.rs`: the `AirportDef` (runways, taxi nodes/edges, gates, towers, terminals, display metadata merged from `tools/meta/<ICAO>.json`). Port: export these as DataAssets/JSON.
+
+## §B2 GLB models (`assets/models`)
+- **Frame/units:** metres, +Y up, glTF right-handed; nose/front toward **−Z**, origin on the ground at mid-length (aircraft: x/z centre of length). Tower parts are authored in cab-local coordinates for reference radius **R0 = 9 m** (floor-centre origin, runway side −Z) and drawn with scale `(s,1,s)`, `s = r/R0`; console bays in bay-local coords (origin on the floor at the bay arc centre, radius `0.84·R0`, window side −Z, operator +Z, drawn with yaw = bay bearing). SFO landmark tiles: wall tiles `+X` along the wall, `+Z` out of the building, origin at tile centre/base; roof sections `+X` across the span, `+Z` along the building, origin at eave level; ridge/step tiles run along X. Jetbridge parts: tunnel axis Z, **−Z toward the aircraft**, origin at part centre (column: at its top).
+- **Material names carry meaning** (`MATS` in `make_models.py`: name → rgba, roughness, metallic, emissive): `livery_body|livery_tail|livery_trim` (tinted by airline colours and fuselage atlas layers 11–15), `<name>|gear` (part belongs to landing gear, hidden when retracted — also a node-name suffix), `glass`, `tyre`, `wing`, `nacelle`, `engine_dark/metal`, `belly`, `prop`, vehicle `paint_*` (yellow/white/blue/red/orange/green/grey, and `paint_car_*` which the game may tint), `steel`, `dark_plastic`, `belt_rubber`, emissive lights `beacon_amber`, `light_white|red|green`, crew materials `skin`, `hivis`, `trousers`, suitcase_a/b/c, etc.
+- **Animation is encoded in node names** (no glTF animations, no skeletons): `g:<channel>,k,px,py,pz,ax,ay,az` — `channel ∈ {gear, gdoor, flap, slat, roll, pitch, yaw, spoiler, spin}` for aircraft or a crew joint `{legl, legr, kneel, kneer, arml, armr, elbl, elbr, abdl, abdr, head, torso, steer}`; `k` = scale from the engine's channel value to radians (sign baked in), `(px,py,pz)` pivot, `(ax,ay,az)` axis; **chains** are joined with `+` (outermost first) so a forearm inherits the upper-arm rotation. Engine drives them from the pose structure (F-AIR-07; worker joint angles from the crew rig, F-GROUND-03). Sign conventions for figures: faces −Z, +X is the figure's right; `legl/legr` hip + = leg swings forward; `kneel/kneer` + = knee flexes (shin goes back); `arml/armr` shoulder + = arm swings forward.
+- **`models.json`** (keyed by model name): aircraft `{tip[3] (right wingtip), engines[[x,y,z]…], nose[3], tail[3], height, axis (fuselage axis height), len, span, fus_w, win_y, doors[4] (fractions along the fuselage), wing_t, cargo(bool), beacon_top[3], beacon_bottom[3]}`; vehicles/props carry their own anchors. Light anchors (`light_*`, `beacon_*`) are *mesh nodes*, not json.
+- **Embedded PBR:** each GLB carries tile-family textures (families `alu_panel` 2.4 m repeat, `steel_rust` 0.8, `rubber` 0.5, `paint_veh` 1.2, `paint_air` 3.2, `tyre` (UV-mapped), each 512²; base colour sRGB = **modulation** map, mean ≈0.9–1.0, multiplied by `baseColorFactor`; metallic-roughness image **G = roughness/0.8**, **B = metallic multiplier**; tangent-space normal map +x = u, +y = v) and, for aircraft, one **2048×1024 fuselage atlas** per type (u along fuselage, v around). Renderer ids: tile families `0..31`, fuselage layers `≥ FUS_BASE = 32` (`ModelMeta`/`Part.mtex`, `mtile` metres per repeat; 0 = mesh UVs).
+- **Model list (names):** aircraft `A320 A350 A380 B737 B747F B777 B787 C172 E190 MD11F`; vehicles `airport_shuttle_coach ambulance bag_cart bag_tractor bus_city cab_rig car_hatch car_sedan car_suv car_taxi cargo_loader catering_box catering_truck chock civ crew_buggy deice_truck fire_truck fuel_truck gpu_cart hose_end loader_belt pax_bus shuttle_van stair_truck suitcase toilet_truck towbar trolley truck_box tug van_delivery water_truck`; people `person worker worker_wand`; jetbridge `jb_cab jb_column jb_rotunda jb_section`; tower `tower_bay tower_bay_wing tower_bench tower_binoculars tower_chair tower_coffee tower_controller tower_core tower_elev_door tower_floor tower_island tower_lbl_{clearance,fdm,ground,local,supv,tower} tower_lightgun tower_mon2 tower_pillar tower_plant tower_pod tower_podium tower_printer tower_rack tower_shell tower_supdesk`; SFO `sfo_canopy sfo_column sfo_cw_{20,22,25,40} sfo_fins sfo_it_gable sfo_it_roof sfo_ltr_{A,C,E,F,I,L,N,O,R,S,T} sfo_ridge sfo_step sfo_tower_shaft sfo_vault sfo_vault_gable`.
+- **Detail parts** (`Part.detail`): tiny surface features (panel-line ribbons, seals, soot decals) dropped beyond a few hundred metres; LOD copy via clustering (F-GFX-06).
+
+## §B3 Photo textures (`assets/textures`)
+`L<n>_albedo.png` (sRGB RGBA) and `L<n>_pbr.png` (R,G = tangent normal xy, B = roughness, A = AO — as the procedural layers) for layers 0 (runway asphalt), 1 (grass/ground), 2 (concrete), 9 (roof shingles), 1024² each, replace procedural layers at load (albedo luminance-matched). Procedural layer list: F-GFX-05.
+
+## §B4 Voice banks
+Format and pipeline: F-AUDIO-03 / F-AUDIO-06 (raw mono s16le 16 kHz `.bank` + JSON index of `[offset_samples, length_samples]`).
+
+## §B5 Globe
+`day.jpg`/`night.jpg` equirectangular (lon −180…180 left→right, lat 90…−90 top→bottom), `topo.png` bump (2048×1024), `water.png` ocean mask (1600×800) — sampled in `globe.wgsl`.
+
+---
+
+# Known problems (do NOT port these; fix or redesign)
+
+Everything below was observed in code or in screenshots/tests during development; items marked *(unverified)* were reported but not re-checked.
+
+**Gameplay / rules**
+1. `Difficulty::ground_conflicts()`, `impatience()`, `penalty_mult()` are read only by UI text (`desktop_ui/theme.rs:507-509`); the simulation uses fixed constants. The difficulty panel therefore promises penalties/conflicts it does not apply.
+2. `SaveSnapshot` has no difficulty field (stored in `settings.cfg`); loading a save does not restore the difficulty it was played at.
+3. Aircraft-emergency disasters (`remaining_s = 36`) never expire by timer, only on resolution; a lingering one blocks further periodic disasters. Microburst is only triggerable from the ATIS-tab cheat button, never random. FOD (dropped bag) is only a visual suitcase; the sim ignores it.
+4. Debug/cheat controls (local-hour slider, weather buttons, disaster buttons) live in the shipping ATIS tab.
+5. Tutorial steps are informational; text may describe superseded controls. `music` volume slider exists but there is no music.
+6. The walk map, interiors, camera network and landmarks exist for **KSFO only**; other airports have a tower and apron but no walkable terminal. EDDI and VHHX have no baked real data.
+7. The sim keeps running during cutscenes, so live traffic is not synchronised with scripted cutscene props.
+
+**Input / UX**
+8. Mouse look is LMB-drag (0.18°/px), no pointer lock; no gamepad; no rebinding.
+9. Some interaction-prompt strings carry a legacy "Yosemite " prefix from the web UI; `hud.rs:246` strips it at draw time (data should be fixed, not the renderer).
+
+**Rendering**
+10. Weather is decoded in `shader.wgsl::wx()` from fog density and a "wet" scalar (magic thresholds `4.8e-4`, `3.5e-4`, `8e-4`, wet 0.2/0.6/0.85) instead of explicit uniforms; adding a weather requires touching both Rust and WGSL.
+11. CCTV rain-on-lens uniform (`cctv2.y`) is always 0. Ramp CCTV cameras look weak; runway-camera skies are washed out; aircraft-mounted CCTV needs traffic to show anything; channel thumbnails are placeholders.
+12. Passengers/people render as dark silhouettes at night; crew and people are untextured; terminal floors/signage lack material modes; interior doorways show a lit panel; floor slivers near stairs; no escalators, restrooms, BART/AirTrain interiors; aircraft may intersect gate pavilions.
+13. Clouds: streak artifacts at some sun angles, flat overcast; water glitter is sparkly; grass has no geometric blades; far trees/vegetation are built inside the renderer and not visible to the camera planner.
+14. Buggy GLB geometry reaches the eye position; the driver figure is unconfirmed. Jet-blast/cutscene trail ribbons look like sticks. Ending formation is procedural primitives, not real aircraft.
+15. Cutscene cameras can still end next to trees; the entry shot ≈14.8 s sits under the canopy; head-on flypast is flat.
+16. wasm32 check fails (`src/tutorial.rs`, `src/data/real/geo.rs`); the web build is CUT.
+17. ≈229 MB of aircraft texture VRAM; no streaming; one 4096² shadow map covers the whole airfield.
+
+**Audio**
+18. Audio was never heard on a real device by the developer; voice ASR accuracy on banks is 63–84 %; spatialisation of LOCAL voices is computed once when the line starts (moving speakers are not tracked); radio is never distance-attenuated/panned by design.
+
+**Data / process**
+19. KSFO CCTV camera count is 25 by construction (one sub-agent counted 24 — *unverified* which is right). Walk-map statistics (144 rooms, 3 760 walls, 415 doors, 4 740 boxes, 80 stairs, 100 entries) came from an agent report and were not re-counted.
+20. `ROADMAP.md` is out of date relative to the code.
+21. Real-GPU frame time has never been measured (see §A8).
+22. The repository could not be made private from the session (proxy 403) — the owner must do it manually.
+
+---
+
+# Port notes (Unreal Engine 5)
+
+1. **Treat the Rust sim as the specification of gameplay, not of rendering.** Everything under `src/sim`, `src/state`, `src/data` is engine-independent logic with unit tests (95 passing, 4 ignored at the last full run): port it to C++ (or a deterministic UE subsystem) and port the tests as automation tests with the golden values in each feature's *Acceptance* list.
+2. **Units/axes:** UE is Z-up, left-handed, centimetres, +X forward. Keep the sim in metres with x east / z south / y up and convert once at the boundary: `UE = (X = −z_sim·100 [north], Y = x_sim·100 [east], Z = y_sim·100)` — i.e. sim −Z (north) → UE +X; check handedness with the runway heading test (§A1) and the GLB import (nose −Z).
+3. **Rendering:** replace the whole `shader.wgsl`/`post.wgsl` stack with engine features — Sky Atmosphere + Volumetric Clouds (use the §F-GFX-01 coverage/altitude numbers as targets), Exponential Height Fog, Lumen GI/reflections, Virtual Shadow Maps (no 4096² manual map), Water plugin or a Single-Layer-Water ocean with the F-GFX-03 spectrum parameters, Niagara rain/snow (with an explicit "sheltered" volume instead of `camera_sheltered`), Substrate/PBR materials, Nanite for buildings and aircraft, a post-process volume for AgX-like grade/bloom/DOF/auto-exposure (match `AUTO_EXPOSURE_KEY`, golden-hour WB, weather desaturation table). **Do not** port the weather-from-fog-density encoding: use an explicit weather enum driving material parameter collections.
+4. **Weather/time:** drive the sun from the F-WORLD-04 clock (1 h = 45 s) with a DirectionalLight + Sky Atmosphere; the Rust sun path is simplified (northern sky bias, `SUN_AZ=330` for cutscene scoring) — real solar position per airport lat/long is an upgrade.
+5. **Models:** import GLBs with correct scale; convert the `g:` node-name channels into **skeletal animation / control rig** (aircraft: gear, doors, flaps, slats, spoilers, roll/pitch/yaw, spin; crew: 13 joints) — the Rust "Pose + node tag" scheme is a stand-in for skeletons. Rebuild PBR from embedded tiles; replace cluster LOD with Nanite. Livery system → material instances with the F-AIR-08 airline colours and the fuselage atlas layers 11–15 semantics (cheatline, belly, crown, swoosh, tail emblem).
+6. **People/animation:** use skeletal meshes with proper locomotion (idle/walk/run/crouch/sit/carry) and IK; replace the procedural joint-angle walk cycles (F-GROUND-03) and the silhouette passengers; add real passenger flows in terminals (F-CCTV-04 depends on this).
+7. **Navigation:** replace `walk.rs` (boxes/doors/stairs/surfaces for KSFO) with NavMesh + Character Movement; keep the *rules* (speed caps 1.6 m/s walk / sprint / crouch numbers in F-PLAYER-05, stamina, surface tags for foley, shelter flag, door kinds `jetbridge/curb/inner`, jet-blast zones). Taxi routing stays graph-based (F-AIR-04) because it is gameplay logic, not navigation. Buggies: Chaos Vehicles with the speed caps from F-PLAYER-07.
+8. **Audio:** replace the hand-rolled rodio mixer with MetaSounds + Audio Modulation + attenuation/occlusion; keep the *voice stack design*: per-role voice assignment by stable hash (F-AUDIO-03), phrase-level stitching from the 8 banks (or swap to real TTS/recorded lines), the radio FX chain (band-pass/comp/sat/squelch/dropouts with signal quality + distance) as a DSP chain, half-duplex queue with chain rule (F-AUDIO-01), and the caption feedback loop (real clip duration → caption lifetime). Make LOCAL voices real 3-D emitters that track their speaker; use submix reverb for cab/PA; replace procedural jet/vehicle/wind/rain/foley with recorded loops/one-shots driven by the same parameters (thrust by phase table, Doppler clamp 0.8–1.25, surface-tagged footsteps).
+9. **UI:** rebuild in UMG/CommonUI or Slate; the egui layout numbers in F-UI-* are the starting point. The radar is a 2-D canvas (RenderTarget or Slate paint) — keep the cursor-anchored zoom maths (F-UI-04) and the route-builder rules. The ATC computer should become an in-world screen (render target on the cab monitor) in addition to fullscreen zoom.
+10. **Cutscenes:** use Level Sequencer with cameras keyed from the shot tables (F-CINE) or keep the procedural director; reuse the elevator-door timeline, dip-to-black cut rules and 2.39:1 overlay; fix the problems in Known Problems 7/14/15 (pause or sync live traffic, real formation aircraft, camera placement vs foliage).
+11. **Data:** convert `.geo` to World Partition / PCG inputs (roads, buildings, vegetation points); import DEM as a Landscape heightmap (`h = v/40−200`, 36 km, 1024² is low — re-bake higher resolution) and land cover as weight maps/PCG density masks; keep `tools/bake_airport.py` as the source pipeline (add UE-native output, drop generated Rust).
+12. **Performance plan:** the Rust build was never profiled on real GPUs; budget in UE from the start (Nanite/Lumen/VSM, HLOD for 28 airports, World Partition streaming per airport, data layers for KSFO interiors).
+13. **Save:** keep `DFL1:` base64-JSON as an import/export code for cross-version compatibility; add difficulty to the snapshot; versioned schema.
+14. **Scope guard:** KSFO is the focus; other 27 airports can ship with tower + apron + baked terrain only (as in Rust). The CUT web build, the unused music slider and the debug/cheat buttons should not be ported (or must be dev-only).
+
 <!-- SECTIONS-END -->
 
 ## Changelog
@@ -813,3 +908,6 @@ Keyboard events are ignored while an egui text field wants focus (`egui_wants_ke
 2026-12-14  F-GFX-01..10  detail sections written (batch 9)
 2026-12-14  F-TOOLS-01..04  detail sections written (batch 10)
 2026-12-14  CROSS-CUTTING  §A1-A8 coordinate frame, loop, save, difficulty, pacing, cameras, input, performance
+2026-12-14  ASSET-PIPELINE  §B0-B5 written
+2026-12-14  KNOWN-PROBLEMS  section written
+2026-12-14  PORT-NOTES  section written

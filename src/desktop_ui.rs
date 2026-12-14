@@ -113,7 +113,7 @@ impl Default for DesktopUiState {
             cmd_queue: Vec::new(),
             requests: Vec::new(),
             want_computer: false,
-            hud_actions_open: true,
+            hud_actions_open: false,
             quit_requested: false,
             confirm_new_game: false,
             cctv: cctv::CctvUi::default(),

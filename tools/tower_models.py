@@ -18,6 +18,9 @@ MATS.update({
     "carpet_a": ((0.395, 0.41, 0.44, 1), 0.97, 0.0, (0, 0, 0)),
     "carpet_b": ((0.38, 0.395, 0.425, 1), 0.97, 0.0, (0, 0, 0)),
     "carpet_c": ((0.405, 0.415, 0.445, 1), 0.97, 0.0, (0, 0, 0)),
+    "carpet_d": ((0.335, 0.345, 0.385, 1), 0.96, 0.0, (0, 0, 0)),     # slightly cooler / darker tile (batch variation)
+    "carpet_e": ((0.440, 0.438, 0.445, 1), 0.96, 0.0, (0, 0, 0)),     # lighter, warmer tile
+    "carpet_worn": ((0.300, 0.312, 0.345, 1), 0.88, 0.0, (0, 0, 0)),  # trodden-down tile on the main walkways
     "floor_dark": ((0.05, 0.055, 0.06, 1), 0.9, 0.1, (0, 0, 0)),
     "wall_paint": ((0.74, 0.75, 0.74, 1), 0.8, 0.0, (0, 0, 0)),
     "wall_panel": ((0.46, 0.49, 0.53, 1), 0.55, 0.15, (0, 0, 0)),
@@ -200,7 +203,7 @@ def build_floor():
     disc(m, "floor_dark", (0, -0.002, 0), RF + 0.02, seg=72)          # dark base shows through the seams
     ts = 0.6
     g = 0.0045
-    mats = ("carpet_a", "carpet_b", "carpet_c", "carpet_a", "carpet_b")
+    mats = ("carpet_a", "carpet_b", "carpet_c", "carpet_d", "carpet_e", "carpet_a", "carpet_b")
     n = int(RF / ts) + 1
     rng = np.random.RandomState(7)
     for i in range(-n, n):
@@ -209,7 +212,11 @@ def build_floor():
             cs = [(x0, z0), (x1, z0), (x1, z1), (x0, z1)]
             if max(math.hypot(*c) for c in cs) > RF - 0.12:
                 continue
-            mat = mats[(i * 7 + j * 3 + int(rng.randint(0, 5))) % 5] if (i + j) % 2 else mats[(i + j * 5 + int(rng.randint(0, 5))) % 5]
+            mat = mats[(i * 7 + j * 3 + int(rng.randint(0, 7))) % 7] if (i + j) % 2 else mats[(i + j * 5 + int(rng.randint(0, 7))) % 7]
+            # worn walkways: tiles along the aisle from the elevator to the consoles and along the door route are trodden down
+            cxm, czm = (x0 + x1) / 2, (z0 + z1) / 2
+            if abs(cxm) < 0.9 and czm > -6.0 or (0.0 < cxm < 8.0 and abs(czm - 0.27 * cxm) < 0.6 and rng.rand() < 0.8):
+                mat = "carpet_worn"
             m.quad(mat, (x0, 0.004, z0), (x0, 0.004, z1), (x1, 0.004, z1), (x1, 0.004, z0), n=(0, 1, 0))
     # perimeter: dark rubber walkway strip along the glass + alu nosing between carpet and walkway
     annulus(m, "floor_dark", 0.006, RF - 0.30, RF, seg=72)

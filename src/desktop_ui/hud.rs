@@ -217,7 +217,7 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
         if !waiting.is_empty() {
             let worst = waiting.iter().map(|w| w.0.wait_s).fold(0.0_f32, f32::max);
             let col = if worst > 120.0 { RED } else if worst > 45.0 { AMBER } else { CYAN };
-            egui::Area::new(egui::Id::new("hud_attention")).anchor(Align2::LEFT_TOP, vec2(14.0, 232.0)).order(egui::Order::Middle).show(ctx, |ui| {
+            egui::Area::new(egui::Id::new("hud_attention")).anchor(Align2::LEFT_TOP, vec2(14.0, 256.0)).order(egui::Order::Middle).show(ctx, |ui| {
                 let fr = rail_frame(col, 12).show(ui, |ui| {
                     ui.set_width(318.0);
                     ui.horizontal(|ui| {
@@ -235,6 +235,33 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
                         });
                     }
                     ui.label(RichText::new("Open the ATC computer  [Tab]  to answer").size(11.5).color(TEXT_MUTE));
+                });
+                paint_rail(ui, fr.response.rect, col);
+            });
+        }
+
+        // "what do I do now" banner: one plain sentence, always telling the player the single most useful next step
+        if st.tutorial.is_none() && sim.tower.tracking_ac.is_none() && snap.cutscene == CutsceneKind::None {
+            let (msg, col): (String, Color32) = if let Some(dis) = &snap.active_disaster {
+                (format!("EMERGENCY: {dis}. Open the ATC computer and follow the checklist"), RED)
+            } else if let Some((a, s)) = waiting.first() {
+                let col = if a.wait_s > 120.0 { RED } else if a.wait_s > 45.0 { AMBER } else { CYAN };
+                (format!("{} needs you: {}. Open the ATC computer and answer", a.radio_callsign, s.short.to_lowercase()), col)
+            } else if sim.aircraft.is_empty() {
+                ("Quiet for now. Traffic will call in shortly - look around the tower".to_string(), TEXT_DIM)
+            } else {
+                ("Nothing needs you right now. Aircraft are following their instructions".to_string(), GREEN)
+            };
+            egui::Area::new(egui::Id::new("hud_objective")).anchor(Align2::CENTER_TOP, vec2(0.0, 124.0)).order(egui::Order::Middle).interactable(false).show(ctx, |ui| {
+                let fr = rail_frame(col, 12).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        if !waiting.is_empty() || snap.active_disaster.is_some() {
+                            let (r, _) = ui.allocate_exact_size(vec2(40.0, 20.0), egui::Sense::hover());
+                            keycap(ui.painter(), r.center(), "Tab");
+                            ui.add_space(6.0);
+                        }
+                        ui.label(RichText::new(msg).strong().size(14.0).color(Color32::WHITE));
+                    });
                 });
                 paint_rail(ui, fr.response.rect, col);
             });
@@ -310,18 +337,18 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
     egui::Area::new(egui::Id::new("hud_top_right")).anchor(Align2::RIGHT_TOP, vec2(-14.0, 48.0)).order(egui::Order::Middle).show(ctx, |ui| {
         glass_frame().inner_margin(egui::Margin::same(10)).show(ui, |ui| {
             ui.horizontal(|ui| {
-                section_label(ui, "Tower");
+                section_label(ui, "Controls");
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let lbl = if st.hud_actions_open { "Hide" } else { "Show" };
+                    let lbl = if st.hud_actions_open { "Hide extras" } else { "Cab extras" };
                     if ui.add(egui::Button::new(RichText::new(lbl).size(11.5).color(TEXT_DIM)).frame(false)).clicked() {
                         st.hud_actions_open = !st.hud_actions_open;
                     }
                 });
             });
+            ui.label(RichText::new("WASD move   Drag look   E use   Tab ATC   B drone   Balcony: east door").size(11.0).color(TEXT_MUTE));
             if !st.hud_actions_open {
                 return;
             }
-            ui.label(RichText::new("WASD move   Drag look   E use   Tab ATC   B drone   Balcony door: east side").size(11.0).color(TEXT_MUTE));
             ui.add_space(4.0);
             ui.set_width(300.0);
             let items: [(&str, InteractableId); 11] = [

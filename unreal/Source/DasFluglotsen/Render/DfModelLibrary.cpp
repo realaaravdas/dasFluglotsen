@@ -2,6 +2,7 @@
 #include "DasFluglotsen.h"
 #include "Dfl/glb.h"
 #include "Render/DfMaterialFactory.h"
+#include "Look/DfLookMaterials.h"
 #include "Engine/Texture2D.h"
 #include "Misc/Crc.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -215,6 +216,7 @@ void UDfModelLibrary::EnsureBaseMaterial()
 	// (editor builds); the rest are the vertex-colour materials the airport uses (no parameters: every look renders identically).
 	static const TCHAR* Candidates[] =
 	{
+		TEXT("<look>"),
 		TEXT("/Game/Materials/M_DfModel.M_DfModel"),
 		TEXT("<runtime>"),
 		TEXT("/Game/Materials/M_DfVertexColor.M_DfVertexColor"),
@@ -223,11 +225,14 @@ void UDfModelLibrary::EnsureBaseMaterial()
 	};
 	for (int32 i = 0; i < UE_ARRAY_COUNT(Candidates); ++i)
 	{
-		UMaterialInterface* Mat = (i == 1) ? DfMaterialFactory::GetModelMaterial(false) : LoadObject<UMaterialInterface>(nullptr, Candidates[i]);
+		UMaterialInterface* Mat = nullptr;
+		if (i == 0) { Mat = DfLook::GetModelMaterial(); }                       // gfx-materials package (Look/): runtime vertex-colour model material
+		else if (i == 2) { Mat = DfMaterialFactory::GetModelMaterial(false); }
+		else { Mat = LoadObject<UMaterialInterface>(nullptr, Candidates[i]); }
 		if (Mat)
 		{
 			BaseMaterial = Mat;
-			bParamMaterial = (i <= 1);
+			bParamMaterial = (i <= 2);
 			UE_LOG(LogDfl, Log, TEXT("Model material: %s%s"), Candidates[i], bParamMaterial ? TEXT("") : TEXT(" (no parameters: roughness/metal/emissive not available, run Tools/render_setup_materials.py)"));
 			return;
 		}

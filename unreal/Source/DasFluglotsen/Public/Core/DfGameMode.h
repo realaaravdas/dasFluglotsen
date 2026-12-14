@@ -29,6 +29,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dfl")
 	float StartHour = 10.f;
 
+	/** Removes the starter level's sun, sky, sky light, fog and floor so only this game's environment is used. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dfl")
+	bool bClearTemplateLevel = true;
+
 private:
 	FTransform PlayerStart = FTransform::Identity;
 };

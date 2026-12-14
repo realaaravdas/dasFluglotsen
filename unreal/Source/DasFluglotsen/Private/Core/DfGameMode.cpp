@@ -2,6 +2,11 @@
 #include "DasFluglotsen.h"
 #include "Core/DfFlyPawn.h"
 #include "Data/DfDatabase.h"
+#include "Engine/DirectionalLight.h"
+#include "Engine/ExponentialHeightFog.h"
+#include "Engine/SkyAtmosphere.h"
+#include "Engine/SkyLight.h"
+#include "Engine/StaticMeshActor.h"
 #include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
 #include "World/DfAirportActor.h"
@@ -31,6 +36,21 @@ void ADfGameMode::InitGame(const FString& MapName, const FString& Options, FStri
 void ADfGameMode::StartPlay()
 {
 	UWorld* World = GetWorld();
+	if (World && bClearTemplateLevel)
+	{
+		// The default starter level ships its own sun/sky/fog and a checkerboard floor; they would fight with ours.
+		TArray<AActor*> Doomed;
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			AActor* A = *It;
+			if (A->IsA<ADirectionalLight>() || A->IsA<ASkyAtmosphere>() || A->IsA<ASkyLight>() || A->IsA<AExponentialHeightFog>()) { Doomed.Add(A); continue; }
+#if WITH_EDITOR
+			if (Cast<AStaticMeshActor>(A) && A->GetActorLabel().Contains(TEXT("Floor"))) { Doomed.Add(A); }
+#endif
+		}
+		for (AActor* A : Doomed) { A->Destroy(); }
+		if (Doomed.Num() > 0) { UE_LOG(LogDfl, Log, TEXT("Removed %d starter-level lighting/floor actors"), Doomed.Num()); }
+	}
 	if (World)
 	{
 		TActorIterator<ADfAirportActor> It(World);

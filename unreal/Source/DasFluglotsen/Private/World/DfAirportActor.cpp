@@ -6,6 +6,7 @@
 #include "Materials/MaterialInterface.h"
 #include "ProceduralMeshComponent.h"
 #include "HAL/PlatformTime.h"
+#include "Engine/Engine.h"
 
 using namespace DfMesh;
 
@@ -91,8 +92,21 @@ FVector ADfAirportActor::GetTowerEyeLocation() const
 UMaterialInterface* ADfAirportActor::ResolveMaterial() const
 {
 	if (MaterialOverride) { return MaterialOverride; }
-	if (UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_DfVertexColor.M_DfVertexColor"))) { return M; }
-	return LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineDebugMaterials/VertexColorMaterial.VertexColorMaterial"));
+	static const TCHAR* Candidates[] =
+	{
+		TEXT("/Game/Materials/M_DfVertexColor.M_DfVertexColor"),                              // made by Tools/setup_editor.py (lit, two-sided)
+		TEXT("/Engine/EngineDebugMaterials/VertexColorMaterial.VertexColorMaterial"),          // engine fallbacks (unlit)
+		TEXT("/Engine/EngineDebugMaterials/VertexColorViewMode_ColorOnly.VertexColorViewMode_ColorOnly"),
+	};
+	for (const TCHAR* Path : Candidates)
+	{
+		if (UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, Path))
+		{
+			UE_LOG(LogDfl, Log, TEXT("Airport material: %s"), Path);
+			return M;
+		}
+	}
+	return nullptr;
 }
 
 void ADfAirportActor::BuildAll()
@@ -267,7 +281,11 @@ void ADfAirportActor::BuildAll()
 
 	// ---- push sections ----
 	UMaterialInterface* Mat = ResolveMaterial();
-	if (!Mat) { UE_LOG(LogDfl, Warning, TEXT("No vertex-colour material found; geometry will render grey. Run Tools/create_materials.py.")); }
+	if (!Mat)
+	{
+		UE_LOG(LogDfl, Error, TEXT("No vertex-colour material found: geometry will show the grey placeholder grid. Run Tools/setup_editor.py."));
+		if (GEngine) { GEngine->AddOnScreenDebugMessage(-1, 30.f, FColor::Red, TEXT("dasFluglotsen: no vertex-colour material found (run Tools > Execute Python Script > setup_editor.py)")); }
+	}
 	int64 Verts = 0;
 	for (int32 i = 0; i < SecCount; ++i)
 	{

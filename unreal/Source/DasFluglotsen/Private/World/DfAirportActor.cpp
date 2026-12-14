@@ -748,8 +748,13 @@ void ADfAirportActor::BuildAll()
 		{
 			bKindResolved[Kind] = true;
 			UMaterialInterface* Chosen = nullptr;
-			if (Kind == SecWater) { Chosen = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Look/MI_DfWater.MI_DfWater"), nullptr, LOAD_NoWarn | LOAD_Quiet); }
-			if (!Chosen && Mat) { Chosen = DfLook::AirportSectionMaterial(Kind, Mat); }
+			if (Kind == SecWater)
+			{
+				Chosen = DfLook::GetWaterMaterial();   // runtime-generated water; falls back to the script asset, then to Mat
+				if (!Chosen) { Chosen = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Look/MI_DfWater.MI_DfWater"), nullptr, LOAD_NoWarn | LOAD_Quiet); }
+				if (!Chosen) { Chosen = Mat; }
+			}
+			else { Chosen = DfLook::AirportSectionMaterial(Kind, Mat); }   // Mat may be null: the Look package then falls back itself
 			KindMat[Kind] = Chosen;
 		}
 		if (KindMat[Kind]) { Mesh->SetMaterial(i, KindMat[Kind]); }

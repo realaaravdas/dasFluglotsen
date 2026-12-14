@@ -6,10 +6,9 @@
 #include "Widgets/DeclarativeSyntaxSupport.h"
 #include "Widgets/SBoxPanel.h"
 #include "Dfl/sim_api.h"
+#include "Widgets/Input/SMultiLineEditableTextBox.h"
 
 class FDfUiHost;
-class SMultiLineEditableTextBox;
-class SScrollBox;
 
 /** Shared difficulty slider + tier name + plain-language summary (theme.rs::difficulty_panel). */
 TSharedRef<SWidget> MakeDifficultyPanel(FDfUiHost* Host, bool bShowDetails);

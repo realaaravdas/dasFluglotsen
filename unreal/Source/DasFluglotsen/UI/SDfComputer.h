@@ -7,11 +7,11 @@
 #include "Widgets/DeclarativeSyntaxSupport.h"
 #include "Widgets/SBoxPanel.h"
 #include "Dfl/sim_api.h"
+#include "UI/SDfRadarScope.h"
+#include "Widgets/Layout/SScrollBox.h"
+#include "Widgets/Input/SMultiLineEditableTextBox.h"
 
 class FDfUiHost;
-class SDfRadarScope;
-class SScrollBox;
-class SMultiLineEditableTextBox;
 
 class SDfComputer : public SCompoundWidget
 {

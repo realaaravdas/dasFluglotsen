@@ -15,6 +15,7 @@
 #include "Widgets/Text/STextBlock.h"
 
 #include <algorithm>
+#include <cmath>
 
 using namespace DfUi;
 

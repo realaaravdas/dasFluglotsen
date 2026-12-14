@@ -137,7 +137,7 @@ int32 SDfRadarScope::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGe
 	dfl::Simulation* Sim = Host ? Host->Sim : nullptr;
 	const FSlateFontInfo F10 = Font(10), F11 = Font(11, true), F12 = Font(12, true);
 
-	auto DrawText = [&](const FVector2f& P, const FString& T, const FSlateFontInfo& F, const FLinearColor& C)
+	auto PutText = [&](const FVector2f& P, const FString& T, const FSlateFontInfo& F, const FLinearColor& C)
 	{
 		const FPaintGeometry TG = AllottedGeometry.ToPaintGeometry(FVector2f(320.f, 24.f), FSlateLayoutTransform(P));
 		FSlateDrawElement::MakeText(OutDrawElements, Layer, TG, T, F, ESlateDrawEffect::None, C);
@@ -145,7 +145,7 @@ int32 SDfRadarScope::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGe
 
 	if (!Sim || Host->Screen != EDfUiScreen::Playing)
 	{
-		DrawText(FVector2f(Size.X * 0.5f - 50.f, Size.Y * 0.5f), TEXT("NO RADAR DATA"), F12, TextMute());
+		PutText(FVector2f(Size.X * 0.5f - 50.f, Size.Y * 0.5f), TEXT("NO RADAR DATA"), F12, TextMute());
 		return Layer + 1;
 	}
 
@@ -186,7 +186,7 @@ int32 SDfRadarScope::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGe
 			const float R = (float)Km * 1000.f * Z;
 			if (R < 24.f || R > 6000.f) { continue; }
 			DrawCircle(C, R, FLinearColor(0.20f, 0.45f, 0.40f, 0.25f), 1.f);
-			if (R < Size.X) { DrawText(FVector2f(C.X + R + 3.f, C.Y - 12.f), FString::Printf(TEXT("%d km"), Km), F10, FLinearColor(0.3f, 0.6f, 0.55f, 0.6f)); }
+			if (R < Size.X) { PutText(FVector2f(C.X + R + 3.f, C.Y - 12.f), FString::Printf(TEXT("%d km"), Km), F10, FLinearColor(0.3f, 0.6f, 0.55f, 0.6f)); }
 		}
 	}
 
@@ -229,8 +229,8 @@ int32 SDfRadarScope::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGe
 		if (LenPx > 1.f)
 		{
 			const FVector2f U = D / LenPx;
-			DrawText(A - U * 26.f - FVector2f(14.f, 8.f), S(R.designator_a), F12, TextCol());
-			DrawText(B + U * 26.f - FVector2f(14.f, 8.f), S(R.designator_b), F12, TextCol());
+			PutText(A - U * 26.f - FVector2f(14.f, 8.f), S(R.designator_a), F12, TextCol());
+			PutText(B + U * 26.f - FVector2f(14.f, 8.f), S(R.designator_b), F12, TextCol());
 		}
 	}
 
@@ -243,7 +243,7 @@ int32 SDfRadarScope::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGe
 			if (L.Len * Z < 55.f) { continue; }
 			const FVector2f P = ToLocal(L.P);
 			if (!Inside(P, 20.f)) { continue; }
-			DrawText(P - FVector2f(4.f, 7.f), L.Text, F11, FLinearColor(0.85f, 0.80f, 0.45f, 0.95f));
+			PutText(P - FVector2f(4.f, 7.f), L.Text, F11, FLinearColor(0.85f, 0.80f, 0.45f, 0.95f));
 		}
 	}
 	for (const FNodeSpot& N : NodeSpots)
@@ -263,7 +263,7 @@ int32 SDfRadarScope::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGe
 			if (bShowGates && Z > 0.12f)
 			{
 				DrawLine(P - FVector2f(2.5f, 0.f), P + FVector2f(2.5f, 0.f), FLinearColor(0.5f, 0.6f, 0.7f, 0.9f), 5.f);
-				if (Z > 0.35f) { DrawText(P + FVector2f(5.f, -7.f), N.Id, F10, FLinearColor(0.55f, 0.65f, 0.75f, 0.9f)); }
+				if (Z > 0.35f) { PutText(P + FVector2f(5.f, -7.f), N.Id, F10, FLinearColor(0.55f, 0.65f, 0.75f, 0.9f)); }
 			}
 			break;
 		}
@@ -274,7 +274,7 @@ int32 SDfRadarScope::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGe
 		const FVector2f P = ToLocal(W);
 		if (!Inside(P, 20.f)) { continue; }
 		DrawCircle(P, 5.f, Cyan(), 1.5f);
-		DrawText(P + FVector2f(8.f, -7.f), TEXT("TWR"), F10, Cyan());
+		PutText(P + FVector2f(8.f, -7.f), TEXT("TWR"), F10, Cyan());
 	}
 
 	// ---- route builder overlay
@@ -307,7 +307,7 @@ int32 SDfRadarScope::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGe
 		if (!Rt.hold_short.empty() && NodeLocal(Rt.hold_short, Cur))
 		{
 			DrawCircle(Cur, 8.f, Amber(), 2.f);
-			DrawText(Cur + FVector2f(10.f, -7.f), TEXT("HOLD"), F10, Amber());
+			PutText(Cur + FVector2f(10.f, -7.f), TEXT("HOLD"), F10, Amber());
 		}
 		if (!Rt.nodes.empty())
 		{
@@ -318,7 +318,7 @@ int32 SDfRadarScope::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGe
 				if (!NodeLocal(N, Cur)) { continue; }
 				DrawCircle(Cur, 7.f, WithAlpha(Green(), 0.9f), 2.f);
 				const std::string Lbl = Sim->edge_label(Rt.nodes.back(), N);
-				if (!Lbl.empty()) { DrawText(Cur + FVector2f(9.f, -16.f), S(Lbl), F11, Green()); }
+				if (!Lbl.empty()) { PutText(Cur + FVector2f(9.f, -16.f), S(Lbl), F11, Green()); }
 			}
 		}
 		if (const dfl::Aircraft* Ac = Sim->find(Rt.ac_id))
@@ -326,7 +326,7 @@ int32 SDfRadarScope::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGe
 			if (!Ac->assigned_gate_id.empty() && NodeLocal(Ac->assigned_gate_id, Cur))
 			{
 				DrawCircle(Cur, 9.f, Purple(), 2.f);
-				DrawText(Cur + FVector2f(11.f, -7.f), TEXT("DEST ") + S(Ac->assigned_gate_id), F10, Purple());
+				PutText(Cur + FVector2f(11.f, -7.f), TEXT("DEST ") + S(Ac->assigned_gate_id), F10, Purple());
 			}
 		}
 		if (!HoverNode.IsEmpty() && NodeLocal(Std(HoverNode), Cur)) { DrawCircle(Cur, 10.f, FLinearColor::White, 1.5f); }
@@ -362,9 +362,9 @@ int32 SDfRadarScope::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGe
 			const FVector2f TagPos = P + FVector2f(L + 10.f, -L - 4.f);
 			DrawLine(P + FVector2f(L * 0.7f, -L * 0.7f), TagPos, WithAlpha(Col, 0.5f), 1.f);
 			const std::string& Cs = A.radio_callsign.empty() ? A.callsign : A.radio_callsign;
-			DrawText(TagPos, S(Cs), F11, bSel ? Cyan() : TextCol());
-			DrawText(TagPos + FVector2f(0.f, 13.f), S(Stat.short_text), F10, Col);
-			DrawText(TagPos + FVector2f(0.f, 25.f), S(dfl_ui::tag_line_alt_spd(A)), F10, TextDim());
+			PutText(TagPos, S(Cs), F11, bSel ? Cyan() : TextCol());
+			PutText(TagPos + FVector2f(0.f, 13.f), S(Stat.short_text), F10, Col);
+			PutText(TagPos + FVector2f(0.f, 25.f), S(dfl_ui::tag_line_alt_spd(A)), F10, TextDim());
 		}
 	}
 
@@ -375,8 +375,8 @@ int32 SDfRadarScope::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGe
 		DrawLine(C + FVector2f(0.f, 14.f), C - FVector2f(0.f, 14.f), TextDim(), 1.5f);
 		DrawLine(C - FVector2f(0.f, 14.f), C - FVector2f(4.f, 7.f), TextDim(), 1.5f);
 		DrawLine(C - FVector2f(0.f, 14.f), C - FVector2f(-4.f, 7.f), TextDim(), 1.5f);
-		DrawText(C + FVector2f(-4.f, -32.f), TEXT("N"), F11, TextDim());
-		DrawText(FVector2f(Size.X - 70.f, Size.Y - 20.f), FString::Printf(TEXT("ZOOM %.1fx"), V.fit_zoom > 0.f ? V.zoom / V.fit_zoom : 1.f), F10, TextMute());
+		PutText(C + FVector2f(-4.f, -32.f), TEXT("N"), F11, TextDim());
+		PutText(FVector2f(Size.X - 70.f, Size.Y - 20.f), FString::Printf(TEXT("ZOOM %.1fx"), V.fit_zoom > 0.f ? V.zoom / V.fit_zoom : 1.f), F10, TextMute());
 	}
 	return Layer + 1;
 }

@@ -5,6 +5,7 @@
 
 #include "CoreMinimal.h"
 #include "InputCoreTypes.h"
+#include "UObject/WeakObjectPtrTemplates.h"
 #include "Dfl/sim_api.h"
 #include "Dfl/types.h"
 #include "UI/Logic/UiModel.h"
@@ -174,4 +175,5 @@ private:
 	bool bLastWantsCursor = false;
 	bool bInputModeInitialised = false;
 	float AutosaveAccum = 0.f;
+	float RefreshAccum = 0.f;
 };

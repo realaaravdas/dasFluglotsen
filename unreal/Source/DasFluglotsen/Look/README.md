@@ -8,6 +8,7 @@ Nothing here was ever compiled or run (no Unreal in the authoring environment). 
 | `Look/DfLookMath.h` | Plain C++: F-WORLD-04 sun/ambient, weather tables, fog/cloud slabs, grade, quality tables. Tested (`make -C unreal/Tools/coretests test`). |
 | `Look/DfLookComponent.*`, `DfLookActor.*` | Post-process volume, quality profiles, time-of-day + weather driving, stars, rain/snow cylinders, lightning. |
 | `Look/DfLookMaterials.*` | `DfLook::AirportSectionMaterial`, `DfLook::ApplyCctvFilter`. |
+| `Look/DfMaterialLibrary.*`, `DfProcTex.h` | **Default materials**: textures + material graphs generated at runtime in C++ (see `unreal/INTEGRATION_gfx_materials.md`). No script needed. |
 | `Tools/look_materials.py` | Editor script: textures, `MPC_DfLook`, all materials/instances under `/Game/Look`. |
 | `Content/Look/hlsl/*.hlsl` | The actual shading code (Custom-node bodies). Edit + re-run the script to change a material. |
 | `Content/Look/look_tuning.json` | Runtime overrides without recompiling. |

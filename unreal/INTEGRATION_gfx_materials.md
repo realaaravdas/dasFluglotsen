@@ -1,6 +1,6 @@
 # INTEGRATION - gfx-materials (runtime materials, procedural textures, lighting review)
 
-Branch: worktree of `claude/ecstatic-darwin-jjkzxu`. **Nothing here was compiled or run in Unreal** (plain-C++ part is tested: `make -C unreal/Tools/coretests test`, 229 tests green).
+Branch: worktree of `claude/ecstatic-darwin-jjkzxu`. **Nothing here was compiled or run in Unreal** (plain-C++ part is tested: `make -C unreal/Tools/coretests test`, 226 tests green).
 Own paths only: `Source/DasFluglotsen/Look/`, `Tools/coretests/tests/test_look_tex.cpp`, this note.
 
 ## 1. What was built

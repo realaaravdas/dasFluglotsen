@@ -20,34 +20,47 @@ pub fn cab_obstacles(r: f32) -> Vec<[f32; 4]> {
         [-r * 0.84, r * 0.19, 0.5, 1.15],
     ];
     // equipment racks
-    for a_deg in [118.0_f32, 142.0, 218.0, 242.0] {
+    for a_deg in [152.0_f32, 172.0, 218.0, 242.0] {
         let a = a_deg.to_radians();
         v.push([a.sin() * r * 0.86, -a.cos() * r * 0.86, 0.6, 0.6]);
     }
     v
 }
 
-/// Balcony: door bearing (degrees from north, 90 = east) and how far the catwalk extends beyond the glass line.
+/// Balcony: door bearing (degrees from north, 90 = east) and how far the catwalk extends beyond the glazing line.
 pub const BALCONY_DOOR_DEG: f32 = 105.0;
-pub const BALCONY_OUT_M: f32 = 1.9;
+pub const BALCONY_OUT_M: f32 = 3.0;
+/// Half width of the walkable door corridor (the framed opening is 1.1 m wide).
+pub const BALCONY_DOOR_HALF_W: f32 = 0.50;
+
+/// Radius of the sloped cab glazing at floor-to-eye height (matches the pane placement in `push_tower_cab_interior`).
+pub fn balcony_glass_r(cab_radius: f32) -> f32 {
+    (8.5 + (2.0 - 0.85) * 8.0_f32.to_radians().tan()) * cab_radius / 9.0
+}
+
+/// Outer edge (railing line) of the catwalk.
+pub fn balcony_outer_r(cab_radius: f32) -> f32 {
+    balcony_glass_r(cab_radius) + BALCONY_OUT_M
+}
 
 /// Walkable area of the cab: the room, a narrow door corridor through the glass on the east side, and the outer balcony ring.
+/// The ring is only reachable through the door: between the room and the glass line only the corridor is walkable.
 pub fn balcony_walkable(cab_radius: f32, x: f32, z: f32) -> bool {
-    let edge_r = (cab_radius * 0.84).max(4.4);
     let max_r = (cab_radius - 1.4).max(3.5);
     let r = (x * x + z * z).sqrt();
     if r <= max_r {
         return true;
     }
+    let glass = balcony_glass_r(cab_radius);
     let d = BALCONY_DOOR_DEG.to_radians();
     let (dx, dz) = (d.sin(), -d.cos());
     let along = x * dx + z * dz;
     let across = (x * dz - z * dx).abs();
-    if r <= edge_r + 0.15 {
-        // door corridor
-        return along > 0.0 && across < 0.55;
+    if r <= glass + 0.60 {
+        // door corridor (also the threshold just outside the glass)
+        return along > 0.0 && across < BALCONY_DOOR_HALF_W;
     }
-    r <= edge_r + BALCONY_OUT_M - 0.35
+    r <= balcony_outer_r(cab_radius) - 0.40
 }
 
 fn in_door_corridor(x: f32, z: f32) -> bool {
@@ -786,7 +799,6 @@ impl TowerSim {
         let mut nz = self.player_local_pos[2] + (fz * fwd + rz * right) * speed;
 
         let max_r = (cab_radius - 1.4).max(3.5);
-        let edge_r = (cab_radius * 0.84).max(4.4);
         let (px, pz) = (self.player_local_pos[0], self.player_local_pos[2]);
         let was_out = (px * px + pz * pz).sqrt() > max_r - 0.001;
         if !balcony_walkable(cab_radius, nx, nz) {
@@ -810,7 +822,7 @@ impl TowerSim {
                 }
             }
         }
-        let outside = (nx * nx + nz * nz).sqrt() > edge_r - 0.3;
+        let outside = (nx * nx + nz * nz).sqrt() > max_r;
         // solid furniture, the elevator core and the watch team: slide along obstacles instead of walking through
         let (ox, oz) = (self.player_local_pos[0], self.player_local_pos[2]);
         let people: Vec<[f32; 2]> = self.colleagues.iter().map(|c| [c.local_pos[0], c.local_pos[2]]).collect();

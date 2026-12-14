@@ -256,9 +256,14 @@ fn noise3d(p: vec3<f32>) -> f32 {
     return mix(mix(a, b, u3.y), mix(c, d, u3.y), u3.z);
 }
 
-// Cumulus billows: a coverage map decides WHERE clouds are and how tall each cell grows; a dome profile gives each
-// cell a flat base and a rounded cauliflower top; three octaves of real 3D noise then erode the surface into
-// billows and wispy edges. Wind slides the whole field and the noise slowly "boils" vertically.
+// Cumulus: a large-scale coverage map decides WHERE clouds sit; each cell then rises steeply from a flat, slightly
+// dark base into a wide rounded cauliflower head (rapid rise near the cell edge, slow growth toward the core, so
+// the sides are near-vertical instead of conical). Detail is billow-noise (creased |2n-1| fbm) eroded into the
+// shell: many overlapping puffs of different sizes, wispy at the edge, with an internal hollow structure.
+fn billow3(p: vec3<f32>) -> f32 {
+    return 1.0 - abs(noise3d(p) * 2.0 - 1.0);
+}
+
 fn cloud_density(p: vec3<f32>, t: f32, w: Wx, slab: vec2<f32>, detail: bool) -> f32 {
     let h = (p.y - slab.x) / slab.y;
     if h <= 0.0 || h >= 1.0 {
@@ -266,33 +271,37 @@ fn cloud_density(p: vec3<f32>, t: f32, w: Wx, slab: vec2<f32>, detail: bool) -> 
     }
     let thr = cloud_thr(w.cover);
     let m = cloud_map(p.xz, t);
-    let cov = smoothstep(thr, thr + 0.16, m);
+    let cov = smoothstep(thr - 0.02, thr + 0.07, m);
     if cov <= 0.002 {
         return 0.0;
     }
-    let topv = mix(clamp(0.07 + (m - thr) * 3.6, 0.08, 1.0), 1.0, w.strat);
+    let grow = 1.0 - exp(-max(m - thr, 0.0) * 4.8);
+    let topv = mix(0.10 + 0.90 * grow, 1.0, w.strat);
     let hn = h / topv;
     if hn >= 1.0 {
         return 0.0;
     }
-    let dome = sqrt(max(1.0 - hn * hn, 0.0));
-    let base = smoothstep(0.0, mix(0.05, 0.14, w.strat), h);
+    // rounded top shoulder, flat base fade-in
+    let dome = pow(max(1.0 - hn * hn * hn, 0.0), 0.55);
+    let base = smoothstep(0.0, mix(0.035, 0.12, w.strat), h);
     var d = cov * mix(dome, 1.0 - hn * 0.5, w.strat * 0.7) * base;
     if !detail {
         return d * 0.9;
     }
     let wv = wind_vel(w) * t;
-    let q = vec3<f32>(p.x + wv.x, p.y + t * 1.2, p.z + wv.y);
-    let n1 = noise3d(q * 0.0017);
-    let n2 = noise3d(q * 0.0046 + vec3<f32>(3.1, 1.7, 8.3));
-    let n3 = noise3d(q * 0.0135 + vec3<f32>(7.7, 4.1, 2.9));
-    let n4 = noise3d(q * 0.031 + vec3<f32>(1.3, 9.2, 5.5));
-    let billow = n1 * 0.46 + n2 * 0.30 + n3 * 0.16 + n4 * 0.08;
-    // erosion is strongest on the upper, outer shell of each cloud and mild in flat stratus
-    let er = mix(0.34, 0.66, smoothstep(0.1, 0.9, h)) * mix(1.0, 0.45, w.strat) * (1.0 - 0.35 * cov);
+    let q = vec3<f32>(p.x + wv.x, p.y * 1.35 + t * 1.2, p.z + wv.y);
+    // domain warp so puffs are not axis-aligned
+    let wq = q + (vec3<f32>(noise3d(q * 0.0031), noise3d(q * 0.0031 + 5.2), noise3d(q * 0.0031 + 9.7)) - 0.5) * 140.0;
+    let b1 = billow3(wq * 0.0042);
+    let b2 = billow3(wq * 0.0105 + vec3<f32>(3.1, 1.7, 8.3));
+    let b3 = billow3(wq * 0.026 + vec3<f32>(7.7, 4.1, 2.9));
+    let b4 = noise3d(wq * 0.07 + vec3<f32>(1.3, 9.2, 5.5));
+    let billow = b1 * 0.42 + b2 * 0.30 + b3 * 0.20 + b4 * 0.08;
+    // erosion: strongest on the upper / outer shell, gentle in the core and in stratus
+    let er = mix(0.34, 0.86, smoothstep(0.05, 0.85, h / max(topv, 0.2))) * mix(1.0, 0.40, w.strat) * (1.0 - 0.45 * smoothstep(thr + 0.05, thr + 0.35, m));
     let thr_d = (1.0 - billow) * er;
     d = clamp((d - thr_d) / max(1.0 - thr_d, 0.05), 0.0, 1.0);
-    return pow(d, 0.82);
+    return pow(d, 0.7);
 }
 
 fn hg_phase(mu: f32, g: f32) -> f32 {
@@ -329,7 +338,7 @@ fn cloud_march(ro: vec3<f32>, rd: vec3<f32>, sun: vec3<f32>, t: f32, steps: i32,
     if t0 > 70000.0 {
         return vec4<f32>(0.0);
     }
-    let dt = (t1 - t0) / f32(steps);
+    let span = t1 - t0;
     let mu = dot(rd, sun);
     let sun_l = sun_radiance(sun.y, night) * (1.0 - 0.75 * w.dark);
     // sky-light colour: blue by day, neutral grey under overcast, warm at twilight
@@ -343,7 +352,10 @@ fn cloud_march(ro: vec3<f32>, rd: vec3<f32>, sun: vec3<f32>, t: f32, steps: i32,
     var trans = 1.0;
     var first = -1.0;
     for (var i = 0; i < steps; i = i + 1) {
-        let ts = t0 + (f32(i) + jitter) * dt;
+        // quadratic step distribution: fine sampling near the viewer (billow detail), coarse toward the far end
+        let u_a = (f32(i) + jitter) / f32(steps);
+        let ts = t0 + span * u_a * u_a;
+        let dt = span * 2.0 * u_a / f32(steps);
         let p = ro + rd * ts;
         let d = cloud_density(p, t, w, slab, detail);
         if d > 0.004 {
@@ -373,10 +385,10 @@ fn cloud_march(ro: vec3<f32>, rd: vec3<f32>, sun: vec3<f32>, t: f32, steps: i32,
                 oc *= 0.55;
             }
             let powder = 1.0 - exp(-d * dt * sigma * 2.2);
-            let sun_term = sun_l * lum * (0.45 + 0.55 * powder) * 0.95;
+            let sun_term = sun_l * lum * (0.40 + 0.60 * powder) * 1.30;
             // sky light: bright on tops, dim and grey in the thick underbelly
             let occ = exp(-od * 0.07);
-            let amb_term = amb * (1.5 + 0.7 * w.cover * w.strat) * mix(0.55, 1.25, h) * mix(0.72, 1.0, occ) * mix(0.9, 0.35, w.dark * (1.0 - h));
+            let amb_term = amb * (1.15 + 0.7 * w.cover * w.strat) * mix(0.45, 1.2, h) * mix(0.72, 1.0, occ) * mix(0.9, 0.35, w.dark * (1.0 - h));
             // lightning lights the inside of the cloud
             var fl_term = vec3<f32>(0.0);
             if fl > 0.001 {
@@ -992,7 +1004,7 @@ fn water_surface(p: vec2<f32>, dist: f32) -> WaterOut {
         let om = sqrt(9.81 * k);
         let ph = hash21(vec2<f32>(fi, 8.9)) * 6.2831853;
         let amp = 0.0052 * lam * wind * (0.55 + 0.45 * hash21(vec2<f32>(fi, 1.9)));
-        let fade = smoothstep(dist * 0.0035, dist * 0.011, lam);
+        let fade = smoothstep(dist * 0.0075, dist * 0.022, lam);
         let arg = dot(dir, q) * k - om * t + ph;
         // peaked crests (trochoid-like): sharpen the sine slightly
         let sv = sin(arg);
@@ -1003,14 +1015,19 @@ fn water_surface(p: vec2<f32>, dist: f32) -> WaterOut {
         lam = lam * 0.64;
     }
     // capillary ripples and wind-streak chop (finite-difference of a cheap noise, close range only)
-    let cap_f = 1.0 - smoothstep(25.0, 260.0, dist);
+    let cap_f = 1.0 - smoothstep(6.0, 110.0, dist);
     let e = 0.06;
     let cp = p * 2.3 + vec2<f32>(t * 0.9, -t * 0.55) * wd;
     let c0 = noise2d(cp);
     let cx = (noise2d(cp + vec2<f32>(e, 0.0)) - c0) / e;
     let cz = (noise2d(cp + vec2<f32>(0.0, e)) - c0) / e;
-    slope += vec2<f32>(cx, cz) * 0.020 * cap_f * (0.5 + wind);
+    slope += vec2<f32>(cx, cz) * 0.014 * cap_f * (0.5 + wind);
     vr += (1.0 - cap_f) * 0.0006 * (0.5 + wind);
+    // distance LOD: far water averages its sub-pixel slopes toward the mean surface (no sparkly aliasing); gust patches
+    // of wind-roughened water ("cat's paws") break up the sky-mirror at long range the way real bays do
+    slope *= mix(1.0, 0.28, smoothstep(120.0, 2800.0, dist));
+    let gust_n = fbm4(p * 0.0024 + vec2<f32>(t * 0.006, 1.7));
+    let gust = smoothstep(0.38, 0.68, gust_n);
     o.n = normalize(vec3<f32>(-slope.x, 1.0, -slope.y));
     // colour: murky bay water; brighter, greener sub-surface scatter on crests and in shallow-looking patches
     let depth_mix = smoothstep(0.35, 0.7, fbm4(p * 0.0035 + vec2<f32>(2.0, 6.0)));
@@ -1028,7 +1045,8 @@ fn water_surface(p: vec2<f32>, dist: f32) -> WaterOut {
     o.foam = foam;
     o.albedo = wc;
     let r0 = mix(0.045, 0.17, smoothstep(400.0, 4000.0, dist));
-    o.rough = clamp(sqrt(r0 * r0 + vr * 2.2) + foam * 0.45, 0.03, 0.62);
+    o.rough = clamp(sqrt(r0 * r0 + vr * 2.2) + gust * 0.085 * (0.5 + wind) + foam * 0.45, 0.03, 0.62);
+    o.albedo = mix(o.albedo, o.albedo * vec3<f32>(0.80, 0.92, 0.95), gust * 0.6);
     return o;
 }
 
@@ -2572,7 +2590,11 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         var sky_refl = compute_sky_base(refl_dir, l, u.env_params.y);
         if (g_puddle > 0.1 || glass_m > 0.1 || g_water > 0.1) && refl_dir.y > 0.02 {
             let cm = cloud_march(vec3<f32>(in.world_pos.x, max(in.world_pos.y, 0.0), in.world_pos.z), refl_dir, l, u.env_params.x, 5, 0.5, false);
-            sky_refl = sky_refl * (1.0 - cm.a) + cm.rgb;
+            // distant decks sink into the horizon haze exactly as in the sky pass (kills grazing-angle cloud speckle)
+            let far_r = 1.0 - smoothstep(0.02, 0.22, refl_dir.y);
+            let cm_a = cm.a * (1.0 - far_r * 0.55);
+            let cm_c = mix(cm.rgb, sky_refl * cm.a, far_r * 0.85);
+            sky_refl = sky_refl * (1.0 - cm_a) + cm_c;
         }
         let earth_refl = mix(vec3<f32>(0.045, 0.06, 0.075), vec3<f32>(0.015, 0.025, 0.04), u.env_params.y);
         let env_refl = mix(earth_refl, sky_refl, smoothstep(-0.16, 0.08, refl_dir.y));

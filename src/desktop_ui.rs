@@ -1114,7 +1114,8 @@ mod tests {
         }
         // the test file itself mentions the escape pattern; drop the replacement artifacts
         let ctx = egui::Context::default();
-        let _ = ctx.run_ui(egui::RawInput::default(), |_| {});
+        let mut out = ctx.run_ui(egui::RawInput::default(), |_| {});
+        out.textures_delta.clear();
         let mut missing = Vec::new();
         ctx.fonts_mut(|f| {
             for &c in &chars {

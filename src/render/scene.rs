@@ -17,7 +17,7 @@ pub mod interior;
 #[path = "walkmap.rs"]
 pub mod walkmap;
 
-pub use crate::sim::tower::{BALCONY_DOOR_DEG, BALCONY_OUT_M};
+pub use crate::sim::tower::{balcony_outer_r, BALCONY_DOOR_DEG};
 /// Height of the balcony railing above the grating.
 pub const BALCONY_RAIL_H: f32 = 1.1;
 
@@ -3099,8 +3099,7 @@ fn push_pine_forests(batches: &mut SceneBatches, ap: &AirportDef, snow: bool) {
 /// External catwalk ring around the cab: grating floor, toe plate, posts + three rails, an access door with exit sign and
 /// small wall lamps under the visor roof.
 fn push_tower_balcony(batches: &mut SceneBatches, tw: &crate::data::airports::TowerDef, night: f32) {
-    let edge_r = (tw.cab_radius_m * 0.84).max(4.4);
-    let out_r = edge_r + BALCONY_OUT_M;
+    let out_r = balcony_outer_r(tw.cab_radius_m);
     // grating top is flush with the cab floor (no step at the door)
     let floor_y = tw.cab_height_m - 0.03;
     let o = Vec3::new(tw.pos[0], 0.0, tw.pos[2]);
@@ -3324,6 +3323,27 @@ fn push_tower_structure(batches: &mut SceneBatches, tw: &crate::data::airports::
         ),
         false,
     );
+    // balcony support slab: the catwalk floor rests on a steel ring beam + cantilever brackets
+    {
+        let br = balcony_outer_r(tw.cab_radius_m);
+        batches.push(
+            MeshKind::Cylinder,
+            inst_tex(
+                make_transform(Vec3::new(tw.pos[0], tw.cab_height_m - 0.28, tw.pos[2]), 0.0, 0.0, 0.0, Vec3::new(br * 2.0 - 0.1, 0.42, br * 2.0 - 0.1)),
+                [0.24, 0.26, 0.30], 1.0, [0.0; 3], 0.0, 0.5, 0.6, 0.0, false, TEX_ENAMEL, [6.0, 1.0], 0.8,
+            ),
+            false,
+        );
+        for k in 0..12 {
+            let ang = (k as f32 * 30.0 + 15.0).to_radians();
+            let mr = tw.cab_radius_m * 1.0 + (br - tw.cab_radius_m) * 0.5;
+            batches.push(
+                MeshKind::Box,
+                inst(make_transform(Vec3::new(tw.pos[0] + ang.sin() * mr, tw.cab_height_m - 1.0, tw.pos[2] - ang.cos() * mr), ang.to_degrees() + 90.0, 0.0, 0.0, Vec3::new(br - tw.cab_radius_m * 0.8, 0.12, 0.12)), [0.2, 0.22, 0.26], 1.0, [0.0; 3], 0.0, 0.5, 0.6, 0.0, false),
+                false,
+            );
+        }
+    }
     // 4 VHF/UHF whip antennas mounted on mechanical gallery
     for a in 0..4 {
         let ang = (a as f32 * 90.0 + 45.0).to_radians();
@@ -3346,11 +3366,12 @@ fn push_tower_structure(batches: &mut SceneBatches, tw: &crate::data::airports::
         );
     }
 
+    let roof_d = (tw.cab_radius_m * 2.24).max(2.0 * (balcony_outer_r(tw.cab_radius_m) + 0.45));
     // 5. Cantilevered Sun-Visor Roof Overhang + White ASDE-X Geodesic Radome + Rotating Radar Sail
     batches.push(
         MeshKind::Cylinder,
         inst_tex(
-            make_transform(Vec3::new(tw.pos[0], tw.cab_height_m + 3.85, tw.pos[2]), 0.0, 0.0, 0.0, Vec3::new(tw.cab_radius_m * 2.24, 0.95, tw.cab_radius_m * 2.24)),
+            make_transform(Vec3::new(tw.pos[0], tw.cab_height_m + 3.85, tw.pos[2]), 0.0, 0.0, 0.0, Vec3::new(roof_d, 0.95, roof_d)),
             [0.74, 0.77, 0.82],
             1.0,
             [0.0, 0.0, 0.0],
@@ -3668,7 +3689,7 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
 
     // --- console bays: horseshoe of workstations from -87 to +87 degrees; each position gets its own sign / kit ---
     const TOP_Y: f32 = 0.745;
-    for &bay_deg in &[-87.0_f32, -58.0, -29.0, 0.0, 29.0, 58.0, 87.0] {
+    for &bay_deg in &[-87.0_f32, -58.0, -29.0, 0.0, 29.0, 58.0] {
         let brad = bay_deg.to_radians();
         let bpos = origin + Vec3::new(brad.sin() * edge_r, 0.0, -brad.cos() * edge_r);
         let bxf = make_transform(bpos, bay_deg, 0.0, 0.0, sbv);
@@ -3842,7 +3863,7 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
     }
 
     // --- equipment racks (blinking LEDs), strip printer bench ---
-    for &a_deg in &[118.0_f32, 142.0, 218.0, 242.0] {
+    for &a_deg in &[152.0_f32, 172.0, 218.0, 242.0] {
         let a = a_deg.to_radians();
         let rad = r * 0.86;
         let rxf = make_transform(origin + Vec3::new(a.sin() * rad, 0.0, -a.cos() * rad), a_deg, 0.0, 0.0, Vec3::ONE);

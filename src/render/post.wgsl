@@ -624,7 +624,9 @@ fn fs_composite(in: PostOut) -> @location(0) vec4<f32> {
 
         // screen-space reflections on wet, flat surfaces (rain-slick tarmac, puddles, wet roofs)
         let wet = pp.misc3.x;
-        if wet > 0.04 && !off(1u) {
+        // polish (cctv2.z): camera inside a terminal concourse - glossy terrazzo / porcelain floors mirror the lit hall
+        let polish = pp.cctv2.z;
+        if (wet > 0.04 || polish > 0.04) && !off(1u) {
             var flat_m = 1.0 - smoothstep(0.35, 1.0, abs(pc.y) / (1.0 + zc * 0.0012));
             if zc < 250.0 {
                 let n = normal_at(uv, zc, 1.0);
@@ -636,7 +638,10 @@ fn fs_composite(in: PostOut) -> @location(0) vec4<f32> {
             let cosv = clamp(-vdir.y, 0.0, 1.0);
             let fres = 0.03 + 0.97 * pow(1.0 - cosv, 5.0);
             // interior surfaces (the cab desk, a few metres away) stay dry; outdoor ground gets the wet mirror
-            let rw = flat_m * matte * smoothstep(0.04, 0.55, wet) * fres * smoothstep(8.0, 40.0, zc);
+            let matte_p = 1.0 - smoothstep(0.38, 0.75, chroma);
+            let rw_wet = flat_m * matte * smoothstep(0.04, 0.55, wet) * fres * smoothstep(8.0, 40.0, zc);
+            let rw_pol = flat_m * matte_p * polish * fres * smoothstep(0.6, 3.0, zc) * 0.8;
+            let rw = max(rw_wet, rw_pol);
             if rw > 0.01 && vdir.y < -0.002 {
                 let rdir = vec3<f32>(vdir.x, -vdir.y, vdir.z);
                 var steps = 28;

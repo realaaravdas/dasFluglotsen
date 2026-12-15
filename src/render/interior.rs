@@ -1471,6 +1471,16 @@ pub fn cctv_spots(ap: &AirportDef) -> Vec<CctvSpot> {
 // ---------------------------------------------------------------------------------------------------------------------
 //  per-frame entry point
 // ---------------------------------------------------------------------------------------------------------------------
+/// True when the camera stands inside a terminal concourse (drives the polished-floor reflections in post).
+pub fn cam_in_concourse(ap: &AirportDef, cam: Vec3) -> bool {
+    if cam.y < 1.5 || cam.y > CON_TOP + 6.0 {
+        return false;
+    }
+    let Some(world) = world_for(ap) else { return false };
+    let c2 = Vec2::new(cam.x, cam.z);
+    world.terms.iter().any(|tc| tc.poly.len() > 2 && pip_pts(&tc.poly, c2))
+}
+
 pub fn push_ksfo_interiors(batches: &mut SceneBatches, ap: &AirportDef, night: f32, cam: Vec3, t: f32) {
     let Some(world) = world_for(ap) else { return };
     let bays = &world.bays;

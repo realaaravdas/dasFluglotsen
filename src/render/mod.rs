@@ -1544,6 +1544,7 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                     [-cols[0][2], -cols[1][2], -cols[2][2]],
                 );
                 let (sw, sh) = (self.config.width as f32, self.config.height as f32);
+                let ap_polish = sim.current_airport().icao == "KSFO" && crate::render::scene::interior::cam_in_concourse(sim.current_airport(), glam::Vec3::from(cam_pos));
                 let post = PostUniforms {
                     prev_vp: prev_vp.to_cols_array_2d(),
                     cam_pos: [cam_pos[0], cam_pos[1], cam_pos[2], 0.25],
@@ -1568,7 +1569,7 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                         sim.tower.cctv_seed,
                         if sim.tower.cctv_indoor { 1.0 } else { 0.0 },
                     ],
-                    cctv2: [1.0, 0.0, 0.0, 0.0],
+                    cctv2: [1.0, 0.0, if ap_polish { 1.0 } else { 0.0 }, 0.0],
                 };
                 self.queue.write_buffer(&self.post_params_buf, 0, bytemuck::bytes_of(&post));
             }

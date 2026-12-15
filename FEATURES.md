@@ -940,3 +940,4 @@ Everything below was observed in code or in screenshots/tests during development
 2026-12-15  F-WORLD-08  Terminal pedestrians (K_WALK) walk +-8 m with pauses at both ends (phone/stand) instead of +-6.5 m ping-pong
 2026-12-15  F-WORLD-09  Doorways carved clear of overlapping furniture/walls (215 sealed doors fixed); cab console band limited to bay bearings; DFL_COLLIDE/DFL_FOV debug knobs
 2026-12-15  F-WORLD-10  Console plant rebuilt: 30 stalked leaves with folded, wavy blades and a whole-leaf vein texture (new `leaf` family in tools/texgen.py, authored UVs kept)
+2026-12-15  F-WORLD-08  Polished concourse floors: while the camera is inside a KSFO concourse (`interior::cam_in_concourse`) the post SSR pass (`post.wgsl`, `cctv2.z` = polish) mirrors the lit hall on flat surfaces with Fresnel falloff (no distance fade inside)

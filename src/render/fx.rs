@@ -232,7 +232,8 @@ pub fn update(sim: &Simulation, time_s: f32) {
             if ac.emergency == EmergencyKind::EngineFire || forced_fire {
                 let eng = engine_points(ac);
                 if let Some(&e) = eng.last() {
-                    let n = st.count((ac.id, 2), 34.0, dt);
+                    let out = (1.0 - ac.arff_s / 12.0).clamp(0.15, 1.0);
+                    let n = st.count((ac.id, 2), 34.0 * out, dt);
                     for _ in 0..n {
                         let back = st.rr(0.0, 2.8);
                         let sd = st.rnd();
@@ -278,13 +279,19 @@ pub fn update(sim: &Simulation, time_s: f32) {
         if dt > 0.0 {
             for v in &sim.ground.vehicles {
                 if v.kind == crate::sim::ground::GroundVehicleKind::FireTruck && v.active_spray {
-                    let Some(c) = sim.crash_sites.iter().min_by(|a, b| {
-                        let da = (a.pos[0] - v.pos[0]).hypot(a.pos[1] - v.pos[2]);
-                        let db = (b.pos[0] - v.pos[0]).hypot(b.pos[1] - v.pos[2]);
-                        da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
-                    }) else { continue };
+                    let tgt = sim
+                        .crash_sites
+                        .iter()
+                        .map(|c| c.pos)
+                        .min_by(|a, b| {
+                            let da = (a[0] - v.pos[0]).hypot(a[1] - v.pos[2]);
+                            let db = (b[0] - v.pos[0]).hypot(b[1] - v.pos[2]);
+                            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+                        })
+                        .or_else(|| sim.arff.as_ref().map(|j| j.pos));
+                    let Some(cp) = tgt else { continue };
                     let from = Vec3::new(v.pos[0], 3.6, v.pos[2]);
-                    let to = Vec3::new(c.pos[0], 1.5, c.pos[1]);
+                    let to = Vec3::new(cp[0], 1.5, cp[1]);
                     let d = to - from;
                     let hv = Vec3::new(d.x, 0.0, d.z).normalize_or_zero() * (d.x.hypot(d.z).min(40.0) * 0.85);
                     let n = st.count((v.id + 700, 6), 70.0, dt);

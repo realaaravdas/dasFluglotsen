@@ -1470,6 +1470,7 @@ fn more_commands(ui: &mut Ui, sim: &Simulation, st: &mut DesktopUiState, snap: &
             q(ui, "De-ice", Kind::Ghost, AtcCommand::SendToDeIce { aircraft_id: id });
             q(ui, "Go around", Kind::Ghost, AtcCommand::GoAround { aircraft_id: id });
             q(ui, "Priority", Kind::Danger, AtcCommand::GrantEmergencyPriority { aircraft_id: id });
+            q(ui, "Fire brigade", Kind::Danger, AtcCommand::DispatchArff { aircraft_id: Some(id) });
             if snap.airport_icao == "EDDI" {
                 q(ui, "Shoo park", Kind::Danger, AtcCommand::ShooRunwayPark {});
             }

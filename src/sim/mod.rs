@@ -45,6 +45,8 @@ pub enum AtcCommand {
     GoAround { aircraft_id: u32 },
     SendToDeIce { aircraft_id: u32 },
     GrantEmergencyPriority { aircraft_id: u32 },
+    /// Send the ARFF fire brigade (fire tenders + ambulance) to an aircraft, or to the newest crash site when `None`.
+    DispatchArff { aircraft_id: Option<u32> },
     ShooRunwayPark { },
 }
 
@@ -168,8 +170,18 @@ pub struct CrashSite {
     pub fought_s: f32,
 }
 
+/// Where the airport fire brigade has been sent.
+#[derive(Debug, Clone)]
+pub struct ArffJob {
+    /// aircraft being attended (tracked as it moves); None = a fixed spot (crash site / runway standby)
+    pub aircraft_id: Option<u32>,
+    pub pos: [f32; 2],
+    pub age_s: f32,
+}
+
 pub struct Simulation {
     pub crash_sites: Vec<CrashSite>,
+    pub arff: Option<ArffJob>,
     pub state: GameState,
     pub aircraft: Vec<Aircraft>,
     pub ground: GroundOps,
@@ -194,6 +206,7 @@ impl Simulation {
     pub fn new() -> Self {
         let mut sim = Self {
             crash_sites: Vec::new(),
+            arff: None,
             state: GameState::default(),
             aircraft: Vec::new(),
             ground: GroundOps::default(),
@@ -557,12 +570,12 @@ impl Simulation {
             InteractableId::EmergencyAlarm => {
                 self.tower.alarm_flash_s = 5.0;
                 // Physically dispatch ARFF fire trucks & ambulances in 3D toward emergency aircraft or active runway!
-                let em_target = self
-                    .aircraft
-                    .iter()
-                    .find(|a| a.emergency != EmergencyKind::None)
-                    .map(|a| [a.pos[0], a.pos[2]])
-                    .or_else(|| ap.runways.first().map(|r| r.center));
+                let em_ac = self.aircraft.iter().find(|a| a.emergency != EmergencyKind::None).map(|a| (a.id, [a.pos[0], a.pos[2]]));
+                if let Some((id, p)) = em_ac {
+                    // the crash alarm is the cab's hard-wired fire-brigade call
+                    self.arff = Some(ArffJob { aircraft_id: Some(id), pos: p, age_s: 0.0 });
+                }
+                let em_target = em_ac.map(|(_, p)| p).or_else(|| ap.runways.first().map(|r| r.center));
                 if let Some(target_xz) = em_target {
                     for v in &mut self.ground.vehicles {
                         if matches!(v.kind, GroundVehicleKind::FireTruck | GroundVehicleKind::Ambulance) {
@@ -817,6 +830,7 @@ impl Simulation {
         if let Some(i) = crash_idx {
             self.crash_aircraft(i);
         }
+        self.step_ground_emergencies(dt);
         // wreck sites: fire burns until tenders arrive, then dies down
         let trucks: Vec<[f32; 2]> = self
             .ground
@@ -835,6 +849,83 @@ impl Simulation {
         }
         // smouldering wrecks are cleared away after a while
         self.crash_sites.retain(|c| c.age_s < 1200.0 && !(c.fire <= 0.0 && c.fought_s > 140.0));
+    }
+
+    /// Fire / medical emergencies on the ground: the aircraft waits for the emergency services; a fire tender (engine fire) or
+    /// the ambulance (medical) working at it for 12 s resolves the emergency. Left alone for 150 s, a burning aircraft is
+    /// evacuated down the slides (reputation -10, incident).
+    fn step_ground_emergencies(&mut self, dt: f32) {
+        // the brigade's target follows the aircraft it attends; a job ends once nothing needs it any more
+        if let Some(job) = &mut self.arff {
+            job.age_s += dt;
+            if let Some(id) = job.aircraft_id {
+                match self.aircraft.iter().find(|a| a.id == id) {
+                    Some(a) if a.emergency != EmergencyKind::None => job.pos = [a.pos[0], a.pos[2]],
+                    _ => {
+                        if job.age_s > 5.0 {
+                            self.arff = None;
+                        }
+                    }
+                }
+            } else if self.crash_sites.iter().all(|c| c.fire <= 0.0) && job.age_s > 5.0 {
+                self.arff = None;
+            }
+        }
+        let units: Vec<(GroundVehicleKind, [f32; 2])> = self
+            .ground
+            .vehicles
+            .iter()
+            .filter(|v| matches!(v.kind, GroundVehicleKind::FireTruck | GroundVehicleKind::Ambulance))
+            .map(|v| (v.kind, [v.pos[0], v.pos[2]]))
+            .collect();
+        let mut resolved: Vec<(String, EmergencyKind)> = Vec::new();
+        let mut evacuated: Vec<String> = Vec::new();
+        for ac in &mut self.aircraft {
+            if !matches!(ac.emergency, EmergencyKind::EngineFire | EmergencyKind::MedicalEmergency) || ac.pos[1] > 1.0 || ac.phase == FlightPhase::LandingRollout {
+                ac.ground_emg_s = 0.0;
+                ac.arff_s = 0.0;
+                continue;
+            }
+            ac.ground_emg_s += dt;
+            let need = if ac.emergency == EmergencyKind::EngineFire { GroundVehicleKind::FireTruck } else { GroundVehicleKind::Ambulance };
+            let reach = ac.aircraft_type.length_m() * 0.5 + 45.0;
+            let working = units.iter().any(|(k, p)| *k == need && dist2d(*p, [ac.pos[0], ac.pos[2]]) < reach);
+            if working {
+                ac.arff_s += dt;
+            }
+            if ac.arff_s > 12.0 {
+                resolved.push((ac.radio_callsign.clone(), ac.emergency));
+                ac.emergency = EmergencyKind::None;
+                ac.squawk = 1200 + (ac.id % 7) as u16;
+                ac.hold_msg.clear();
+                ac.ground_emg_s = 0.0;
+                ac.arff_s = 0.0;
+            } else if ac.emergency == EmergencyKind::EngineFire && ac.ground_emg_s > 150.0 {
+                evacuated.push(ac.radio_callsign.clone());
+                ac.emergency = EmergencyKind::None;
+                ac.hold_msg.clear();
+                ac.ground_emg_s = 0.0;
+            }
+        }
+        for (cs, k) in resolved {
+            self.state.profile.total_emergencies_handled += 1;
+            self.state.profile.reputation = (self.state.profile.reputation + 2.0).min(100.0);
+            self.active_disaster = None;
+            let msg = if k == EmergencyKind::EngineFire {
+                format!("ARFF: fire on {} is out, engine cooled and secured. Crew can continue.", cs)
+            } else {
+                format!("Paramedics have the patient from {} — on the way to hospital. Aircraft free to continue.", cs)
+            };
+            self.state.log_event(LogKind::Score, &cs, "Emergency resolved by the emergency services (+2 reputation)");
+            self.state.push_caption("ARFF Station", "RESOLVED", CaptionCategory::Emergency, msg, 6.0);
+        }
+        for cs in evacuated {
+            self.state.stats.incidents += 1;
+            self.state.profile.reputation = (self.state.profile.reputation - 10.0).max(0.0);
+            self.active_disaster = None;
+            self.state.log_event(LogKind::Incident, &cs, "No fire services arrived — crew evacuated the burning aircraft down the slides (-10 reputation)");
+            self.state.push_caption(&cs, "EVACUATE", CaptionCategory::Emergency, "No fire trucks! Evacuate, evacuate — everybody out via the slides!".to_string(), 7.0);
+        }
     }
 
     /// Remove aircraft `i` from the sky / ground and leave a burning wreck.
@@ -938,6 +1029,9 @@ impl Simulation {
                     .iter_mut()
                     .find(|a| a.id == aircraft_id)
                     .ok_or_else(|| "Aircraft not found".to_string())?;
+                if matches!(ac.emergency, EmergencyKind::EngineFire | EmergencyKind::MedicalEmergency) {
+                    return Err(format!("{} has an emergency on board — send the fire brigade, not a takeoff clearance", ac.radio_callsign));
+                }
                 ac.cleared_for_takeoff = true;
                 ac.hold_short = false;
                 let rw_name = ap.runways[ac.assigned_runway].designator_a;
@@ -1151,15 +1245,36 @@ impl Simulation {
                     .iter_mut()
                     .find(|a| a.id == aircraft_id)
                     .ok_or_else(|| "Aircraft not found".to_string())?;
-                ac.cleared_to_land = true;
-                ac.cleared_for_takeoff = true;
+                let airborne = ac.pos[1] > 1.0 || matches!(ac.phase, FlightPhase::InboundApproach | FlightPhase::FinalApproach | FlightPhase::GoAround);
+                if airborne {
+                    ac.cleared_to_land = true;
+                }
                 let cs = ac.radio_callsign.clone();
+                let acpos = [ac.pos[0], ac.pos[2]];
                 self.tower.alarm_flash_s = 6.0;
+                // priority always brings the fire brigade out: standing by at the runway for an arrival, at the aircraft on the ground
+                self.arff = Some(ArffJob { aircraft_id: Some(aircraft_id), pos: acpos, age_s: 0.0 });
                 let prio_rwy = ap.runways[ac.assigned_runway % ap.runways.len()].designator_a.to_string();
                 self.radio_exchange(&cs, Instr::EmergencyPriority { rwy: prio_rwy }, false);
                 let narr = format!("Emergency priority granted for {} — ARFF fire & medical crews rolling!", cs);
                 self.state.captions.submit(crate::state::captions::TxRequest::new(&cs, "PRIORITY", CaptionCategory::Emergency, narr).min_duration(5.0).clock(self.state.sim_clock_min()).silent());
                 Ok(format!("Priority granted to {}", cs))
+            }
+            AtcCommand::DispatchArff { aircraft_id } => {
+                let (cs, pos) = match aircraft_id {
+                    Some(id) => {
+                        let ac = self.aircraft.iter().find(|a| a.id == id).ok_or_else(|| "Aircraft not found".to_string())?;
+                        (ac.radio_callsign.clone(), [ac.pos[0], ac.pos[2]])
+                    }
+                    None => {
+                        let c = self.crash_sites.last().ok_or_else(|| "No emergency to send the fire brigade to".to_string())?;
+                        (c.callsign.clone(), c.pos)
+                    }
+                };
+                self.arff = Some(ArffJob { aircraft_id, pos, age_s: 0.0 });
+                self.tower.alarm_flash_s = 5.0;
+                self.state.push_caption("ARFF Station", "FIRE BRIGADE", CaptionCategory::Emergency, format!("Fire tenders and ambulance rolling to {} — lights and sirens.", cs), 5.0);
+                Ok(format!("Fire brigade dispatched to {}", cs))
             }
             AtcCommand::ShooRunwayPark {} => {
                 for p in &mut self.ground.people {
@@ -1445,7 +1560,20 @@ impl Simulation {
         let deice_mult = 1.0 + f32::from(self.state.profile.upgrade_level(UpgradeId::ExpressDeIce)) * 0.35;
         let crew_mult = 1.0 + f32::from(self.state.profile.upgrade_level(UpgradeId::ExtraGroundCrew)) * 0.3;
         let emg = self.active_disaster.is_some() || self.tower.alarm_flash_s > 0.0;
-        let crash_target = self.crash_sites.iter().find(|c| c.fire > 0.0).map(|c| [c.pos[0], c.pos[1]]);
+        let crash_target = self.crash_sites.iter().find(|c| c.fire > 0.0).map(|c| ([c.pos[0], c.pos[1]], true)).or_else(|| {
+            // an arrival still in the air: wait beside the runway it will land on
+            self.arff.as_ref().map(|j| {
+                match j.aircraft_id.and_then(|id| self.aircraft.iter().find(|a| a.id == id)) {
+                    Some(a) if a.pos[1] > 1.0 => {
+                        let rw = &ap.runways[a.assigned_runway % ap.runways.len()];
+                        let h = rw.heading_deg.to_radians();
+                        ([rw.center[0] + h.cos() * (rw.width_m * 0.5 + 60.0), rw.center[1] + h.sin() * (rw.width_m * 0.5 + 60.0)], false)
+                    }
+                    Some(a) => (j.pos, a.emergency == EmergencyKind::EngineFire),
+                    None => (j.pos, true),
+                }
+            })
+        });
         self.ground.tick(ap, &self.aircraft, emg || crash_target.is_some(), crash_target, deice_mult, crew_mult, dt, &mut self.rng);
         for raw_msg in self.ground.pending_bag_captions.drain(..) {
             if self.state.mode != GameMode::Landing {
@@ -1688,11 +1816,27 @@ impl Simulation {
                         ac.nag_s = 0.0;
                         ac.landing_lights = false;
                         events.push((LogKind::Info, ac.radio_callsign.clone(), format!("Landed runway {}, vacating — awaiting taxi instructions", rw.designator_a)));
-                        completed_movements.push((true, ac.radio_callsign.clone(), ac.emergency));
-                        ac.emergency = EmergencyKind::None;
+                        if matches!(ac.emergency, EmergencyKind::EngineFire | EmergencyKind::MedicalEmergency) {
+                            // stops clear of the runway and waits for the fire brigade / ambulance (resolved in step_crashes)
+                            completed_movements.push((true, ac.radio_callsign.clone(), EmergencyKind::None));
+                            ac.emergency_s = 0.0;
+                        } else {
+                            completed_movements.push((true, ac.radio_callsign.clone(), ac.emergency));
+                            ac.emergency = EmergencyKind::None;
+                        }
                     }
                 }
                 FlightPhase::TaxiToGate | FlightPhase::TaxiToRunway | FlightPhase::TaxiToDeIce => {
+                    if matches!(ac.emergency, EmergencyKind::EngineFire | EmergencyKind::MedicalEmergency) {
+                        // crew stops the aircraft and waits for the emergency services
+                        ac.speed_kts = 0.0;
+                        ac.hold_msg = if ac.emergency == EmergencyKind::EngineFire {
+                            "stopped with an engine fire, request the fire brigade".to_string()
+                        } else {
+                            "stopped with a medical emergency, request an ambulance".to_string()
+                        };
+                        continue;
+                    }
                     if !auto_mode && !ac.taxi_cleared {
                         ac.speed_kts = 0.0;
                         continue;
@@ -2380,6 +2524,31 @@ mod tests {
         let edge_r = (r * 0.84).max(4.4);
         assert!(x > edge_r + 0.5, "never reached the balcony: x={x} z={z} edge={edge_r}");
         assert!(tower::balcony_walkable(r, x, z));
+    }
+
+    #[test]
+    fn fire_brigade_puts_out_a_ground_engine_fire() {
+        let mut sim = Simulation::new();
+        sim.start_freeform("KSFO", Some(14.0), Some(WeatherType::Clear));
+        sim.tower.cutscene = tower::CutsceneKind::None;
+        let id = sim.aircraft.iter().find(|a| a.pos[1] < 1.0).map(|a| a.id).expect("ground aircraft");
+        {
+            let a = sim.aircraft.iter_mut().find(|a| a.id == id).unwrap();
+            a.phase = FlightPhase::TaxiToRunway;
+            a.emergency = EmergencyKind::EngineFire;
+        }
+        assert!(sim.issue_command(AtcCommand::ClearTakeoff { aircraft_id: id }).is_err(), "no takeoff with a fire on board");
+        sim.issue_command(AtcCommand::DispatchArff { aircraft_id: Some(id) }).expect("dispatch");
+        let handled0 = sim.state.profile.total_emergencies_handled;
+        for _ in 0..(140 * 10) {
+            sim.tick(0.1);
+            if sim.aircraft.iter().find(|a| a.id == id).map(|a| a.emergency == EmergencyKind::None).unwrap_or(true) {
+                break;
+            }
+        }
+        let a = sim.aircraft.iter().find(|a| a.id == id).expect("aircraft still there");
+        assert_eq!(a.emergency, EmergencyKind::None, "fire brigade should have put the fire out");
+        assert_eq!(sim.state.profile.total_emergencies_handled, handled0 + 1);
     }
 
     #[test]

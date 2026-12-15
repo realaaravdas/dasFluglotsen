@@ -102,6 +102,15 @@ pub fn can_route(a: &Aircraft) -> bool {
 
 pub fn status_of(a: &Aircraft) -> Status {
     let mk = |short: &str, long: &str, sev: Sev, waiting: bool| Status { short: short.to_string(), long: long.to_string(), sev, waiting };
+    if a.pos[1] <= 1.0 && a.phase != FlightPhase::LandingRollout {
+        match a.emergency {
+            EmergencyKind::EngineFire => return mk("ENG FIRE", "engine fire on the ground: send the fire brigade", Sev::Alert, true),
+            EmergencyKind::MedicalEmergency => return mk("MEDICAL", "medical emergency on board: send an ambulance", Sev::Alert, true),
+            _ => {}
+        }
+    } else if a.emergency == EmergencyKind::EngineFire && !a.cleared_to_land {
+        return mk("MAYDAY", "engine fire: grant emergency priority (cleared to land) before it is too late", Sev::Alert, true);
+    }
     match a.phase {
         FlightPhase::TaxiToGate | FlightPhase::TaxiToRunway | FlightPhase::TaxiToDeIce => {
             let hm = a.hold_msg.as_str();
@@ -228,7 +237,22 @@ pub fn actions_for(sim: &Simulation, a: &Aircraft) -> Vec<Action> {
         v.push(act("De-ice", Kind::Info, Act::Cmd(AtcCommand::SendToDeIce { aircraft_id: id }), "Send to the de-icing pad"));
     }
     if a.emergency != EmergencyKind::None {
-        v.push(act("Emergency priority", Kind::Danger, Act::Cmd(AtcCommand::GrantEmergencyPriority { aircraft_id: id }), "Grant priority and clear the runway"));
+        let airborne = a.pos[1] > 1.0;
+        if airborne && !a.cleared_to_land {
+            v.push(act("Emergency priority", Kind::Danger, Act::Cmd(AtcCommand::GrantEmergencyPriority { aircraft_id: id }), "Acknowledge the MAYDAY: cleared to land with priority, fire brigade stands by at the runway"));
+        }
+        let sent = sim.arff.as_ref().map(|j| j.aircraft_id == Some(id)).unwrap_or(false);
+        if a.emergency != EmergencyKind::RadioBlackout {
+            let label = if a.emergency == EmergencyKind::MedicalEmergency { "Send ambulance" } else { "Send fire brigade" };
+            let mut b = act(
+                if sent { "Fire brigade en route".to_string() } else { label.to_string() },
+                Kind::Danger,
+                Act::Cmd(AtcCommand::DispatchArff { aircraft_id: Some(id) }),
+                "Dispatch the airport fire tenders and ambulance to this aircraft (they wait beside the runway while it is still in the air)",
+            );
+            b.enabled = !sent;
+            v.push(b);
+        }
     }
     v
 }

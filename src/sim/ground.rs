@@ -287,7 +287,7 @@ impl GroundOps {
         ap: &AirportDef,
         aircraft: &[Aircraft],
         emergency_active: bool,
-        crash_target: Option<[f32; 2]>,
+        crash_target: Option<([f32; 2], bool)>,
         deice_speed_mult: f32,
         crew_speed_mult: f32,
         dt: f32,
@@ -417,7 +417,7 @@ impl GroundOps {
                     }
                 }
                 GroundVehicleKind::FireTruck | GroundVehicleKind::Ambulance => {
-                    if let (Some(c), GroundVehicleKind::FireTruck) = (crash_target, v.kind) {
+                    if let (Some((c, spray)), GroundVehicleKind::FireTruck) = (crash_target, v.kind) {
                         // ARFF at a wreck: drive up, park upwind-ish ~28 m out and spray
                         v.beacon_on = true;
                         let k = (v.id % 4) as f32;
@@ -425,13 +425,13 @@ impl GroundOps {
                         v.target_pos = [c[0] + ang.cos() * 30.0, c[1] + ang.sin() * 30.0];
                         let d = dist2d([v.pos[0], v.pos[2]], v.target_pos);
                         drive_vehicle_towards(v, if d > 60.0 { 24.0 } else { (d * 0.4).clamp(0.0, 24.0) }, dt);
-                        v.active_spray = d < 12.0;
+                        v.active_spray = spray && d < 12.0;
                         if v.active_spray {
                             v.heading_deg = (c[0] - v.pos[0]).atan2(-(c[1] - v.pos[2])).to_degrees();
                         }
-                    } else if let (Some(c), GroundVehicleKind::Ambulance) = (crash_target, v.kind) {
+                    } else if let (Some((c, _)), GroundVehicleKind::Ambulance) = (crash_target, v.kind) {
                         v.beacon_on = true;
-                        v.target_pos = [c[0] - 45.0, c[1] + 40.0];
+                        v.target_pos = [c[0] - 24.0, c[1] + 20.0];
                         drive_vehicle_towards(v, 22.0, dt);
                     } else if emergency_active || emergency_ac.is_some() {
                         v.beacon_on = true;

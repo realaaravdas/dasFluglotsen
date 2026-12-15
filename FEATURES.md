@@ -939,3 +939,4 @@ Everything below was observed in code or in screenshots/tests during development
 2026-12-15  F-PLAYER-08b  Watch team: console dwell 28-60 s -> 9-23 s, new Chat task (two colleagues meet and talk), visible rack spots, spot test
 2026-12-15  F-WORLD-08  Terminal pedestrians (K_WALK) walk +-8 m with pauses at both ends (phone/stand) instead of +-6.5 m ping-pong
 2026-12-15  F-WORLD-09  Doorways carved clear of overlapping furniture/walls (215 sealed doors fixed); cab console band limited to bay bearings; DFL_COLLIDE/DFL_FOV debug knobs
+2026-12-15  F-WORLD-10  Console plant rebuilt: 30 stalked leaves with folded, wavy blades and a whole-leaf vein texture (new `leaf` family in tools/texgen.py, authored UVs kept)

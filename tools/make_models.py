@@ -362,6 +362,7 @@ class Model:
         "bezel": ("plastic", 1.0), "keyboard": ("plastic", 1.0), "keycap": ("plastic", 1.0), "chair_plastic": ("plastic", 1.0),
         "chair_mesh": ("fabric", 1.0), "chair_seat": ("fabric", 1.0),
         "wood_walnut": ("wood", 1.0), "granite": ("granite", 1.0),
+        "leaf_a": ("leaf", 1.0), "leaf_b": ("leaf", 1.0),
     }
     PAINT_AIR_MATS = ("livery_tail", "livery_trim", "radome", "spinner_white")
     FUSELAGE_MATS = ("livery_body",)   # keep the engine's UVs (t, theta/2pi); fuselage atlas embedded when meta has len
@@ -434,7 +435,8 @@ class Model:
                     if base in tmap:
                         fam, sc = tmap[base]
                         ts = tex_set(fam)
-                        UV = self._triplanar(P, N, {"alu_panel": 1.6, "steel_rust": 0.8, "rubber": 0.5, "paint_veh": 1.2}.get(fam, 1.0) / sc)
+                        if fam != "leaf":   # a leaf keeps its authored grid UVs (one whole-leaf texture)
+                            UV = self._triplanar(P, N, {"alu_panel": 1.6, "steel_rust": 0.8, "rubber": 0.5, "paint_veh": 1.2}.get(fam, 1.0) / sc)
                     elif base == "tyre":
                         ts = tex_set("tyre")
                     elif base in self.FUSELAGE_MATS and is_air:

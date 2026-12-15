@@ -53,8 +53,8 @@ MATS.update({
     "ceramic": ((0.95, 0.95, 0.93, 1), 0.2, 0.0, (0, 0, 0)),
     "terracotta": ((0.60, 0.29, 0.17, 1), 0.85, 0.0, (0, 0, 0)),
     "soil": ((0.10, 0.07, 0.045, 1), 0.95, 0.0, (0, 0, 0)),
-    "leaf_a": ((0.12, 0.40, 0.16, 1), 0.7, 0.0, (0, 0, 0)),
-    "leaf_b": ((0.20, 0.52, 0.22, 1), 0.7, 0.0, (0, 0, 0)),
+    "leaf_a": ((0.30, 0.62, 0.27, 1), 0.7, 0.0, (0, 0, 0)),
+    "leaf_b": ((0.40, 0.70, 0.30, 1), 0.7, 0.0, (0, 0, 0)),
     "rack_plate": ((0.55, 0.57, 0.60, 1), 0.4, 0.7, (0, 0, 0)),
     "rack_body": ((0.10, 0.11, 0.13, 1), 0.45, 0.4, (0, 0, 0)),
     "jug_blue": ((0.30, 0.58, 0.90, 1), 0.1, 0.0, (0.05, 0.12, 0.2)),
@@ -933,31 +933,57 @@ def build_coffee():
 #  8. small props: potted fern, binoculars, light gun, standing controller
 # ===============================================================================================================
 def build_plant():
-    """Potted fern on a console; origin at the pot base."""
+    """Potted rubber/monstera-style plant on a console; origin at the pot base.  Stems arch out of the soil, each carrying a
+    folded, wavy-edged leaf with a recessed midrib (5-column grid), so the foliage reads as real leaves, not flat cards."""
     m = Model("tower_plant")
-    m.revolve("terracotta", [(0.0, 0.0), (0.0, 0.085), (0.03, 0.095), (0.13, 0.12), (0.14, 0.125), (0.15, 0.115), (0.145, 0.11)], "y", (0, 0, 0), seg=16)
-    m.revolve("soil", [(0.135, 0.0), (0.135, 0.11)], "y", (0, 0, 0), seg=14)
-    rng = np.random.RandomState(3)
-    for i in range(16):
-        a = 2 * math.pi * i / 16 + rng.uniform(-0.2, 0.2)
-        reach = rng.uniform(0.18, 0.34)
-        lift = rng.uniform(0.2, 0.42)
-        mat = "leaf_a" if i % 2 else "leaf_b"
-        # blade: 4 stations curving outward then drooping
-        pts = []
-        for t in np.linspace(0, 1, 5):
-            rr = 0.02 + reach * t
-            yy = 0.12 + lift * math.sin(t * 1.6) - 0.05 * t * t
-            w = 0.045 * math.sin(math.pi * (0.15 + 0.85 * t) * 0.95) * (1 - 0.25 * t) + 0.004
-            pts.append((rr, yy, w))
-        P = np.zeros((5, 2, 3))
-        for k, (rr, yy, w) in enumerate(pts):
-            c = np.array([math.cos(a) * rr, yy, math.sin(a) * rr])
-            tn = np.array([-math.sin(a), 0, math.cos(a)])
-            P[k, 0] = c - tn * w
-            P[k, 1] = c + tn * w
-        m.grid(mat, P, closed=False, ref=np.array([[0, 0.0, 0]] * 5))
-        m.grid(mat, P[:, ::-1], closed=False, ref=np.array([[0, 0.0, 0]] * 5), flip=True)
+    m.revolve("terracotta", [(0.0, 0.0), (0.0, 0.085), (0.03, 0.095), (0.13, 0.12), (0.14, 0.125), (0.15, 0.115), (0.145, 0.11)], "y", (0, 0, 0), seg=20)
+    m.revolve("soil", [(0.135, 0.0), (0.135, 0.11)], "y", (0, 0, 0), seg=16)
+    rng = np.random.RandomState(11)
+    NL = 7  # stations along a leaf
+    for i in range(30):
+        a = 2 * math.pi * (i * 0.381966) + rng.uniform(-0.15, 0.15)           # golden-angle spread
+        tier = i / 29.0
+        stem_len = 0.10 + 0.22 * tier + rng.uniform(0.0, 0.06)
+        out0 = 0.015 + 0.03 * rng.rand()
+        lean = 0.35 + 0.7 * (1.0 - tier) + rng.uniform(-0.1, 0.1)             # outward lean of the stem, lower leaves splay more
+        dirx, dirz = math.cos(a), math.sin(a)
+        tn = np.array([-dirz, 0.0, dirx])
+        # stem: gentle arc from the soil outwards
+        sp = [np.array([dirx * out0, 0.115, dirz * out0])]
+        for t in np.linspace(0.25, 1.0, 4):
+            r_ = out0 + stem_len * lean * t * t * 0.9 + 0.01 * t
+            y_ = 0.115 + stem_len * (1.0 - 0.35 * lean) * math.sin(t * 1.25)
+            sp.append(np.array([dirx * r_, y_, dirz * r_]))
+        for k in range(len(sp) - 1):
+            tube(m, "leaf_stem" if False else "leaf_b", tuple(sp[k]), tuple(sp[k + 1]), 0.0042 - 0.001 * k * 0.5, seg=5)
+        base = sp[-1]
+        # leaf frame: along = continuing the stem direction drooping slightly, across = tangent
+        L = rng.uniform(0.14, 0.21) * (0.85 + 0.3 * tier)
+        W = L * rng.uniform(0.34, 0.46)
+        pitch = rng.uniform(0.05, 0.55)                                         # how much the blade rises from the stem tip
+        droop = rng.uniform(0.15, 0.55)
+        yaw_j = rng.uniform(-0.35, 0.35)
+        fwd0 = np.array([math.cos(a + yaw_j) * math.cos(pitch), math.sin(pitch), math.sin(a + yaw_j) * math.cos(pitch)])
+        up_ref = np.array([0.0, 1.0, 0.0])
+        mat = "leaf_a" if i % 3 else "leaf_b"
+        phase = rng.uniform(0, 6.28)
+        cols = (-1.0, -0.5, 0.0, 0.5, 1.0)
+        P = np.zeros((NL, len(cols), 3))
+        for k in range(NL):
+            t = k / (NL - 1)
+            # centre line: straight start then drooping under its own weight
+            c = base + fwd0 * (L * t) + np.array([0.0, -droop * L * t * t, 0.0])
+            ww = W * math.sin(math.pi * min(1.0, 0.08 + 0.92 * t) ** 0.85) ** 0.9 * (1.0 - 0.1 * t)
+            across = np.cross(fwd0, up_ref)
+            na = np.linalg.norm(across)
+            across = across / na if na > 1e-6 else tn
+            for j, u in enumerate(cols):
+                # V-fold along the midrib (edges lift), wavy margin, slight curl at the tip
+                y = 0.55 * abs(u) * ww * 0.45 + 0.005 * math.sin(t * 13.0 + phase + u * 2.0) * abs(u) - 0.12 * ww * (1.0 - abs(u)) * 0.0
+                P[k, j] = c + across * (u * ww) + np.array([0.0, y, 0.0])
+        ref = np.array([[0.0, 0.0, 0.0]] * NL)
+        m.grid(mat, P, closed=False, ref=np.array([[0.0, 0.0, 0.0]] * NL))
+        m.grid(mat, P[:, ::-1], closed=False, ref=np.array([[0.0, 0.0, 0.0]] * NL), flip=True)
     return m
 
 

@@ -20,7 +20,7 @@ F = np.float32
 TILE_M = {"alu_panel": 2.4, "steel_rust": 0.8, "rubber": 0.5, "paint_veh": 1.2, "paint_air": 3.2, "tyre": 0.0,
           # interior families (tower cab): ~0.5-2 mm per texel
           "carpet": 0.5, "ceiling": 0.6, "laminate": 0.5, "paint_wall": 1.0, "brushed": 0.4, "plastic": 0.3,
-          "fabric": 0.25, "wood": 0.8, "granite": 0.4, "skin": 0.2, "hair": 0.1}
+          "fabric": 0.25, "wood": 0.8, "granite": 0.4, "skin": 0.2, "hair": 0.1, "leaf": 0.0}
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -520,6 +520,38 @@ def hair(n=512, seed=161):
     return _pack(col, rough, np.ones((n, n), F), nm)
 
 
+def leaf(n=512, seed=171):
+    """One whole broad leaf (UV 0..1, x = along the blade, y = across, midrib at y = 0.5): pinnate veins sweeping towards the
+    tip, a pale midrib, waxy mottling, slightly paler margin.  Albedo is *relative* (the material factor supplies the green)."""
+    x = (np.arange(n, dtype=F)[None, :] + 0.5) / n
+    y = (np.arange(n, dtype=F)[:, None] + 0.5) / n
+    x = np.broadcast_to(x, (n, n))
+    y = np.broadcast_to(y, (n, n))
+    d = np.abs(y - 0.5) * 2.0                                   # 0 at the midrib, 1 at the margin
+    low = tile_noise(n, 1.6, seed)
+    mid = tile_noise(n, 0.8, seed + 1)
+    fine = tile_noise(n, 0.3, seed + 2)
+    # pinnate side veins: lines x - k*d = const, slightly curved, ~11 per leaf half
+    ph = (x * 11.0 - d * 1.5 - 0.35 * d * d + (mid - 0.5) * 0.25) % 1.0
+    vein = sstep(np.abs(ph - 0.5) * 2.0, 0.80, 0.97)
+    vein *= (1.0 - sstep(d, 0.88, 1.0)) * sstep(d, 0.03, 0.12)
+    # fine reticulate veinlets
+    ret = 1.0 - np.abs(2 * tile_noise(n, 0.55, seed + 3) - 1.0)
+    ret = sstep(ret, 0.86, 0.98) * 0.5 * (1.0 - d * 0.4)
+    rib = 1.0 - sstep(d, 0.0, 0.045 * (1.0 - 0.6 * x) + 0.012)
+    margin = sstep(d, 0.86, 1.0)
+    shade = 0.78 + (low - 0.5) * 0.30 + (mid - 0.5) * 0.14 + (fine - 0.5) * 0.06
+    r = shade * 0.50 + vein * 0.30 + ret * 0.12 + rib * 0.42 + margin * 0.10
+    g = shade * 0.82 + vein * 0.17 + ret * 0.07 + rib * 0.18 + margin * 0.04
+    b = shade * 0.46 + vein * 0.12 + ret * 0.05 + rib * 0.26
+    col = np.stack([r, g, b], -1)
+    rough = 0.38 + (fine - 0.5) * 0.10 + vein * 0.10 + (low - 0.5) * 0.12
+    hm = -vein * 0.0004 - ret * 0.00015 + rib * 0.0003 + (fine - 0.5) * 0.00004
+    mpp = 0.16 / n
+    nm = normal_from_height_phys(hm, mpp, mpp, 1.6, wrap_x=False)
+    return _pack(col, rough, np.zeros((n, n), F), nm)
+
+
 # ----------------------------------------------------------------------------------------------------------------------
 # per-aircraft fuselage map
 # ----------------------------------------------------------------------------------------------------------------------
@@ -634,7 +666,7 @@ def fuselage(L, D=3.8, w=2048, h=1024, seed=51, win_y=0.30, doors=(), wing_t=0.4
 
 SETS = {"alu_panel": alu_panel, "paint_air": paint_air, "paint_veh": paint_veh, "steel_rust": steel_rust, "rubber": rubber, "tyre": tyre,
         "carpet": carpet, "ceiling": ceiling, "laminate": laminate, "paint_wall": paint_wall, "brushed": brushed, "plastic": plastic,
-        "fabric": fabric, "wood": wood, "granite": granite, "skin": skin, "hair": hair}
+        "fabric": fabric, "wood": wood, "granite": granite, "skin": skin, "hair": hair, "leaf": leaf}
 _cache = {}
 
 

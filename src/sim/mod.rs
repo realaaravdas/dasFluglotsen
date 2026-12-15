@@ -1601,11 +1601,19 @@ impl Simulation {
         let net = &self.taxinet;
         let diff = self.state.difficulty;
         let mut ground_blocked: Vec<String> = Vec::new();
-        let ground_pos: Vec<(u32, [f32; 2], f32)> = self
+        // (id, position, heading, moving, parked-on-purpose) of everything on the taxiways
+        let ground_pos: Vec<GroundSlot> = self
             .aircraft
             .iter()
             .filter(|a| matches!(a.phase, FlightPhase::TaxiToGate | FlightPhase::TaxiToRunway | FlightPhase::TaxiToDeIce | FlightPhase::HoldShort | FlightPhase::LineUpAndWait | FlightPhase::DeIcing))
-            .map(|a| (a.id, [a.pos[0], a.pos[2]], a.heading_deg))
+            .map(|a| GroundSlot {
+                id: a.id,
+                pos: [a.pos[0], a.pos[2]],
+                hdg: a.heading_deg,
+                moving: a.speed_kts > 0.5,
+                holding: matches!(a.phase, FlightPhase::HoldShort | FlightPhase::LineUpAndWait | FlightPhase::DeIcing) || !a.hold_msg.is_empty() || !a.taxi_cleared,
+                sep_wait: a.sep_wait_s,
+            })
             .collect();
         // runway occupancy snapshot: (id, runway index, is rolling)
         let occupied: Vec<(u32, usize, [f32; 2])> = self
@@ -1864,22 +1872,18 @@ impl Simulation {
                                 }
                             }
                         }
-                        // ground separation: never drive into an aircraft ahead
-                        let rad = ac.heading_deg.to_radians();
-                        let (fx, fz) = (rad.sin(), -rad.cos());
-                        let blocked = ground_pos.iter().any(|(oid, op, _)| {
-                            if *oid == ac.id {
-                                return false;
-                            }
-                            let (dx, dz) = (op[0] - ac.pos[0], op[1] - ac.pos[2]);
-                            let d = (dx * dx + dz * dz).sqrt();
-                            d < 42.0 && d > 0.1 && (dx * fx + dz * fz) / d > 0.62
-                        });
+                        // ground separation: never drive into an aircraft ahead, but never wait on each other for ever
+                        let me = GroundSlot { id: ac.id, pos: [ac.pos[0], ac.pos[2]], hdg: ac.heading_deg, moving: true, holding: false, sep_wait: ac.sep_wait_s };
+                        let blocked = ground_pos.iter().any(|o| ground_yields(&me, o));
                         if blocked {
                             ac.speed_kts = 0.0;
-                            ground_blocked.push(ac.radio_callsign.clone());
+                            ac.sep_wait_s += dt;
+                            if ac.sep_wait_s > 6.0 {
+                                ground_blocked.push(ac.radio_callsign.clone());
+                            }
                             continue;
                         }
+                        ac.sep_wait_s = 0.0;
                     }
                     if ac.taxi_step < ac.taxi_route.len() {
                         let target_id = &ac.taxi_route[ac.taxi_step];
@@ -2925,6 +2929,53 @@ mod tests {
     }
 }
 
+/// One aircraft on the taxiways, as seen by the ground-separation check.
+#[derive(Clone, Copy, Debug)]
+struct GroundSlot {
+    id: u32,
+    pos: [f32; 2],
+    hdg: f32,
+    moving: bool,
+    /// Stopped on purpose (holding short, lined up, de-icing, waiting for the controller): a queue forms behind it.
+    holding: bool,
+    sep_wait: f32,
+}
+
+const SEP_RANGE_M: f32 = 42.0;
+
+/// Is `o` inside the forward cone of `a` (within `SEP_RANGE_M`, about +-52 deg of the nose)?
+fn ahead_of(a: &GroundSlot, o: &GroundSlot) -> bool {
+    let rad = a.hdg.to_radians();
+    let (dx, dz) = (o.pos[0] - a.pos[0], o.pos[1] - a.pos[1]);
+    let d = (dx * dx + dz * dz).sqrt();
+    d < SEP_RANGE_M && d > 0.1 && (dx * rad.sin() - dz * rad.cos()) / d > 0.62
+}
+
+/// Ground right-of-way: must `me` stop for `o`?
+/// * following in the same direction: queue behind it (unless it has sat dead still, not holding on purpose, for a
+///   minute: it is stuck itself, so overtake through it rather than freeze the whole line);
+/// * two aircraft that see each other (head-on, or meeting at an intersection): the one that has waited longer goes
+///   first (ties: lower id), the other gives way;
+/// * something stopped across our path: give way for 15 s, then squeeze past.
+fn ground_yields(me: &GroundSlot, o: &GroundSlot) -> bool {
+    if o.id == me.id || !ahead_of(me, o) {
+        return false;
+    }
+    let dh = ((me.hdg - o.hdg + 540.0).rem_euclid(360.0) - 180.0).abs();
+    if dh < 45.0 {
+        let o_stuck = !o.moving && !o.holding && o.sep_wait > 60.0;
+        return !(o_stuck && me.sep_wait > 20.0);
+    }
+    if ahead_of(o, me) {
+        let me_first = me.sep_wait > o.sep_wait + 0.5 || ((me.sep_wait - o.sep_wait).abs() <= 0.5 && me.id < o.id);
+        return !me_first;
+    }
+    if o.moving {
+        return true;
+    }
+    me.sep_wait < 15.0
+}
+
 #[cfg(test)]
 mod dbg_tests {
     use super::*;
@@ -2939,6 +2990,130 @@ mod dbg_tests {
                 let ph: Vec<String> = sim.aircraft.iter().map(|a| format!("{:?}@{:.0},{:.0}", a.phase, a.pos[0], a.pos[2])).collect();
                 let jobs: Vec<String> = sim.ground.vehicles.iter().filter(|v| v.assigned_aircraft_id.is_some()).map(|v| format!("{:?}:{:?}", v.kind, v.job)).collect();
                 eprintln!("t={} ac={:?}\n jobs={:?}", i / 10, ph, jobs);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod taxi_flow_tests {
+    use super::*;
+    use crate::sim::aircraft::{find_taxi_path, nearest_node_id};
+
+    /// A perfect controller: answers every request the moment it is made (auto taxi, or the shortest route as a
+    /// player route when `routes` is set). Returns (callsign, phase, seconds) of aircraft that sat still while cleared.
+    pub(super) fn run_bot(icao: &str, minutes: f32, routes: bool, level: f32) -> (Vec<(String, String, f32)>, u32) {
+        let mut sim = Simulation::new();
+        sim.start_freeform(icao, Some(10.0), Some(WeatherType::Clear));
+        sim.state.difficulty.level = level;
+        sim.tower.cutscene = CutsceneKind::None;
+        let mut still: std::collections::HashMap<u32, ([f32; 2], f32)> = std::collections::HashMap::new();
+        let mut stuck: Vec<(String, String, f32)> = Vec::new();
+        let mut seen: std::collections::HashSet<(u32, bool)> = std::collections::HashSet::new();
+        let dt = 0.1;
+        let n = (minutes * 600.0) as usize;
+        for i in 0..n {
+            sim.tick(dt);
+            if i % 10 != 0 {
+                continue;
+            }
+            let ap = sim.current_airport();
+            let mut cmds = Vec::new();
+            for a in &sim.aircraft {
+                let id = a.id;
+                let hm = a.hold_msg.as_str();
+                if a.emergency != EmergencyKind::None && sim.arff.is_none() && a.emergency != EmergencyKind::RadioBlackout {
+                    cmds.push(AtcCommand::DispatchArff { aircraft_id: Some(id) });
+                }
+                match a.phase {
+                    FlightPhase::InboundApproach | FlightPhase::FinalApproach if !a.cleared_to_land => cmds.push(AtcCommand::ClearLand { aircraft_id: id, runway_idx: None }),
+                    FlightPhase::HoldShort | FlightPhase::LineUpAndWait if !a.cleared_for_takeoff => cmds.push(AtcCommand::ClearTakeoff { aircraft_id: id }),
+                    FlightPhase::TaxiToGate | FlightPhase::TaxiToRunway | FlightPhase::TaxiToDeIce => {
+                        if hm.contains("cross") {
+                            cmds.push(AtcCommand::CrossRunway { aircraft_id: id });
+                        } else if hm.contains("continue") {
+                            cmds.push(AtcCommand::ContinueTaxi { aircraft_id: id });
+                        } else if !a.taxi_cleared || hm.contains("further taxi") {
+                            let to_gate = a.phase == FlightPhase::TaxiToGate;
+                            if routes {
+                                let start = nearest_node_id(ap, [a.pos[0], a.pos[2]], None);
+                                let dest = if to_gate { a.assigned_gate_id.clone() } else { ap.runways[a.assigned_runway % ap.runways.len()].node_a.to_string() };
+                                let nodes = find_taxi_path(ap, &start, &dest);
+                                if nodes.len() >= 2 {
+                                    cmds.push(AtcCommand::TaxiRoute { aircraft_id: id, nodes, hold_short: None });
+                                }
+                            } else if to_gate {
+                                cmds.push(AtcCommand::TaxiToGate { aircraft_id: id });
+                            } else {
+                                cmds.push(AtcCommand::TaxiToRunway { aircraft_id: id, runway_idx: a.assigned_runway });
+                            }
+                        }
+                    }
+                    FlightPhase::AtGateTurnaround if a.turnaround_timer_s <= 0.0 && !a.pushback_cleared => {
+                        if routes {
+                            let start = nearest_node_id(ap, [a.pos[0], a.pos[2]], None);
+                            let dest = ap.runways[a.assigned_runway % ap.runways.len()].node_a.to_string();
+                            let nodes = find_taxi_path(ap, &start, &dest);
+                            if nodes.len() >= 2 {
+                                cmds.push(AtcCommand::TaxiRoute { aircraft_id: id, nodes, hold_short: None });
+                            }
+                        } else {
+                            cmds.push(AtcCommand::TaxiToRunway { aircraft_id: id, runway_idx: a.assigned_runway });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for c in cmds {
+                let _ = sim.issue_command(c);
+            }
+            // anything cleared to taxi that has not moved 2 m in 90 s is stuck
+            let t = i as f32 * dt;
+            for a in &sim.aircraft {
+                if a.phase == FlightPhase::TakeoffRoll || a.phase == FlightPhase::AtGateTurnaround {
+                    seen.insert((a.id, a.phase == FlightPhase::TakeoffRoll));
+                }
+                let taxiing = matches!(a.phase, FlightPhase::TaxiToGate | FlightPhase::TaxiToRunway | FlightPhase::TaxiToDeIce | FlightPhase::Pushback);
+                if !taxiing || a.emergency != EmergencyKind::None {
+                    still.remove(&a.id);
+                    continue;
+                }
+                let p = [a.pos[0], a.pos[2]];
+                let e = still.entry(a.id).or_insert((p, t));
+                if dist2d(e.0, p) > 2.0 {
+                    *e = (p, t);
+                } else if t - e.1 > 90.0 && !stuck.iter().any(|s| s.0 == a.radio_callsign) {
+                    stuck.push((a.radio_callsign.clone(), format!("{:?} step {}/{} hold='{}' cleared={}", a.phase, a.taxi_step, a.taxi_route.len(), a.hold_msg, a.taxi_cleared), t));
+                }
+            }
+        }
+        (stuck, seen.len() as u32)
+    }
+
+    #[test]
+    fn no_aircraft_freezes_on_the_taxiways_under_a_perfect_controller() {
+        // separation deadlocks (head-on, intersections, queues behind a stuck aircraft) used to freeze cleared traffic
+        for (routes, level) in [(false, 0.3), (true, 0.8)] {
+            let (stuck, done) = run_bot("KSFO", 45.0, routes, level);
+            assert!(stuck.is_empty(), "routes={routes}: stuck {stuck:?}");
+            assert!(done > 30, "routes={routes}: only {done} movements in 45 min");
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn dbg_taxi_flow() {
+        let mut runs: Vec<(&str, bool, f32, f32)> = vec![("KSFO", false, 0.3, 120.0), ("KSFO", true, 0.8, 120.0)];
+        for ap in crate::data::airports::all_airports() {
+            if ap.icao != "KSFO" {
+                { let r = ap.icao.as_bytes()[0] % 2 == 0; runs.push((ap.icao, r, if r { 0.8 } else { 0.3 }, 30.0)); }
+            }
+        }
+        for (icao, routes, level, mins) in runs {
+            let (stuck, done) = run_bot(icao, mins, routes, level);
+            eprintln!("{icao} routes={routes} {mins} min: movements {done}, stuck {}:", stuck.len());
+            for s in &stuck {
+                eprintln!("  {} {} at t={:.0}", s.0, s.1, s.2);
             }
         }
     }

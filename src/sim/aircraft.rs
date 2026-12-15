@@ -89,6 +89,10 @@ pub struct Aircraft {
     pub hold_short_node: Option<String>,
     #[serde(default)]
     pub hold_msg: String,
+    /// Seconds this aircraft has been held by ground separation (another aircraft ahead); drives the right-of-way
+    /// timeout in `step_aircraft` so two aircraft can never wait on each other for ever.
+    #[serde(default)]
+    pub sep_wait_s: f32,
     pub turnaround_total_s: f32,
     pub emergency: EmergencyKind,
     pub squawk: u16,
@@ -322,6 +326,7 @@ pub fn spawn_aircraft<R: Rng>(
             cross_cleared: false,
             hold_short_node: None,
             hold_msg: String::new(),
+            sep_wait_s: 0.0,
             turnaround_total_s: 28.0,
             emergency: EmergencyKind::None,
             squawk,
@@ -384,6 +389,7 @@ pub fn spawn_aircraft<R: Rng>(
             cross_cleared: false,
             hold_short_node: None,
             hold_msg: String::new(),
+            sep_wait_s: 0.0,
             turnaround_total_s: 24.0,
             emergency: EmergencyKind::None,
             squawk,

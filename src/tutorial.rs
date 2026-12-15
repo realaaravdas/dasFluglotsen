@@ -23,7 +23,7 @@ pub const STEPS: &[Step] = &[
     },
     Step {
         title: "Launch the camera drone",
-        body: "Press B to launch a camera drone from the tower and fly it over the field: W A S D to fly, Space to climb, Ctrl or C to descend, Shift to boost. Press B again to recall it. Aircraft stop for a drone parked in their way, so do not hover over a runway.",
+        body: "Press B to launch the camera drone from the balcony. It flies like a real one: W and S tilt it forward and back, A and D roll it sideways, the mouse turns it and tilts the camera, Space climbs, Ctrl or C descends, Shift is sport mode. It has momentum, drifts in the wind, runs on a battery and stays inside the airport. Aircraft stop for a drone in their way, and if you hit one the drone is destroyed (and may set an engine on fire). Press B again to recall it.",
         hint: "B launch / recall  |  Space up  |  Ctrl down  |  Shift boost",
         wait_computer_open: false,
     },

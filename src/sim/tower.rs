@@ -69,15 +69,42 @@ fn in_door_corridor(x: f32, z: f32) -> bool {
     x * dx + z * dz > 0.0 && (x * dz - z * dx).abs() < 0.62
 }
 
-/// Free-flying camera drone launched from the tower.
+/// Camera drone launched from the tower balcony and flown like a real quadcopter (flight model in `sim::drone`).
 #[derive(Debug, Clone, Default)]
 pub struct DroneState {
     pub active: bool,
     pub pos: [f32; 3],
+    /// Body heading (the mouse turns it at up to 120 deg/s).
     pub yaw_deg: f32,
+    /// Camera gimbal pitch (-90 straight down .. +25).
     pub pitch_deg: f32,
+    /// Sport mode (Shift): steeper tilt, faster.
     pub boost: bool,
+    /// Throttle stick -1..1 (Space / Ctrl).
     pub up: f32,
+    /// Right stick: [forward, right] -1..1 (W/S, D/A).
+    pub stick: [f32; 2],
+    /// Mouse yaw not yet flown.
+    pub yaw_cmd: f32,
+    pub yaw_rate: f32,
+    pub vel: [f32; 3],
+    /// Body attitude [pitch forward, roll right] in degrees.
+    pub tilt: [f32; 2],
+    /// 0..1
+    pub battery: f32,
+    pub landed: bool,
+    pub home: [f32; 3],
+    /// `drone::WARN_*` bits for the HUD.
+    pub warn: u8,
+    /// Distance to the nearest airframe (m).
+    pub prox_m: f32,
+    /// Camera vibration amount.
+    pub shake: f32,
+    pub age_s: f32,
+    /// Seconds until a replacement drone is ready after a loss.
+    pub lost_cd: f32,
+    /// Where the last drone came down and how long ago (for debris FX).
+    pub crash: Option<([f32; 3], f32)>,
 }
 
 /// True when the player (radius 0.35 m) at cab-local (x, z) would overlap furniture, a console bay or a colleague.
@@ -776,17 +803,12 @@ impl TowerSim {
             self.binoculars_zoom = false;
         }
         if self.drone.active {
-            // the drone steals the controls: mouse looks, WASD flies, Space/Ctrl climb and descend
-            self.drone.yaw_deg = (self.drone.yaw_deg + yaw_delta).rem_euclid(360.0);
-            self.drone.pitch_deg = (self.drone.pitch_deg + pitch_delta).clamp(-85.0, 85.0);
-            let sp = if self.drone.boost { 70.0 } else { 22.0 } * dt;
-            let yr = self.drone.yaw_deg.to_radians();
-            let pr = self.drone.pitch_deg.to_radians();
-            let (fx, fz) = (yr.sin(), -yr.cos());
-            self.drone.pos[0] += (fx * pr.cos() * fwd + yr.cos() * right) * sp;
-            self.drone.pos[2] += (fz * pr.cos() * fwd + yr.sin() * right) * sp;
-            self.drone.pos[1] += (pr.sin() * fwd + self.drone.up) * sp;
-            self.drone.pos[1] = self.drone.pos[1].clamp(1.5, 450.0);
+            // the drone steals the controls: W/S pitch and A/D roll stick, mouse X yaws the airframe, mouse Y tilts
+            // the gimbal, Space / Ctrl throttle. The flight model runs in `Simulation::tick` (sim::drone).
+            let _ = dt;
+            self.drone.stick = [fwd.clamp(-1.0, 1.0), right.clamp(-1.0, 1.0)];
+            self.drone.yaw_cmd = (self.drone.yaw_cmd + yaw_delta).clamp(-180.0, 180.0);
+            self.drone.pitch_deg = (self.drone.pitch_deg + pitch_delta).clamp(-90.0, 25.0);
             return;
         }
         self.yaw_deg = (self.yaw_deg + yaw_delta).rem_euclid(360.0);
@@ -971,11 +993,8 @@ impl TowerSim {
             }
         }
         if self.drone.active && self.cutscene == CutsceneKind::None {
-            let yr = self.drone.yaw_deg.to_radians();
-            let pr = self.drone.pitch_deg.to_radians();
-            let p = self.drone.pos;
-            let look = [p[0] + yr.sin() * pr.cos() * 100.0, p[1] + pr.sin() * 100.0, p[2] - yr.cos() * pr.cos() * 100.0];
-            return (p, look, 74.0, 0.0);
+            let (p, look, roll) = self.drone.camera(self.drone.age_s);
+            return (p, look, 82.0, roll);
         }
         match self.cutscene {
             CutsceneKind::TowerEntry | CutsceneKind::TowerShuttle | CutsceneKind::StoryEnding => {

@@ -181,17 +181,60 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
             });
     }
 
-    // drone HUD
+    // drone HUD: telemetry strip like a real drone controller app, warnings, and a recall hint
     if sim.tower.drone.active {
+        use crate::sim::drone::{CEILING, WARN_ALT, WARN_BATT, WARN_FENCE, WARN_PROX, WARN_TURB};
         let d = &sim.tower.drone;
-        egui::Area::new(egui::Id::new("drone_hud")).anchor(Align2::CENTER_BOTTOM, vec2(0.0, -96.0)).order(egui::Order::Middle).show(ctx, |ui| {
+        let hs = d.vel[0].hypot(d.vel[2]);
+        let dist = (d.pos[0] - d.home[0]).hypot(d.pos[2] - d.home[2]);
+        let blink = (sim.state.time_of_day_hours * 3600.0 * 2.5).fract() < 0.6;
+        egui::Area::new(egui::Id::new("drone_hud")).anchor(Align2::LEFT_BOTTOM, vec2(14.0, -14.0)).order(egui::Order::Foreground).show(ctx, |ui| {
             glass_frame().inner_margin(egui::Margin::symmetric(14, 8)).show(ui, |ui| {
+                let mode = if d.boost { "SPORT" } else { "NORMAL" };
+                let bc = if d.battery < 0.15 { RED } else if d.battery < 0.3 { AMBER } else { GREEN };
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), egui::Sense::hover());
-                    ui.painter().circle_filled(r.center(), 4.5, GREEN);
-                    ui.label(RichText::new(format!("DRONE CAM    ALT {:.0} m    HDG {:03.0}", d.pos[1], d.yaw_deg)).monospace().strong().color(GREEN));
+                    ui.painter().circle_filled(r.center(), 4.5, if d.landed { AMBER } else { GREEN });
+                    ui.label(RichText::new(format!("DRONE  {mode:<6}  H {:>5.1} m  H.S {:>4.1} m/s  V.S {:>+4.1}", d.pos[1], hs, d.vel[1])).monospace().strong().color(GREEN));
                 });
-                ui.label(RichText::new("W A S D fly   Space up   Ctrl / C down   Shift boost   B recall to the tower").size(12.0).color(TEXT_DIM));
+                ui.horizontal(|ui| {
+                    ui.add_space(18.0);
+                    ui.label(RichText::new(format!("D {:>4.0} m  HDG {:03.0}  GIMBAL {:>+3.0}", dist, d.yaw_deg, d.pitch_deg)).monospace().strong().color(GREEN));
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(format!("BATT {:>3.0}%", d.battery * 100.0)).monospace().strong().color(bc));
+                    let (r, _) = ui.allocate_exact_size(vec2(46.0, 8.0), egui::Sense::hover());
+                    ui.painter().rect_filled(r, 2.0, Color32::from_rgba_unmultiplied(255, 255, 255, 30));
+                    let mut f = r;
+                    f.set_width(r.width() * d.battery.clamp(0.0, 1.0));
+                    ui.painter().rect_filled(f, 2.0, bc);
+                });
+                let mut warns: Vec<(&str, Color32)> = Vec::new();
+                if d.warn & WARN_PROX != 0 {
+                    warns.push(if d.prox_m < 20.0 { ("AIRCRAFT CLOSE — PULL AWAY", RED) } else { ("AIRCRAFT NEARBY", AMBER) });
+                }
+                if d.warn & WARN_TURB != 0 {
+                    warns.push(("TURBULENCE — JET BLAST / WAKE", RED));
+                }
+                if d.warn & WARN_FENCE != 0 {
+                    warns.push(("GEOFENCE — AIRPORT BOUNDARY", AMBER));
+                }
+                if d.warn & WARN_ALT != 0 {
+                    let _ = CEILING;
+                    warns.push(("MAX ALTITUDE 120 m", AMBER));
+                }
+                if d.warn & WARN_BATT != 0 {
+                    warns.push((if d.battery < 0.10 { "BATTERY CRITICAL — LANDING" } else { "LOW BATTERY — RECALL SOON" }, if d.battery < 0.10 { RED } else { AMBER }));
+                }
+                for (w, c) in warns {
+                    ui.label(RichText::new(w).monospace().strong().color(if blink || c != RED { c } else { TEXT_DIM }));
+                }
+                ui.label(RichText::new("W/S pitch  A/D roll  Mouse yaw + gimbal  Space/Ctrl up/down  Shift sport  B recall").size(11.0).color(TEXT_DIM));
+            });
+        });
+    } else if sim.tower.drone.lost_cd > 0.0 && sim.state.mode != GameMode::Landing {
+        egui::Area::new(egui::Id::new("drone_lost")).anchor(Align2::LEFT_BOTTOM, vec2(14.0, -14.0)).order(egui::Order::Middle).show(ctx, |ui| {
+            glass_frame().inner_margin(egui::Margin::symmetric(14, 6)).show(ui, |ui| {
+                ui.label(RichText::new(format!("DRONE LOST — replacement ready in {:.0} s", sim.tower.drone.lost_cd)).monospace().strong().color(AMBER));
             });
         });
     }
@@ -269,7 +312,7 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
     }
 
     // crosshair prompt
-    if let Some(prompt) = &snap.focused_prompt {
+    if let Some(prompt) = snap.focused_prompt.as_ref().filter(|_| !sim.tower.drone.active) {
         let clean = prompt.replace("Yosemite ", "");
         let (key, rest) = match clean.strip_prefix("[E]") {
             Some(r) => ("E", r.trim().to_string()),
@@ -345,6 +388,14 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
                     }
                 });
             });
+            if sim.tower.drone.active {
+                // flying: the cab extras are out of reach, only the recall matters
+                ui.label(RichText::new("Flying the drone   B recall   Tab ATC").size(11.0).color(TEXT_MUTE));
+                if btn(ui, "Recall drone  [B]", Kind::Primary).clicked() {
+                    st.requests.push(UiReq::ToggleDrone);
+                }
+                return;
+            }
             ui.label(RichText::new("WASD move   Drag look   E use   Tab ATC   B drone   Balcony: east door").size(11.0).color(TEXT_MUTE));
             if !st.hud_actions_open {
                 return;

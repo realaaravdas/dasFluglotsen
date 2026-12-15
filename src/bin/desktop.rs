@@ -116,6 +116,14 @@ impl DesktopApp {
             if let Some(w) = std::env::var("DFL_WX_TO").ok().and_then(parse_wx) {
                 sim.state.weather = w;
             }
+            // DFL_DRONE=x,y,z,yaw,gimbal: start flying the camera drone there (screenshots of the drone view)
+            if let Ok(v) = std::env::var("DFL_DRONE") {
+                let v: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                if v.len() >= 5 {
+                    sim.tower.cutscene = das_fluglotsen::sim::tower::CutsceneKind::None;
+                    sim.tower.drone.launch([v[0], v[1], v[2]], v[3], v[4]);
+                }
+            }
         }
         let mut ui_state = DesktopUiState::default();
         if let Ok(g) = std::env::var("DFL_GLOBE") {

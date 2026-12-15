@@ -305,6 +305,28 @@ pub fn update(sim: &Simulation, time_s: f32) {
             }
         }
 
+        // ---- lost drone: a burst of sparks / plastic debris and a short puff of battery smoke where it came down
+        if let Some((at, age)) = sim.tower.drone.crash {
+            if dt > 0.0 && age < 6.0 {
+                let c = Vec3::from(at);
+                let burst = if age < 0.12 { st.count((9_100_000, 1), 900.0, dt) } else { 0 };
+                for _ in 0..burst {
+                    let sd = st.rnd();
+                    let vel = Vec3::new(st.rr(-6.0, 6.0), st.rr(-1.0, 7.0), st.rr(-6.0, 6.0));
+                    let life = st.rr(0.3, 0.9);
+                    st.spawn(P { pos: c, vel, age: 0.0, life, r0: 0.06, r1: 0.04, kind: Kind::Spark, seed: sd, a: 1.0, hdg: 0.0 });
+                }
+                let n = st.count((9_100_000, 2), if age < 4.0 { 9.0 * (1.0 - age / 4.0) } else { 0.0 }, dt);
+                for _ in 0..n {
+                    let sd = st.rnd();
+                    let vel = Vec3::new(st.rr(-0.4, 0.4), st.rr(0.6, 1.6), st.rr(-0.4, 0.4));
+                    let ground = Vec3::new(c.x, c.y.min(0.3), c.z);
+                    let (life, r1) = (st.rr(2.0, 3.5), st.rr(1.0, 2.0));
+                    st.spawn(P { pos: ground, vel, age: 0.0, life, r0: 0.25, r1, kind: Kind::Dark, seed: sd, a: 0.55, hdg: 0.0 });
+                }
+            }
+        }
+
         // ---- crash wrecks (persistent fire + smoke columns)
         let mut sites: Vec<(u32, Vec3, f32)> = sim.crash_sites.iter().map(|c| (c.id, Vec3::new(c.pos[0], 0.0, c.pos[1]), c.fire)).collect();
         if mode == Some("crash") {

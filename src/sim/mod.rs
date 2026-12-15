@@ -3,6 +3,7 @@ pub mod cctv;
 pub mod colleague;
 pub mod colwork;
 pub mod disasters;
+pub mod drone;
 pub mod environment;
 pub mod ground;
 pub mod player;
@@ -437,6 +438,9 @@ impl Simulation {
     }
 
     pub fn interact_focused(&mut self) {
+        if self.tower.drone.active {
+            return; // flying the drone: the cab is out of reach
+        }
         if self.world_interact() {
             return;
         }
@@ -1407,6 +1411,7 @@ impl Simulation {
             };
         }
         self.tower.tick(ap, &mut self.state.current_tower_idx, dt);
+        self.step_drone(dt);
         if self.tower.cutscene != CutsceneKind::None {
             let meta = self.tower.cutscene_meta(ap, self.state.current_tower_idx);
             if meta.shot_idx != self.tower.cutscene_last_shot {
@@ -2195,7 +2200,8 @@ impl Simulation {
         }
     }
 
-    /// Launch / recall the camera drone. It starts at the player's eye and can fly anywhere over the airfield.
+    /// Launch / recall the camera drone. It takes off from the tower balcony on the side the player faces and is flown
+    /// like a real quadcopter (sim::drone) anywhere inside the airport geofence.
     pub fn toggle_drone(&mut self) {
         if self.tower.drone.active {
             self.tower.drone.active = false;
@@ -2205,21 +2211,87 @@ impl Simulation {
         if self.state.mode == GameMode::Landing || self.tower.cutscene != tower::CutsceneKind::None {
             return;
         }
+        if self.tower.drone.lost_cd > 0.0 {
+            let s = self.tower.drone.lost_cd.ceil() as i32;
+            self.state.push_caption("Drone", "DRONE", CaptionCategory::System, format!("No drone available — the replacement is being prepared ({s} s)."), 3.0);
+            return;
+        }
         let ap = self.current_airport();
         let tw = &ap.towers[self.state.current_tower_idx % ap.towers.len()];
-        let lp = self.tower.player_local_pos;
-        self.tower.drone.pos = [tw.pos[0] + lp[0], tw.cab_height_m + 1.6, tw.pos[2] + lp[2]];
-        self.tower.drone.yaw_deg = self.tower.yaw_deg;
-        self.tower.drone.pitch_deg = self.tower.pitch_deg;
-        self.tower.drone.active = true;
+        let yr = self.tower.yaw_deg.to_radians();
+        let r = tower::balcony_glass_r(tw.cab_radius_m) + tower::BALCONY_OUT_M * 0.55;
+        let pos = [tw.pos[0] + yr.sin() * r, tw.cab_height_m + 1.1, tw.pos[2] - yr.cos() * r];
+        self.tower.drone.launch(pos, self.tower.yaw_deg, self.tower.pitch_deg.min(0.0));
         self.tower.computer_open = false;
         self.state.push_caption(
             "Drone",
             "DRONE",
             CaptionCategory::System,
-            "Drone launched — WASD fly, mouse look, Space up / Ctrl down, Shift boost, B recall. Stay out of the aircraft's way!",
-            6.0,
+            "Drone up from the balcony — W/S pitch, A/D roll, mouse turns and tilts the camera, Space / Ctrl climb and descend, Shift sport mode, B recall. It has inertia and a battery: keep clear of the aircraft!",
+            7.0,
         );
+    }
+
+    /// Fly the drone one step and deal with a loss (aircraft strike, crash, flat battery).
+    fn step_drone(&mut self, dt: f32) {
+        let d = &mut self.tower.drone;
+        d.lost_cd = (d.lost_cd - dt).max(0.0);
+        if let Some((_, age)) = d.crash.as_mut() {
+            *age += dt;
+        }
+        if !d.active || self.tower.cutscene != tower::CutsceneKind::None {
+            return;
+        }
+        let ap = self.current_airport();
+        let world = walk::static_world(ap);
+        let wr = self.state.wind_dir_deg.to_radians();
+        let ws = self.state.wind_speed_kts * 0.5144;
+        let dw = drone::DroneWorld {
+            aircraft: &self.aircraft,
+            world: &world,
+            towers: ap.towers,
+            wind: [-wr.sin() * ws, wr.cos() * ws],
+            t: self.tower.drone.age_s,
+        };
+        let loss = self.tower.drone.step(&dw, dt);
+        let Some(loss) = loss else { return };
+        let ap_icao = ap.icao;
+        match loss {
+            drone::DroneLoss::Aircraft { callsign, id, engine, fast } => {
+                // a drone strike: the worst thing a controller's drone can do
+                let swear = self.state.chat_engine.swearing_enabled;
+                let ingested = engine && fast && self.rng.gen_bool(0.6);
+                let text = if ingested {
+                    format!("{callsign}: MAYDAY MAYDAY, we've ingested a drone in the engine — engine fire! {}", if swear { "Who the hell is flying that thing?!" } else { "Request emergency services." })
+                } else if swear {
+                    format!("{callsign}: Tower, we just HIT a drone! What the f*** was that doing here?! We'll need an inspection.")
+                } else {
+                    format!("{callsign}: Tower, we've struck a drone. Request an inspection of the airframe.")
+                };
+                self.state.push_caption(&callsign, "DRONE STRIKE", CaptionCategory::Emergency, text, 7.0);
+                self.state.log_event(LogKind::Incident, &callsign, "Drone strike — your drone hit the aircraft and was destroyed. Heavy reputation penalty.");
+                self.state.stats.incidents += 1;
+                self.state.profile.reputation = (self.state.profile.reputation - 15.0).max(0.0);
+                if ingested {
+                    if let Some(ac) = self.aircraft.iter_mut().find(|a| a.id == id) {
+                        if ac.emergency == EmergencyKind::None {
+                            ac.emergency = EmergencyKind::EngineFire;
+                            ac.squawk = 7700;
+                        }
+                    }
+                }
+            }
+            drone::DroneLoss::Building => {
+                self.state.push_caption("Drone", "DRONE LOST", CaptionCategory::System, "The drone flew into a building and broke up. A replacement will be ready shortly.", 5.0);
+            }
+            drone::DroneLoss::HardLanding => {
+                self.state.push_caption("Drone", "DRONE LOST", CaptionCategory::System, "The drone hit the ground too hard. A replacement will be ready shortly.", 5.0);
+            }
+            drone::DroneLoss::Battery => {
+                self.state.push_caption("Drone", "DRONE LOST", CaptionCategory::System, "The battery ran flat and the drone fell out of the sky.", 5.0);
+            }
+        }
+        let _ = ap_icao;
     }
 
     pub fn look_at_aircraft(&mut self, ac_id: u32) {
@@ -2592,6 +2664,89 @@ mod tests {
         assert!(c.map(|c| c.fire < 1.0).unwrap_or(true), "fire trucks should be fighting the blaze");
     }
 
+    fn drone_sim() -> Simulation {
+        let mut sim = Simulation::new();
+        sim.start_freeform("KSFO", Some(14.0), Some(WeatherType::Clear));
+        sim.tower.cutscene = tower::CutsceneKind::None;
+        sim.aircraft.clear();
+        sim.state.wind_speed_kts = 10.0;
+        sim.toggle_drone();
+        assert!(sim.tower.drone.active);
+        sim
+    }
+
+    fn fly(sim: &mut Simulation, secs: f32, stick: [f32; 2], up: f32) {
+        let n = (secs / 0.02) as usize;
+        for _ in 0..n {
+            sim.tower.drone.stick = stick;
+            sim.tower.drone.up = up;
+            sim.step_drone(0.02);
+            if !sim.tower.drone.active {
+                break;
+            }
+        }
+    }
+
+    #[test]
+    fn drone_has_inertia_brakes_and_holds_height() {
+        let mut sim = drone_sim();
+        // climb clear of the tower, then head out over the field
+        fly(&mut sim, 6.0, [0.0, 0.0], 1.0);
+        let y0 = sim.tower.drone.pos[1];
+        assert!(y0 > sim.current_airport().towers[0].cab_height_m + 20.0, "climbed to {y0}");
+        fly(&mut sim, 0.3, [1.0, 0.0], 0.0);
+        let early = sim.tower.drone.vel[0].hypot(sim.tower.drone.vel[2]);
+        assert!(early < 3.5, "no inertia: {early} m/s after 0.3 s");
+        assert!(sim.tower.drone.tilt[0] > 5.0, "should lean into the move");
+        fly(&mut sim, 6.0, [1.0, 0.0], 0.0);
+        let cruise = sim.tower.drone.vel[0].hypot(sim.tower.drone.vel[2]);
+        assert!((8.0..14.0).contains(&cruise), "cruise {cruise}");
+        // release: it tilts back and stops within a few seconds, and kept its height throughout
+        fly(&mut sim, 4.0, [0.0, 0.0], 0.0);
+        let after = sim.tower.drone.vel[0].hypot(sim.tower.drone.vel[2]);
+        assert!(after < 1.5, "still moving at {after} m/s");
+        assert!((sim.tower.drone.pos[1] - y0).abs() < 2.0, "height drifted {} -> {}", y0, sim.tower.drone.pos[1]);
+        assert!(sim.tower.drone.active && sim.tower.drone.battery < 1.0);
+    }
+
+    #[test]
+    fn drone_respects_ceiling_and_geofence() {
+        let mut sim = drone_sim();
+        fly(&mut sim, 40.0, [0.0, 0.0], 1.0);
+        assert!(sim.tower.drone.pos[1] <= drone::CEILING + 1.5, "above the ceiling: {}", sim.tower.drone.pos[1]);
+        assert!(sim.tower.drone.warn & drone::WARN_ALT != 0);
+        // fly in one direction for a long time: it stops at the edge of airport territory
+        fly(&mut sim, 400.0, [1.0, 0.0], 0.0);
+        let b = walk::static_world(sim.current_airport()).bounds;
+        let p = sim.tower.drone.pos;
+        let m = drone::FENCE_MARGIN + 30.0;
+        assert!(p[0] > b[0] - m && p[0] < b[2] + m && p[2] > b[1] - m && p[2] < b[3] + m, "left the fence: {p:?}");
+    }
+
+    #[test]
+    fn drone_flown_into_an_aircraft_is_destroyed() {
+        let mut sim = Simulation::new();
+        sim.start_freeform("KSFO", Some(14.0), Some(WeatherType::Clear));
+        sim.tower.cutscene = tower::CutsceneKind::None;
+        let ac = sim.aircraft.iter().find(|a| a.phase == FlightPhase::AtGateTurnaround || a.phase == FlightPhase::TaxiToRunway).expect("an aircraft").clone();
+        let rep0 = sim.state.profile.reputation;
+        // hover beside the fuselage and drift into it
+        let h = ac.heading_deg.to_radians();
+        let (rx, rz) = (h.cos(), h.sin());
+        let y = ac.pos[1] + (ac.aircraft_type.length_m() * 0.075).clamp(1.2, 6.0);
+        sim.tower.drone.launch([ac.pos[0] + rx * 12.0, y, ac.pos[2] + rz * 12.0], (ac.heading_deg + 90.0) % 360.0, 0.0);
+        sim.state.wind_speed_kts = 0.0;
+        // yaw faces the aircraft: heading + 90 points right, so fly backwards (toward -right of the drone) .. simply
+        // command a sideways velocity toward the aircraft in world terms by flying "backward"
+        fly(&mut sim, 6.0, [-1.0, 0.0], 0.0);
+        assert!(!sim.tower.drone.active, "drone should have hit the aircraft");
+        assert!(sim.tower.drone.lost_cd > 0.0 && sim.tower.drone.crash.is_some());
+        assert!(sim.state.profile.reputation < rep0);
+        // and a replacement is not available straight away
+        sim.toggle_drone();
+        assert!(!sim.tower.drone.active);
+    }
+
     #[test]
     fn drone_in_the_way_stops_a_taxiing_aircraft() {
         let mut sim = Simulation::new();
@@ -2599,16 +2754,21 @@ mod tests {
         sim.tower.cutscene = tower::CutsceneKind::None;
         let id = sim.aircraft.iter().find(|a| a.phase == FlightPhase::TaxiToRunway).map(|a| a.id).expect("taxiing aircraft");
         let p = sim.aircraft.iter().find(|a| a.id == id).unwrap().pos;
-        sim.tower.drone.active = true;
-        sim.tower.drone.pos = [p[0], p[1] + 6.0, p[2]];
+        // hovering a few metres off the ground just ahead of the nose (close enough to scare the crew, clear of the airframe)
+        let ahead = |a: &aircraft::Aircraft| {
+            let h = a.heading_deg.to_radians();
+            let k = a.aircraft_type.length_m() * 0.5 + 12.0;
+            [a.pos[0] + h.sin() * k, a.pos[1] + 3.0, a.pos[2] - h.cos() * k]
+        };
+        sim.tower.drone.launch(ahead(sim.aircraft.iter().find(|a| a.id == id).unwrap()), 0.0, 0.0);
+        let _ = p;
         let before = sim.aircraft.iter().find(|a| a.id == id).unwrap().pos;
         for _ in 0..60 {
-            sim.tower.drone.pos = {
-                let a = sim.aircraft.iter().find(|a| a.id == id).unwrap();
-                [a.pos[0], a.pos[1] + 6.0, a.pos[2]]
-            };
+            sim.tower.drone.pos = ahead(sim.aircraft.iter().find(|a| a.id == id).unwrap());
+            sim.tower.drone.vel = [0.0; 3];
             sim.tick(0.05);
         }
+        assert!(sim.tower.drone.active, "drone must not have been lost");
         let a = sim.aircraft.iter().find(|a| a.id == id).unwrap();
         assert!(a.speed_kts < 0.5, "aircraft kept moving");
         assert!((a.pos[0] - before[0]).hypot(a.pos[2] - before[2]) < 3.0);

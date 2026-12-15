@@ -889,6 +889,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
     }
 
     // 12. AAA Multi-Part Aircraft
+    crate::render::fx::update(sim, time_s);
     for ac in &sim.aircraft {
         push_aircraft(batches, ac, time_s, night);
         if real && matches!(ac.phase, crate::sim::aircraft::FlightPhase::AtGateTurnaround) && ac.pos[1] < 1.0 {
@@ -898,6 +899,8 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
             batches.suppress = sv;
         }
     }
+    push_wrecks(batches, sim, time_s, night);
+    crate::render::fx::push(batches, night);
 
     // 12b. Ambient road traffic: cars loop along the baked road centrelines at plausible speeds
     if real {
@@ -4472,63 +4475,8 @@ fn push_aircraft(batches: &mut SceneBatches, ac: &Aircraft, time_s: f32, night: 
 
     }
 
-    if ac.emergency == EmergencyKind::EngineFire {
-        let flame = 0.72 + 0.28 * (time_s * 18.0).sin();
-        let eng_pos = root + Vec3::new(rx * span * 0.22, -diam * 0.35, rz * span * 0.22);
-        batches.push(
-            MeshKind::Cone,
-            inst(
-                make_transform(eng_pos, ac.heading_deg, -90.0, 0.0, Vec3::new(5.2, 20.0 * flame, 5.2)),
-                [1.0, 0.45, 0.06],
-                0.92,
-                [1.0, 0.52, 0.08],
-                6.8,
-                0.25,
-                0.0,
-                0.0,
-                true,
-            ),
-            true,
-        );
-        // Trailing dark smoke plume billowing from burning engine
-        for si in 1..=5 {
-            let back = si as f32 * 9.5 + (time_s * 4.0).fract() * 4.0;
-            let puff_pos = eng_pos - Vec3::new(fx * back, -(si as f32 * 2.2), fz * back);
-            let puff_r = 2.6 + si as f32 * 1.1;
-            batches.push(
-                MeshKind::Dome,
-                inst(
-                    make_transform(puff_pos, 0.0, 0.0, 0.0, Vec3::new(puff_r, puff_r * 0.85, puff_r)),
-                    [0.14, 0.14, 0.16],
-                    0.56 - si as f32 * 0.07,
-                    [0.25, 0.10, 0.03],
-                    if si == 1 { 0.8 } else { 0.0 },
-                    0.92,
-                    0.0,
-                    0.0,
-                    true,
-                ),
-                true,
-            );
-        }
-    } else if ac.emergency == EmergencyKind::GearMalfunction && ac.pos[1] < 4.5 && ac.speed_kts > 15.0 {
-        let spark = 0.6 + 0.4 * (time_s * 24.0).sin();
-        batches.push(
-            MeshKind::Cone,
-            inst(
-                make_transform(root + Vec3::new(-fx * (len * 0.2), -diam * 0.45, -fz * (len * 0.2)), ac.heading_deg, -82.0, 0.0, Vec3::new(4.8, 14.0 * spark, 4.8)),
-                [1.0, 0.72, 0.18],
-                0.85,
-                [1.0, 0.78, 0.22],
-                6.5,
-                0.2,
-                0.0,
-                0.0,
-                true,
-            ),
-            true,
-        );
-    } else if ac.emergency == EmergencyKind::RadioBlackout {
+    // (engine fire / gear sparks / tyre smoke / crash fire are particles: see render/fx.rs)
+    if ac.emergency == EmergencyKind::RadioBlackout {
         let nordo_pulse = if (time_s * 3.0).fract() < 0.4 { 4.8 } else { 1.0 };
         batches.push(
             MeshKind::Dome,
@@ -5336,6 +5284,50 @@ pub(crate) fn push_veh_model(batches: &mut SceneBatches, name: &str, pos: Vec3, 
     let r = push_model(batches, name, make_transform(pos, heading_deg, 0.0, 0.0, Vec3::ONE), None, &Pose::STATIC, 0.0);
     crate::render::crew::set_glass_clear(false);
     r
+}
+
+/// Burnt-out aircraft wrecks: charred model resting nose-down with a wing dropped, scorch mark and scattered debris.
+fn push_wrecks(batches: &mut SceneBatches, sim: &Simulation, time_s: f32, night: f32) {
+    for c in &sim.crash_sites {
+        let pos = Vec3::new(c.pos[0], 0.0, c.pos[1]);
+        let hdg = c.heading_deg;
+        let mname = c.ty.model_name();
+        let seed = (c.id as f32 * 12.9898).sin() * 43758.547;
+        let rnd = |k: f32| ((seed + k * 78.233).sin() * 43758.547).fract().abs();
+        // scorched ground: dark soot stain, wider once the fire has been burning
+        for (sc, a) in [(1.0f32, 0.55f32), (0.72, 0.5), (0.45, 0.45)] {
+            batches.push(
+                MeshKind::Cylinder,
+                inst(make_transform(pos + Vec3::new(0.0, 0.05, 0.0), hdg, 0.0, 0.0, Vec3::new(c.span_m * 1.25 * sc, 0.02, c.length_m * 0.95 * sc)), [0.012, 0.011, 0.01], a, [0.0; 3], 0.0, 0.95, 0.0, 0.0, false),
+                true,
+            );
+        }
+        if let Some(m) = crate::render::models::get(mname) {
+            let axis = m.meta.axis;
+            let xf = Mat4::from_translation(pos + Vec3::new(0.0, axis * 0.78, 0.0))
+                * make_transform(Vec3::ZERO, hdg, -6.0, 11.0, Vec3::ONE)
+                * Mat4::from_translation(Vec3::new(0.0, -axis, 0.0));
+            // soot-black airframe with a few bare-metal glints left
+            let charred = Livery { primary: [0.035, 0.033, 0.032], secondary: [0.03, 0.03, 0.03], tail: [0.05, 0.045, 0.04], pattern: 0 };
+            let pose = Pose { gear: 0.0, flap: 0.0, slat: 0.0, spoiler: 0.0, roll: 0.0, pitch: 0.0, yaw: 0.0, spin: 0.0 };
+            push_model(batches, mname, xf, Some(&charred), &pose, night);
+        }
+        // debris field
+        let rad = hdg.to_radians();
+        let (f, r) = (Vec3::new(rad.sin(), 0.0, -rad.cos()), Vec3::new(rad.cos(), 0.0, rad.sin()));
+        for i in 0..22 {
+            let a = rnd(i as f32 * 3.1);
+            let b = rnd(i as f32 * 5.7 + 1.0);
+            let sz = 0.4 + 2.6 * rnd(i as f32 * 2.3 + 4.0).powi(2);
+            let p = pos + f * ((a - 0.35) * c.length_m * 1.6) + r * ((b - 0.5) * c.span_m * 1.5) + Vec3::new(0.0, sz * 0.08, 0.0);
+            batches.push(
+                MeshKind::ChamferBox,
+                inst(make_transform(p, rnd(i as f32 + 9.0) * 360.0, rnd(i as f32 + 3.0) * 30.0 - 15.0, rnd(i as f32 + 6.0) * 30.0 - 15.0, Vec3::new(sz, sz * 0.12, sz * 0.7)), [0.10, 0.10, 0.11], 1.0, [0.0; 3], 0.0, 0.55, 0.7, 0.0, false),
+                false,
+            );
+        }
+        let _ = time_s;
+    }
 }
 
 fn livery_for(ac: &Aircraft) -> Livery {

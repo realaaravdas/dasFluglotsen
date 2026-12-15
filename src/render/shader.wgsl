@@ -1958,6 +1958,40 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         return vec4<f32>(col, a);
     }
 
+    // Pattern mode 62: volumetric smoke puff (sphere). material_params.x = per-puff seed, .y = age 0..1 (older = wispier).
+    // The sphere silhouette is dissolved by 3D noise, lit by wrapped sun + sky ambient + forward scatter, tinted by base colour;
+    // emissive adds fire light that glows through the young core.
+    if abs(in.material_params.z - 62.0) < 0.5 {
+        let seed = in.material_params.x;
+        let age = clamp(in.material_params.y, 0.0, 1.0);
+        let ndv = abs(dot(base_n, v));
+        let q = in.obj_pos * 4.6 + vec3<f32>(seed * 13.7, seed * 7.1 - u.env_params.x * 0.5, seed * 3.3);
+        let nz = noise3d(q) * 0.52 + noise3d(q * 2.07 + vec3<f32>(5.2, 1.3, 8.1)) * 0.30 + noise3d(q * 4.3 + vec3<f32>(2.0, 9.0, 4.0)) * 0.18;
+        let edge = pow(ndv, 0.9);
+        let erode = mix(0.10, 0.52, age);
+        let dens = smoothstep(erode, erode + 0.38, nz) * edge;
+        let wrap = clamp(dot(base_n, l) * 0.5 + 0.5, 0.0, 1.0);
+        let fwd = pow(max(dot(v, -l), 0.0), 5.0);
+        let amb = compute_sky_base(vec3<f32>(0.0, 1.0, 0.0), l, u.env_params.y) * 0.9;
+        let sun = u.sun_color.rgb * (1.0 - u.env_params.y);
+        let lit = in.base_color_alpha.rgb * (sun * (0.22 + 0.78 * wrap) * 0.9 + amb * 0.75) + sun * fwd * 0.35 * in.base_color_alpha.rgb;
+        let glow = in.emissive_rgb_str.rgb * in.emissive_rgb_str.a * pow(1.0 - age, 7.0) * (0.4 + 0.6 * nz);
+        return vec4<f32>(lit + glow, clamp(in.base_color_alpha.a * dens, 0.0, 1.0));
+    }
+    // Pattern mode 63: flame / fireball lick (sphere or cone). x = seed, y = age. Hot white-yellow core, orange body,
+    // dark red fringe; flickers with scrolling noise; HDR emissive so bloom carries the glow.
+    if abs(in.material_params.z - 63.0) < 0.5 {
+        let seed = in.material_params.x;
+        let age = clamp(in.material_params.y, 0.0, 1.0);
+        let ndv = abs(dot(base_n, v));
+        let q = in.obj_pos * 4.0 + vec3<f32>(seed * 9.1, seed * 4.7 - u.env_params.x * 3.2, seed * 2.3);
+        let nz = noise3d(q) * 0.6 + noise3d(q * 2.3 + vec3<f32>(3.0, 7.0, 1.0)) * 0.4;
+        let core = clamp(pow(ndv, 1.5) * (1.1 - age) * (0.6 + 0.8 * nz), 0.0, 1.0);
+        let col = mix(vec3<f32>(0.55, 0.10, 0.02), mix(vec3<f32>(1.0, 0.45, 0.06), vec3<f32>(1.0, 0.86, 0.50), core * core), clamp(core * 1.4, 0.0, 1.0));
+        let a = clamp((nz - 0.18 - age * 0.35) * 2.6, 0.0, 1.0) * pow(ndv, 0.7) * in.base_color_alpha.a;
+        return vec4<f32>(col * in.emissive_rgb_str.a * (1.0 - age * 0.6), a);
+    }
+
     // Baked real-world land cover (R forest, G water, B built-up, A farmland); none when half-extent is 0
     let lc_half = u.geo_params.x;
     let lc_uv = in.world_pos.xz / max(2.0 * lc_half, 1.0) + vec2<f32>(0.5);

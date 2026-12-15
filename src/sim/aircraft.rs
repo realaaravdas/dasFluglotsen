@@ -96,6 +96,9 @@ pub struct Aircraft {
     pub landing_lights: bool,
     pub gear_down: bool,
     pub smoke_timer: f32,
+    /// Seconds the current emergency has been running unresolved (engine fire that is not landed in time crashes).
+    #[serde(default)]
+    pub emergency_s: f32,
 }
 
 #[derive(Clone, PartialEq)]
@@ -320,6 +323,7 @@ pub fn spawn_aircraft<R: Rng>(
             landing_lights: true,
             gear_down: true,
             smoke_timer: 0.0,
+            emergency_s: 0.0,
         }
     } else {
         let gate_node = ap
@@ -379,6 +383,7 @@ pub fn spawn_aircraft<R: Rng>(
             landing_lights: false,
             gear_down: true,
             smoke_timer: 0.0,
+            emergency_s: 0.0,
         }
     }
 }

@@ -1,4 +1,5 @@
 pub mod crew;
+pub mod fx;
 pub mod geomesh;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod globe;
@@ -1366,9 +1367,9 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                 sim.tower.camera_world_pose(ap, sim.state.current_tower_idx)
             };
 
-            let (cam_pos, look_at) = match std::env::var("DFL_CAM").ok().map(|v| v.split(',').filter_map(|x| x.trim().parse::<f32>().ok()).collect::<Vec<_>>()) {
-                Some(v) if v.len() >= 6 => ([v[0], v[1], v[2]], [v[3], v[4], v[5]]),
-                _ => (cam_pos, look_at),
+            let (cam_pos, look_at) = match crate::render::crew::debug_cam(sim) {
+                Some((c, l)) => (c, l),
+                None => (cam_pos, look_at),
             };
             #[cfg(not(target_arch = "wasm32"))]
             let fov_deg = std::env::var("DFL_FOV").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(fov_deg);

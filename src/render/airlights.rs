@@ -1198,9 +1198,9 @@ pub fn aircraft_lights(
         if powered {
             for (side, col) in [(-1.0f32, RED), (1.0, GREEN)] {
                 let t = tip(side);
-                lamp(b, c, t, col, (2.6 + 1.6 * c.on) * if d < 300.0 { 1.0 } else { 1.4 }, 0.45, 1.7, 0.22 * k.max(0.4));
+                lamp(b, c, t, col, (2.6 + 1.6 * c.on) * if d < 300.0 { 1.0 } else { 1.4 }, 0.3, 0.7, 0.2 * k.max(0.15));
             }
-            lamp(b, c, tail + Vec3::Y * 0.2, [1.0, 0.97, 0.9], 3.0, 0.35, 1.4, 0.18 * k.max(0.4));
+            lamp(b, c, tail + Vec3::Y * 0.2, [1.0, 0.97, 0.9], 3.0, 0.25, 0.6, 0.16 * k.max(0.15));
         }
         // strobes: double flash every 1.24 s, wingtips + tail
         if rolling {
@@ -1209,9 +1209,9 @@ pub fn aircraft_lights(
             if on {
                 for side in [-1.0f32, 1.0] {
                     let t = tip(side) + Vec3::Y * 0.2;
-                    lamp(b, c, t, [1.0, 1.0, 1.0], 30.0, 0.7, 8.0, 0.85);
+                    lamp(b, c, t, [1.0, 1.0, 1.0], 30.0, 0.4, 2.6, 0.55 * k.max(0.25));
                 }
-                lamp(b, c, tail + Vec3::Y * 0.4, [1.0, 1.0, 1.0], 24.0, 0.6, 6.0, 0.7);
+                lamp(b, c, tail + Vec3::Y * 0.4, [1.0, 1.0, 1.0], 24.0, 0.35, 2.2, 0.5 * k.max(0.25));
             }
         }
         // red anti-collision beacons (top + belly)
@@ -1221,7 +1221,7 @@ pub fn aircraft_lights(
                 None => (root + Vec3::Y * (diam * 0.68), root - Vec3::Y * (diam * 0.54)),
             };
             for p in [top, bot] {
-                lamp(b, c, p, RED, 14.0, 0.5, 4.5, 0.65);
+                lamp(b, c, p, RED, 14.0, 0.28, 1.4, 0.4 * k.max(0.2));
             }
             if d < 260.0 && c.on > 0.05 {
                 // red flash washes the fuselage / pavement
@@ -1242,9 +1242,9 @@ pub fn aircraft_lights(
             let landing_col = [1.0, 0.97, 0.88];
             for sg in [-1.0f32, 1.0] {
                 let p = nose - f * (len * 0.04) + r * (sg * (span * 0.05)) + Vec3::Y * (-diam * 0.35);
-                lamp(b, c, p, landing_col, 9.0, 0.7, 3.8, 0.8);
+                lamp(b, c, p, landing_col, 9.0, 0.5, 2.2, 0.55 * k.max(0.2));
             }
-            lamp(b, c, nose - Vec3::Y * 0.9, landing_col, 7.0, 0.5, 2.5, 0.6);
+            lamp(b, c, nose - Vec3::Y * 0.9, landing_col, 7.0, 0.35, 1.6, 0.45 * k.max(0.2));
             // ground spot ahead of the aircraft
             if c.on > 0.04 && ac.pos[1] < 120.0 {
                 let h = ac.pos[1].max(0.0);

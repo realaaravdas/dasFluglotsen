@@ -51,16 +51,52 @@ fn env_cam() -> Option<Vec3> {
     })
 }
 
+/// Debug camera: `DFL_AC=<n>,<right>,<up>,<fwd>[,<look_up>]` puts the camera at an offset (heading frame, metres) from the
+/// n-th aircraft (by id order) and looks at it; `DFL_CAM` otherwise.  Returns (position, look-at).
+pub fn debug_cam(sim: &Simulation) -> Option<([f32; 3], [f32; 3])> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        // DFL_CRASHCAM=right,up,fwd[,look_up]: same, relative to the first crash site
+        if let (Ok(v), Some(c)) = (std::env::var("DFL_CRASHCAM"), sim.crash_sites.first()) {
+            let v: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            if v.len() >= 3 {
+                let r = c.heading_deg.to_radians();
+                let (f, rt) = ([r.sin(), -r.cos()], [r.cos(), r.sin()]);
+                let p = [c.pos[0] + rt[0] * v[0] + f[0] * v[2], v[1], c.pos[1] + rt[1] * v[0] + f[1] * v[2]];
+                return Some((p, [c.pos[0], v.get(3).copied().unwrap_or(4.0), c.pos[1]]));
+            }
+        }
+        if let Ok(v) = std::env::var("DFL_AC") {
+            let v: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            if v.len() >= 4 {
+                let mut ids: Vec<&crate::sim::aircraft::Aircraft> = sim.aircraft.iter().collect();
+                ids.sort_by_key(|a| a.id);
+                if let Some(a) = ids.get(v[0] as usize) {
+                    let r = a.heading_deg.to_radians();
+                    let (f, rt) = ([r.sin(), -r.cos()], [r.cos(), r.sin()]);
+                    let p = [a.pos[0] + rt[0] * v[1] + f[0] * v[3], a.pos[1] + v[2], a.pos[2] + rt[1] * v[1] + f[1] * v[3]];
+                    return Some((p, [a.pos[0], a.pos[1] + v.get(4).copied().unwrap_or(2.0), a.pos[2]]));
+                }
+            }
+        }
+    }
+    match (env_cam(), env_look()) {
+        (Some(c), Some(l)) => Some((c.to_array(), l.to_array())),
+        _ => None,
+    }
+}
+
 /// Call once at the top of `build_scene`.
 pub fn begin_frame(sim: &Simulation) {
-    let cam = env_cam().unwrap_or_else(|| {
+    let dbg = debug_cam(sim);
+    let cam = dbg.map(|d| Vec3::from(d.0)).unwrap_or_else(|| {
         let ap = sim.current_airport();
         let (p, _, _, _) = sim.tower.camera_world_pose(ap, sim.state.current_tower_idx);
         Vec3::from(p)
     });
     CAM.with(|c| c.set(cam));
-    let look_at = match (env_cam(), env_look()) {
-        (Some(_), Some(l)) => l,
+    let look_at = match dbg {
+        Some(d) => Vec3::from(d.1),
         _ => {
             let ap = sim.current_airport();
             let (_, l, _, _) = sim.tower.camera_world_pose(ap, sim.state.current_tower_idx);

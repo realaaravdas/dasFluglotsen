@@ -150,7 +150,26 @@ pub struct UiSnapshot {
     pub backend_name: String,
 }
 
+/// A crashed aircraft: burning wreck (fire + smoke) that the ARFF trucks respond to.
+#[derive(Debug, Clone)]
+pub struct CrashSite {
+    pub id: u32,
+    pub callsign: String,
+    /// world x / z of the wreck
+    pub pos: [f32; 2],
+    pub heading_deg: f32,
+    pub age_s: f32,
+    pub length_m: f32,
+    pub span_m: f32,
+    pub ty: crate::data::airlines::AircraftType,
+    /// 1 = fully ablaze .. 0 = fire out (only smoke / embers left); falls while ARFF tenders are on scene
+    pub fire: f32,
+    /// seconds an ARFF tender has been within reach of the wreck
+    pub fought_s: f32,
+}
+
 pub struct Simulation {
+    pub crash_sites: Vec<CrashSite>,
     pub state: GameState,
     pub aircraft: Vec<Aircraft>,
     pub ground: GroundOps,
@@ -174,6 +193,7 @@ pub struct Simulation {
 impl Simulation {
     pub fn new() -> Self {
         let mut sim = Self {
+            crash_sites: Vec::new(),
             state: GameState::default(),
             aircraft: Vec::new(),
             ground: GroundOps::default(),
@@ -764,6 +784,94 @@ impl Simulation {
         });
     }
 
+    /// An unresolved engine fire ends in a crash; wreck sites burn until the ARFF tenders put them out.
+    fn step_crashes(&mut self, dt: f32) {
+        // debug: DFL_CRASH=1 crashes the first aircraft that is on the ground (for screenshots)
+        if self.crash_sites.is_empty() && std::env::var("DFL_CRASH").is_ok() {
+            let n: usize = std::env::var("DFL_CRASH").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+            // prefer an aircraft out on the airfield (open ground around it) over one parked at a gate
+            let on_field = self.aircraft.iter().position(|a| matches!(a.phase, FlightPhase::TaxiToRunway | FlightPhase::HoldShort | FlightPhase::LineUpAndWait | FlightPhase::TaxiToDeIce));
+            let mut ids: Vec<u32> = self.aircraft.iter().map(|a| a.id).collect();
+            ids.sort();
+            let pick = on_field.or_else(|| ids.get(n).and_then(|id| self.aircraft.iter().position(|a| a.id == *id)));
+            if let Some(i) = pick {
+                self.crash_aircraft(i);
+            }
+        }
+        let mut crash_idx = None;
+        for (i, ac) in self.aircraft.iter_mut().enumerate() {
+            if ac.emergency == EmergencyKind::EngineFire && ac.pos[1] > 1.0 {
+                let before = ac.emergency_s;
+                ac.emergency_s += dt;
+                if before < 110.0 && ac.emergency_s >= 110.0 {
+                    let cs = ac.radio_callsign.clone();
+                    self.state.push_caption(&cs, "MAYDAY", CaptionCategory::Emergency, "The fire is spreading — we need to land NOW!".to_string(), 6.0);
+                }
+                if ac.emergency_s > 170.0 && crash_idx.is_none() {
+                    crash_idx = Some(i);
+                }
+            } else if ac.emergency != EmergencyKind::EngineFire {
+                ac.emergency_s = 0.0;
+            }
+        }
+        if let Some(i) = crash_idx {
+            self.crash_aircraft(i);
+        }
+        // wreck sites: fire burns until tenders arrive, then dies down
+        let trucks: Vec<[f32; 2]> = self
+            .ground
+            .vehicles
+            .iter()
+            .filter(|v| matches!(v.kind, GroundVehicleKind::FireTruck))
+            .map(|v| [v.pos[0], v.pos[2]])
+            .collect();
+        for c in &mut self.crash_sites {
+            c.age_s += dt;
+            let near = trucks.iter().any(|t| dist2d(*t, c.pos) < 80.0);
+            if near {
+                c.fought_s += dt;
+                c.fire = (c.fire - dt / 50.0).max(0.0);
+            }
+        }
+        // smouldering wrecks are cleared away after a while
+        self.crash_sites.retain(|c| c.age_s < 1200.0 && !(c.fire <= 0.0 && c.fought_s > 140.0));
+    }
+
+    /// Remove aircraft `i` from the sky / ground and leave a burning wreck.
+    fn crash_aircraft(&mut self, i: usize) {
+        let ac = self.aircraft.remove(i);
+        let rad = ac.heading_deg.to_radians();
+        // an airborne aircraft hits the ground a few hundred metres on, on a shallow descent
+        let run = if ac.pos[1] > 1.0 { (ac.pos[1] / 0.12).min(1200.0) } else { 0.0 };
+        let pos = [ac.pos[0] + rad.sin() * run, ac.pos[2] - rad.cos() * run];
+        let cs = ac.radio_callsign.clone();
+        self.crash_sites.push(CrashSite {
+            id: ac.id,
+            callsign: cs.clone(),
+            pos,
+            heading_deg: ac.heading_deg,
+            age_s: 0.0,
+            length_m: ac.aircraft_type.length_m(),
+            span_m: ac.aircraft_type.wingspan_m(),
+            ty: ac.aircraft_type,
+            fire: 1.0,
+            fought_s: 0.0,
+        });
+        if let Some(d) = &self.active_disaster {
+            if d.target_aircraft_id == Some(ac.id) {
+                self.active_disaster = None;
+            }
+        }
+        if std::env::var("DFL_CRASH").is_ok() {
+            eprintln!("CRASH {} at x={:.1} z={:.1} hdg={:.0}", cs, pos[0], pos[1], ac.heading_deg);
+        }
+        self.state.stats.incidents += 1;
+        self.state.profile.reputation = (self.state.profile.reputation - 25.0).clamp(0.0, 100.0);
+        self.state.log_event(LogKind::Incident, &cs, "AIRCRAFT ACCIDENT — crashed after an unresolved engine fire. ARFF responding. Reputation -25.");
+        self.state.push_caption(&cs, "CRASH", CaptionCategory::Emergency, "Aircraft down! Crash alarm — all ARFF tenders and ambulances respond!".to_string(), 8.0);
+        self.tower.alarm_flash_s = 8.0;
+    }
+
     fn resolve_disaster(&mut self, kind: DisasterKind) {
         if let Some(d) = &self.active_disaster {
             if d.kind == kind {
@@ -1331,12 +1439,14 @@ impl Simulation {
 
         // Step aircraft simulation
         self.step_aircraft(ap, dt);
+        self.step_crashes(dt);
 
         // Step Ground Ops
         let deice_mult = 1.0 + f32::from(self.state.profile.upgrade_level(UpgradeId::ExpressDeIce)) * 0.35;
         let crew_mult = 1.0 + f32::from(self.state.profile.upgrade_level(UpgradeId::ExtraGroundCrew)) * 0.3;
         let emg = self.active_disaster.is_some() || self.tower.alarm_flash_s > 0.0;
-        self.ground.tick(ap, &self.aircraft, emg, deice_mult, crew_mult, dt, &mut self.rng);
+        let crash_target = self.crash_sites.iter().find(|c| c.fire > 0.0).map(|c| [c.pos[0], c.pos[1]]);
+        self.ground.tick(ap, &self.aircraft, emg || crash_target.is_some(), crash_target, deice_mult, crew_mult, dt, &mut self.rng);
         for raw_msg in self.ground.pending_bag_captions.drain(..) {
             if self.state.mode != GameMode::Landing {
                 let rescued = raw_msg.to_lowercase().contains("picked") || raw_msg.to_lowercase().contains("recover") || raw_msg.to_lowercase().contains("back");
@@ -1529,7 +1639,7 @@ impl Simulation {
                             ac.phase = FlightPhase::LandingRollout;
                             ac.pos[1] = 0.0;
                             ac.bank_deg = 0.0;
-                            ac.smoke_timer = 1.2;
+                            ac.smoke_timer = 2.4;
                         } else {
                             ac.phase = FlightPhase::GoAround;
                             ac.cleared_to_land = false;
@@ -2255,6 +2365,42 @@ mod tests {
         let edge_r = (r * 0.84).max(4.4);
         assert!(x > edge_r + 0.5, "never reached the balcony: x={x} z={z} edge={edge_r}");
         assert!(tower::balcony_walkable(r, x, z));
+    }
+
+    #[test]
+    fn unresolved_engine_fire_crashes_and_arff_responds() {
+        let mut sim = Simulation::new();
+        sim.start_freeform("KSFO", Some(14.0), Some(WeatherType::Clear));
+        sim.tower.cutscene = tower::CutsceneKind::None;
+        // park an engine-fire aircraft in the air on a long loop so it can never land
+        let id = sim.aircraft.iter().map(|a| a.id).max().unwrap();
+        {
+            let a = sim.aircraft.iter_mut().find(|a| a.id == id).unwrap();
+            a.phase = FlightPhase::Climbout;
+            a.pos = [-3000.0, 600.0, 2000.0];
+            a.emergency = EmergencyKind::EngineFire;
+        }
+        let rep0 = sim.state.profile.reputation;
+        for _ in 0..(180 * 10) {
+            if let Some(a) = sim.aircraft.iter_mut().find(|a| a.id == id) {
+                a.pos = [-3000.0, 600.0, 2000.0]; // hold it aloft (stands in for repeated go-arounds)
+                a.phase = FlightPhase::Climbout;
+            }
+            sim.tick(0.1);
+            if !sim.crash_sites.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(sim.crash_sites.len(), 1, "unresolved engine fire must end in a crash");
+        assert!(sim.aircraft.iter().all(|a| a.id != id), "crashed aircraft is removed");
+        assert!(sim.state.profile.reputation < rep0 - 20.0);
+        assert!(sim.crash_sites[0].fire > 0.9);
+        // ARFF tenders head for the wreck and put the fire out
+        for _ in 0..(400 * 10) {
+            sim.tick(0.1);
+        }
+        let c = &sim.crash_sites.first();
+        assert!(c.map(|c| c.fire < 1.0).unwrap_or(true), "fire trucks should be fighting the blaze");
     }
 
     #[test]

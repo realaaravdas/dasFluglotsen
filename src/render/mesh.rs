@@ -1,7 +1,7 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{EulerRot, Mat4, Quat, Vec3};
 
-pub const MESH_COUNT: usize = 16;
+pub const MESH_COUNT: usize = 17;
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
@@ -39,6 +39,8 @@ pub enum MeshKind {
     TerrainHills = 13,
     DeskConsole = 14,
     OfficeChair = 15,
+    /// Full UV sphere of radius 0.5 (particles / puffs).
+    Sphere = 16,
 }
 
 pub struct MeshData {
@@ -407,6 +409,34 @@ pub fn build_tailfin() -> MeshData {
     let mut idxs = Vec::new();
     append_loft(&mut verts, &mut idxs, &rings);
     MeshData { vertices: verts, indices: idxs }
+}
+
+/// Full sphere, radius 0.5, 20 x 14 — used by smoke / fire particles.
+pub fn build_sphere() -> MeshData {
+    let (segs, rings) = (20u16, 14u16);
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    for r in 0..=rings {
+        let v = r as f32 / rings as f32;
+        let phi = (v - 0.5) * std::f32::consts::PI;
+        for s in 0..=segs {
+            let u = s as f32 / segs as f32;
+            let th = u * std::f32::consts::TAU;
+            let n = Vec3::new(phi.cos() * th.cos(), phi.sin(), phi.cos() * th.sin());
+            vertices.push(Vertex { pos: (n * 0.5).to_array(), normal: n.to_array(), uv: [u, v] });
+        }
+    }
+    let w = segs + 1;
+    for r in 0..rings {
+        for s in 0..segs {
+            let a = r * w + s;
+            let b = a + 1;
+            let c = a + w;
+            let d = c + 1;
+            indices.extend_from_slice(&[a, d, b, a, c, d]);
+        }
+    }
+    MeshData { vertices, indices }
 }
 
 pub fn build_dome() -> MeshData {
@@ -834,6 +864,7 @@ pub fn build_all_meshes() -> [MeshData; MESH_COUNT] {
         build_terrain_hills(),
         build_desk_console(),
         build_office_chair(),
+        build_sphere(),
     ]
 }
 
@@ -844,7 +875,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_16_sculpted_meshes_have_valid_geometry() {
+    fn all_17_sculpted_meshes_have_valid_geometry() {
         let meshes = build_all_meshes();
         assert_eq!(meshes.len(), MESH_COUNT);
         for (idx, m) in meshes.iter().enumerate() {

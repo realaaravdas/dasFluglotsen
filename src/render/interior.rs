@@ -15,7 +15,7 @@
 //! Bays are 6 m wide, computed once from the footprints (smoothed boundary, outward normal, collision tests against every
 //! other building / road / runway), then replayed every frame with a distance LOD and an instance budget.  Boarding bridges
 //! dock onto the outer glass via [`dock_point`].
-use super::{SceneBatches, TEX_CONCRETE, TEX_WOOD};
+use super::{SceneBatches, TEX_ACOUSTIC, TEX_CONCRETE, TEX_PLASTER, TEX_TERRAZZO, TEX_WOOD};
 use crate::data::airports::AirportDef;
 use crate::data::real::geo::{self, L_ROAD_MAJOR, L_ROAD_MINOR, L_RUNWAY, L_TAXIWAY, P_APRON, P_TERMINAL};
 use crate::render::crew::{self, PaxPose};
@@ -867,7 +867,7 @@ impl<'a> E<'a> {
         let len = self.len * 1.012;
         let (h, ym) = (y1 - y0, (y0 + y1) * 0.5);
         if self.door & D_INNER == 0 {
-            self.lit_bx(0.0, ym, SKIN_Z, len, h, 0.2, col, 0.7, glow);
+            self.tex(0.0, ym, SKIN_Z, len, h, 0.2, col, 0.7, TEX_PLASTER, [len / 1.5, h / 1.5], glow * 0.7);
             return;
         }
         let g = 1.8;
@@ -933,7 +933,7 @@ const SIGNS: [[f32; 3]; 8] = [[0.95, 0.20, 0.15], [0.15, 0.55, 0.95], [0.20, 0.8
 // ---------------------------------------------------------------------------------------------------------------------
 //  airside gate hold-room
 // ---------------------------------------------------------------------------------------------------------------------
-fn air_bay(e: &mut E, st: &Style, tier: u8) {
+fn air_bay(e: &mut E, st: &Style, tier: u8, gate: Option<&str>) {
     let len = e.len * 1.012;
     let (fy, hh) = (AIR_FY, AIR_H);
     let sd = e.seed;
@@ -950,13 +950,13 @@ fn air_bay(e: &mut E, st: &Style, tier: u8) {
         e.bx(0.0, 0.18, AIR_D + 0.15, len, 0.36, 0.3, [0.18, 0.18, 0.2], 0.9);
     }
     // floor, back wall, ceiling, roof slab
-    e.raw(MeshKind::Box, 0.0, fy - 0.15, 3.5, len, 0.3, 6.4, st.floor, st.floor_r, 0.0, st.floor, 0.10 + 0.25 * lit);
+    e.tex(0.0, fy - 0.15, 3.5, len, 0.3, 6.4, st.floor, st.floor_r.min(0.3), TEX_TERRAZZO, [len / 2.0, 3.2], 0.05 + 0.12 * lit);
     e.back_wall(fy, hh, dim(st.wall, 0.8), 0.24);
     e.lit_bx(0.0, (hh + CON_FY + CON_H) * 0.5, SKIN_Z, len, CON_FY + CON_H - hh, 0.2, dim(st.wall, 0.8), 0.7, 0.14);
     if st.wood {
         e.tex(0.0, hh - 0.08, 3.9, len, 0.16, 5.4, st.ceil, 0.55, TEX_WOOD, [len / 2.0, 3.0], 0.20);
     } else {
-        e.lit_bx(0.0, hh - 0.08, 3.9, len, 0.16, 5.4, st.ceil, 0.6, 0.35);
+        e.tex(0.0, hh - 0.08, 3.9, len, 0.16, 5.4, st.ceil, 0.9, TEX_ACOUSTIC, [len / 1.2, 4.5], 0.28);
     }
     e.tex(0.0, hh + 0.2, 3.55, len, 0.4, 6.9, [0.86, 0.86, 0.85], 0.7, TEX_CONCRETE, [len / 4.0, 1.5], 0.0);
     e.bx(0.0, hh + 0.05, AIR_D + 0.3, len, 1.0, 0.22, [0.94, 0.94, 0.93], 0.5);
@@ -1042,6 +1042,24 @@ fn air_bay(e: &mut E, st: &Style, tier: u8) {
         }
         e.pax(1.9, fy, 3.0, std::f32::consts::PI, PaxPose::Stand, sd + 9, 0.0);
     }
+    // hanging gate sign (boarding gates only): dark blade on two rods, gate number + arrow facing the lounge entrance
+    if let (Some(g), true) = (gate, tier < 2) {
+        let (sy, sz) = (hh - 0.95, 3.2);
+        for sx in [-0.7f32, 0.7] {
+            e.bxm(sx, hh - 0.45, sz, 0.02, 0.8, 0.02, [0.6, 0.62, 0.65], 0.3, 0.8);
+        }
+        e.bx(0.0, sy, sz, 1.9, 0.58, 0.07, [0.03, 0.035, 0.05], 0.4);
+        e.bxm(0.0, sy + 0.29, sz, 1.94, 0.025, 0.09, [0.75, 0.77, 0.8], 0.3, 0.8);
+        e.em(-0.62, sy, sz - 0.042, 0.58, 0.40, 0.012, AMBER, 1.0);
+        // text is drawn on the +z face of a frame: spin the frame half a turn about the sign so it faces the entrance
+        let saved = e.f;
+        e.f = Frame { p: saved.p + saved.o * sz, t: -saved.t, o: -saved.o };
+        e.text("GATE", 0.62, sy + 0.12, 0.056, 0.10, [0.04, 0.04, 0.05], 1.0);
+        e.text(g, 0.62, sy - 0.07, 0.056, 0.17, [0.04, 0.04, 0.05], 1.0);
+        e.text("BOARDING", -0.38, sy + 0.1, 0.05, 0.10, [1.0, 1.0, 1.0], 1.6);
+        e.text("SF  >>>", -0.38, sy - 0.1, 0.05, 0.10, AMBER, 1.6);
+        e.f = saved;
+    }
     // gate seating: two rows facing the glass
     let occ_a = 0.30 + h01(sd + 40) * 0.25;
     let occ_b = 0.45 + h01(sd + 41) * 0.35;
@@ -1121,14 +1139,14 @@ fn land_bay(e: &mut E, st: &Style, tier: u8) {
     let gh = hh - fy;
     let ymid = (fy + hh) * 0.5;
     // floor, back wall, ceiling, roof
-    e.raw(MeshKind::Box, 0.0, fy - 0.15, 3.6, len, 0.3, 6.6, st.floor, st.floor_r.min(0.35), 0.0, st.floor, 0.10 + 0.25 * lit);
+    e.tex(0.0, fy - 0.15, 3.6, len, 0.3, 6.6, st.floor, st.floor_r.min(0.3), TEX_TERRAZZO, [len / 2.0, 3.3], 0.05 + 0.12 * lit);
     e.back_wall(fy, hh, dim(st.wall, 0.8), 0.26);
     e.lit_bx(0.0, (hh + CON_FY + CON_H) * 0.5, SKIN_Z, len, (CON_FY + CON_H - hh).max(0.1), 0.2, dim(st.wall, 0.8), 0.7, 0.16);
     if !st.vault {
         if st.wood {
             e.tex(0.0, hh - 0.08, 4.0, len, 0.16, 5.5, st.ceil, 0.55, TEX_WOOD, [len / 2.0, 3.0], 0.20);
         } else {
-            e.lit_bx(0.0, hh - 0.08, 4.0, len, 0.16, 5.5, st.ceil, 0.6, 0.35);
+            e.tex(0.0, hh - 0.08, 4.0, len, 0.16, 5.5, st.ceil, 0.9, TEX_ACOUSTIC, [len / 1.2, 4.6], 0.28);
         }
     }
     e.tex(0.0, hh + 0.2, 3.7, len, 0.4, 7.0, [0.86, 0.86, 0.85], 0.7, TEX_CONCRETE, [len / 4.0, 1.5], 0.0);
@@ -1471,14 +1489,26 @@ pub fn cctv_spots(ap: &AirportDef) -> Vec<CctvSpot> {
 // ---------------------------------------------------------------------------------------------------------------------
 //  per-frame entry point
 // ---------------------------------------------------------------------------------------------------------------------
-/// True when the camera stands inside a terminal concourse (drives the polished-floor reflections in post).
+/// True when the camera stands inside a terminal concourse or a pavilion (gate lounge / departures hall): drives the
+/// polished-floor reflections in post.
 pub fn cam_in_concourse(ap: &AirportDef, cam: Vec3) -> bool {
-    if cam.y < 1.5 || cam.y > CON_TOP + 6.0 {
-        return false;
-    }
     let Some(world) = world_for(ap) else { return false };
     let c2 = Vec2::new(cam.x, cam.z);
-    world.terms.iter().any(|tc| tc.poly.len() > 2 && pip_pts(&tc.poly, c2))
+    if cam.y >= 1.5 && cam.y <= CON_TOP + 6.0 && world.terms.iter().any(|tc| tc.poly.len() > 2 && pip_pts(&tc.poly, c2)) {
+        return true;
+    }
+    world.bays.iter().any(|b| {
+        if !b.pav || b.p.distance(c2) > 12.0 {
+            return false;
+        }
+        let (fy, front) = if b.air { (AIR_FY, AIR_D) } else { (LAND_FY, LAND_D) };
+        if cam.y < fy + 0.8 || cam.y > fy + 4.6 {
+            return false;
+        }
+        let rel = c2 - b.p;
+        let (x, z) = (rel.dot(Vec2::new(b.o.y, -b.o.x)), rel.dot(b.o));
+        x.abs() <= b.len * 0.5 && z >= SKIN_Z && z <= front
+    })
 }
 
 pub fn push_ksfo_interiors(batches: &mut SceneBatches, ap: &AirportDef, night: f32, cam: Vec3, t: f32) {
@@ -1508,7 +1538,8 @@ pub fn push_ksfo_interiors(batches: &mut SceneBatches, ap: &AirportDef, night: f
         let f = Frame { p: Vec3::new(bay.p.x, 0.0, bay.p.y), t: Vec3::new(bay.o.y, 0.0, -bay.o.x), o: Vec3::new(bay.o.x, 0.0, bay.o.y) };
         let mut e = E { b: batches, f, left: &mut left, len: bay.len, night, lit, t, seed: bay.seed, door: bay.door, style: bay.style };
         if bay.air {
-            air_bay(&mut e, st, tier);
+            let gate = world.jb.iter().find(|(_, bi)| *bi == i).map(|(g, _)| g.rsplit('_').next().unwrap_or(g));
+            air_bay(&mut e, st, tier, gate);
         } else {
             land_bay(&mut e, st, tier);
         }
@@ -1623,7 +1654,7 @@ fn concourse(b: &mut SceneBatches, world: &World, cam: Vec3, night: f32, lit: f3
         let mut e = E { b, f, left, len: bay.len, night, lit, t, seed: bay.seed, door: bay.door, style: bay.style };
         let len = bay.len * 1.012;
         if !bay.pav {
-            e.lit_bx(0.0, (CON_FY + CON_TOP) * 0.5, SKIN_Z, len, CON_H, 0.2, dim(st.wall, 0.8), 0.7, 0.34);
+            e.tex(0.0, (CON_FY + CON_TOP) * 0.5, SKIN_Z, len, CON_H, 0.2, dim(st.wall, 0.8), 0.7, TEX_PLASTER, [len / 1.5, CON_H / 1.5], 0.24);
         } else if bay.door & D_INNER == 0 {
             e.bx(0.0, CON_FY + 0.07, SKIN_Z - 0.12, len, 0.14, 0.05, dim(st.wall, 0.35), 0.5);
         }
@@ -1656,7 +1687,7 @@ fn concourse(b: &mut SceneBatches, world: &World, cam: Vec3, night: f32, lit: f3
             pieces.clear();
             floor_pieces(&world.ramps, ti, *c, *sz, &mut pieces);
             for (q, qs) in &pieces {
-                e.raw(MeshKind::Box, q.x, CON_FY - 0.07, q.y, *qs, 0.14, *qs, st.floor, st.floor_r, 0.0, st.floor, glow);
+                e.tex(q.x, CON_FY - 0.07, q.y, *qs, 0.14, *qs, st.floor, st.floor_r.min(0.3), TEX_TERRAZZO, [*qs * 0.5, *qs * 0.5], glow * 0.45);
             }
             e.raw(MeshKind::Box, c.x, CON_TOP + 0.07, c.y, *sz, 0.14, *sz, st.ceil, 0.8, 0.0, st.ceil, 0.40);
         }
@@ -1681,17 +1712,15 @@ fn concourse(b: &mut SceneBatches, world: &World, cam: Vec3, night: f32, lit: f3
         let fc = [st.floor[0] * tint, st.floor[1] * tint, st.floor[2] * tint];
         let glow = 0.32 + 0.30 * lit;
         for (q, qs) in &pieces {
-            if floor_tex {
-                e.tex(q.x, CON_FY - 0.07, q.y, *qs, 0.14, *qs, fc, st.floor_r, TEX_CONCRETE, [*qs * 0.5, *qs * 0.5], glow);
-            } else {
-                e.raw(MeshKind::Box, q.x, CON_FY - 0.07, q.y, *qs, 0.14, *qs, fc, st.floor_r, 0.0, fc, glow);
-            }
+            // polished terrazzo / porcelain tile (1 m tiles); the dark carpeted styles get the same pattern, tinted
+            let _ = floor_tex;
+            e.tex(q.x, CON_FY - 0.07, q.y, *qs, 0.14, *qs, fc, st.floor_r.min(0.3), TEX_TERRAZZO, [*qs * 0.5, *qs * 0.5], glow * 0.45);
         }
         // ceiling
         if ceil_tex {
             e.tex(c.x, CON_TOP + 0.07, c.y, CELL, 0.14, CELL, st.ceil, 0.7, TEX_WOOD, [2.0, 2.0], 0.40);
         } else {
-            e.raw(MeshKind::Box, c.x, CON_TOP + 0.07, c.y, CELL, 0.14, CELL, st.ceil, 0.8, 0.0, st.ceil, 0.40);
+            e.tex(c.x, CON_TOP + 0.07, c.y, CELL, 0.14, CELL, st.ceil, 0.9, TEX_ACOUSTIC, [CELL / 1.2, CELL / 1.2], 0.32);
         }
         let (ix, iz) = ((c.x / CELL).floor() as i32, (c.y / CELL).floor() as i32);
         if (ix + iz) & 1 == 0 {

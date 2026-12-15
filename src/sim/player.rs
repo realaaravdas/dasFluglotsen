@@ -2302,6 +2302,16 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn dump_gate_bays() {
+        let w = crate::render::scene::interior::world_for(ksfo()).unwrap();
+        for (g, bi) in w.jb.iter().take(12) {
+            let b = &w.bays[*bi];
+            println!("GATE {} bay p {:?} o {:?} len {} seed {} door {}", g, b.p, b.o, b.len, b.seed, b.door);
+        }
+    }
+
+    #[test]
     fn the_ground_exit_of_the_tower_is_open_ground_you_can_walk_away_from() {
         let ap = ksfo();
         let (_, spot) = walk::tower_ground_door(&ap.towers[0]);

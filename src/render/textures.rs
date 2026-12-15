@@ -1,5 +1,5 @@
 pub const TEX_SIZE: u32 = 512;
-pub const TEX_LAYERS: u32 = 18;
+pub const TEX_LAYERS: u32 = 21;
 
 #[inline]
 fn hash2(x: i32, y: i32, seed: u32) -> f32 {
@@ -414,6 +414,68 @@ fn sample_layer_pbr(layer: u32, u: f32, v: f32) -> TexelPbr {
                 g = 0.42 + n2 * 0.05;
             }
             return_texel([g, g * 0.99, g * 0.96, 1.0], if patch { 0.95 } else { 0.72 }, 0.5 + if line { -0.2 } else { 0.0 }, if line { 0.7 } else { 1.0 }, 1.6)
+        }
+        // 18: polished terrazzo / porcelain floor (2 x 2 large tiles per repeat): mineral chips in a pale matrix, per-tile
+        // tone shifts, hairline grout joints, glossy with chip-scale roughness variation
+        18 => {
+            let (tx, ty) = ((u * 2.0).floor() as i32, (v * 2.0).floor() as i32);
+            let (fu, fv) = ((u * 2.0).fract(), (v * 2.0).fract());
+            let j = fu.min(1.0 - fu).min(fv.min(1.0 - fv)) * 2.0; // 0 at a joint
+            let joint = if j < 0.012 { 1.0 } else { 0.0 };
+            let bevel = (j / 0.03).clamp(0.0, 1.0);
+            let tone = hash2(tx, ty, 1301);
+            let n1 = value_noise_tile(u, v, 24, 1303);
+            let chip_n = value_noise_tile(u, v, 140, 1307);
+            let chip_n2 = value_noise_tile(u, v, 90, 1309);
+            let chip = if chip_n > 0.80 { 1.0 } else { 0.0 };
+            let chip2 = if chip_n2 > 0.84 { 1.0 } else { 0.0 };
+            let veil = value_noise_tile(u, v, 5, 1311);
+            let base = 0.80 + tone * 0.07 + (n1 - 0.5) * 0.06 + (veil - 0.5) * 0.05;
+            let g = (base - chip * 0.22 - chip2 * 0.12 - joint * 0.35).clamp(0.2, 1.0);
+            let warm = (tone - 0.5) * 0.02;
+            TexelPbr {
+                albedo: [g + warm, g, g - warm, 1.0],
+                height: 0.5 + chip * 0.02 - joint * 0.10 + (1.0 - bevel) * -0.04,
+                roughness: (0.14 + chip * 0.08 + n1 * 0.05 + joint * 0.5).clamp(0.08, 0.7),
+                ao: (1.0 - joint * 0.5).clamp(0.4, 1.0),
+                normal_strength: 0.6,
+            }
+        }
+        // 19: eggshell wall paint over plasterboard: roller stipple, faint trowel mottling, soft stains near the bottom
+        19 => {
+            let stip = value_noise_tile(u, v, 120, 1401);
+            let stip2 = value_noise_tile(u, v, 48, 1403);
+            let mott = value_noise_tile(u, v, 6, 1405);
+            let roll = value_noise_tile(u * 0.25, v, 20, 1407);
+            let g = (0.93 + (mott - 0.5) * 0.06 + (roll - 0.5) * 0.03 + (stip - 0.5) * 0.025).clamp(0.6, 1.0);
+            TexelPbr {
+                albedo: [g, g * 0.995, g * 0.985, 1.0],
+                height: 0.5 + (stip - 0.5) * 0.25 + (stip2 - 0.5) * 0.15,
+                roughness: (0.62 + (stip2 - 0.5) * 0.10 + (mott - 0.5) * 0.10).clamp(0.4, 0.85),
+                ao: 1.0,
+                normal_strength: 0.8,
+            }
+        }
+        // 20: suspended acoustic ceiling: 2 x 2 tiles (600 mm) per repeat, recessed T-grid, pinhole perforations, fissures
+        20 => {
+            let (fu, fv) = ((u * 2.0).fract(), (v * 2.0).fract());
+            let d = fu.min(1.0 - fu).min(fv.min(1.0 - fv));
+            let grid = if d < 0.012 { 1.0 } else { 0.0 };
+            let lip = if d < 0.03 { 1.0 } else { 0.0 };
+            let (tx, ty) = ((u * 2.0).floor() as i32, (v * 2.0).floor() as i32);
+            let tone = hash2(tx, ty, 1501);
+            let pin = value_noise_tile(u, v, 150, 1503);
+            let hole = if pin > 0.86 { 1.0 } else { 0.0 };
+            let fis = value_noise_tile(u, v, 36, 1505);
+            let fis2 = value_noise_tile(u * 2.0, v, 18, 1507);
+            let g = (0.90 + tone * 0.04 + (fis - 0.5) * 0.06 + (fis2 - 0.5) * 0.04 - hole * 0.22 - grid * 0.55 - lip * 0.04).clamp(0.2, 1.0);
+            TexelPbr {
+                albedo: [g, g, g * 0.99, 1.0],
+                height: 0.5 + (fis - 0.5) * 0.2 - hole * 0.3 - lip * 0.2 + grid * 0.25,
+                roughness: if grid > 0.5 { 0.45 } else { 0.93 },
+                ao: (1.0 - hole * 0.3 - lip * 0.3).clamp(0.4, 1.0),
+                normal_strength: 1.4,
+            }
         }
         // 9: Layered Slate / Terracotta Roof Shingles
         _ => {

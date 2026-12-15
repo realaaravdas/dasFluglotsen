@@ -32,6 +32,9 @@ pub(crate) const TEX_WATER: u32 = 6;
 pub(crate) const TEX_ENAMEL: u32 = 7;
 pub(crate) const TEX_ATC_SCREEN: u32 = 8;
 pub(crate) const TEX_HOUSE_ROOF: u32 = 9;
+pub(crate) const TEX_TERRAZZO: u32 = 18;
+pub(crate) const TEX_PLASTER: u32 = 19;
+pub(crate) const TEX_ACOUSTIC: u32 = 20;
 
 pub struct SceneBatches {
     pub opaque: Vec<Vec<InstanceRaw>>,

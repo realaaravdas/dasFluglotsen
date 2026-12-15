@@ -335,6 +335,51 @@ fn extrude_ex(walls: &mut Acc, roof: &mut Acc, pts: &[[f32; 2]], y0: f32, y1: f3
     }
 }
 
+/// Hangar walls from `yb` (top of the plinth) to the eave `y1`: uv = (metres along the wall, metres down from the eave)
+/// for the cladding shader (pmode 52). `y0` is only used to keep the wall closed down to the plinth.
+fn extrude_hangar(walls: &mut Acc, pts: &[[f32; 2]], y0: f32, yb: f32, y1: f32) {
+    let _ = y0;
+    let ccw = poly_area(pts) > 0.0;
+    let n = pts.len();
+    let mut u = 0.0f32;
+    for i in 0..n {
+        let (a, b) = (pts[i], pts[(i + 1) % n]);
+        let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+        let len = (dx * dx + dz * dz).sqrt();
+        if len < 0.05 {
+            continue;
+        }
+        let nrm = if ccw { Vec3::new(dz, 0.0, -dx) } else { Vec3::new(-dz, 0.0, dx) }.normalize_or_zero();
+        let d = y1 - yb;
+        walls.quad([[a[0], yb, a[1]], [b[0], yb, b[1]], [b[0], y1, b[1]], [a[0], y1, a[1]]], [[u, d], [u + len, d], [u + len, 0.0], [u, 0.0]], nrm);
+        u += len;
+    }
+}
+
+/// Plinth band (precast concrete) proud of the wall line by 6 cm.
+fn extrude_plinth(walls: &mut Acc, pts: &[[f32; 2]], y0: f32, y1: f32) {
+    let ccw = poly_area(pts) > 0.0;
+    let n = pts.len();
+    let mut u = 0.0f32;
+    for i in 0..n {
+        let (a, b) = (pts[i], pts[(i + 1) % n]);
+        let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+        let len = (dx * dx + dz * dz).sqrt();
+        if len < 0.05 {
+            continue;
+        }
+        let nrm = if ccw { Vec3::new(dz, 0.0, -dx) } else { Vec3::new(-dz, 0.0, dx) }.normalize_or_zero();
+        let o = nrm * 0.06;
+        let (pa, pb) = ([a[0] + o.x, a[1] + o.z], [b[0] + o.x, b[1] + o.z]);
+        let t = 3.0;
+        walls.quad([[pa[0], y0, pa[1]], [pb[0], y0, pb[1]], [pb[0], y1, pb[1]], [pa[0], y1, pa[1]]], [[u / t, (y1 - y0) / t], [(u + len) / t, (y1 - y0) / t], [(u + len) / t, 0.0], [u / t, 0.0]], nrm);
+        // coping on top of the plinth
+        let top = |p: [f32; 2]| [p[0], y1, p[1]];
+        walls.quad([top([a[0], a[1]]), top([b[0], b[1]]), top(pb), top(pa)], [[0.0, 0.0], [1.0, 0.0], [1.0, 0.1], [0.0, 0.1]], Vec3::Y);
+        u += len;
+    }
+}
+
 /// Four-corner house footprint: walls plus a gabled roof whose ridge runs along the long axis. Returns false when the
 /// footprint is not a plain quad (caller falls back to a flat extrusion).
 fn gable_house(walls: &mut Acc, roof: &mut Acc, pts_in: &[[f32; 2]], y0: f32, y1: f32, seed: f32) -> bool {
@@ -1023,7 +1068,13 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
             let wacc = walls.entry(wall_slot).or_default();
             let racc = roofs.entry(roof_slot).or_default();
             let house = (132..=134).contains(&wall_slot);
-            if house && n >= 4 && n <= 5 && gable_house(wacc, racc, &p.pts, gmin - 0.4, top, hsh) {
+            if p.kind == P_HANGAR {
+                // hangar: cladding walls with metric uv (along the wall, down from the eave) above a 1.2 m precast plinth
+                extrude_hangar(wacc, &p.pts, gmin - 0.4, gmin + 1.2, top);
+                let pacc = walls.entry(142).or_default();
+                extrude_plinth(pacc, &p.pts, gmin - 0.4, gmin + 1.2);
+                fan_flat(roofs.entry(roof_slot).or_default(), &p.pts, top, 0.08);
+            } else if house && n >= 4 && n <= 5 && gable_house(wacc, racc, &p.pts, gmin - 0.4, top, hsh) {
                 // gabled roof built
             } else {
                 extrude_ex(wacc, racc, &p.pts, gmin - 0.4, top, if p.height > 14.0 { 14.0 } else { 6.0 }, roof_slot == 209);
@@ -1034,8 +1085,10 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
         let mat = match slot {
             100 => identity_mat([0.92, 0.95, 1.0], 0.5, 0.45, 0.0, 10, 1.0, 1.0, ([0.0; 3], 0.0)),
             120..=125 => identity_mat([1.0, 1.0, 1.0], 0.5, 0.35, 0.0, 16, 1.0, 1.0, ([0.0; 3], 0.0)),
-            101 => identity_mat([0.70, 0.72, 0.75], 0.55, 0.25, 52.0, 7, 1.0, 0.5, ([0.0; 3], 0.0)),
+            101 => identity_mat([0.80, 0.82, 0.84], 0.42, 0.25, 52.0, 7, 1.0, 0.0, ([0.0; 3], 0.0)),
             102 => identity_mat([0.58, 0.58, 0.58], 0.9, 0.0, 53.0, 2, 1.0, 0.9, ([0.0; 3], 0.0)),
+            // hangar plinth: precast concrete band under the cladding
+            142 => identity_mat([0.60, 0.59, 0.56], 0.9, 0.0, 0.0, 2, 1.0, 0.85, ([0.0; 3], 0.0)),
             103..=105 => {
                 let tints = [[0.95, 0.97, 1.0], [1.0, 0.98, 0.92], [0.88, 0.93, 1.0]];
                 identity_mat(tints[slot - 103], 0.5, 0.4, 0.0, 10, 1.0, 1.0, ([0.0; 3], 0.0))

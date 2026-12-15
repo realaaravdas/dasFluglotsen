@@ -1025,22 +1025,22 @@ fn air_bay(e: &mut E, st: &Style, tier: u8, gate: Option<&str>) {
         let col = SIGNS[(hash(sd + 5) % 8) as usize];
         e.em(0.0, fy + 3.55, 1.56, len * 0.82, 0.85, 0.10, col, 2.6);
         e.bx(0.0, fy + 1.6, 1.64, len * 0.8, 2.4, 0.06, [0.05, 0.05, 0.06], 0.4); // dark shopfront glazing
-        e.em(0.0, fy + 1.3, 1.6, len * 0.74, 1.8, 0.04, dim(WARM, 0.9), 1.4);
-        for i in 0..3 {
-            let yy = fy + 0.7 + i as f32 * 0.6;
-            e.bx(0.0, yy, 1.95, len * 0.7, 0.05, 0.36, [0.7, 0.7, 0.72], 0.4);
-            for j in 0..5 {
-                let c = SIGNS[((hash(sd + i * 7 + j) % 8) as usize)];
-                e.bx(-len * 0.3 + j as f32 * len * 0.15, yy + 0.12, 1.95, 0.22, 0.2, 0.22, c, 0.5);
-            }
+        let shop = (hash(sd + 23) % 8) as usize;
+        if tier == 0 {
+            e.text(SHOP_NAMES[shop], 0.0, fy + 3.55, 1.62, 0.42, [0.99, 0.99, 0.97], 1.6);
         }
+        e.em(0.0, fy + 3.0, 1.9, len * 0.74, 0.04, 0.3, dim(WARM, 0.9), 1.4);
+        shop_props(e, shop, len * 0.38, fy, 1.68, 2.7, tier, sd);
         e.bxm(0.0, fy + 0.55, 2.7, len * 0.7, 1.1, 0.5, [0.20, 0.20, 0.22], 0.5, 0.1);
         e.bxm(0.0, fy + 1.12, 2.7, len * 0.72, 0.05, 0.55, [0.85, 0.85, 0.86], 0.2, 0.2);
-        if tier == 0 {
+        if tier == 0 && matches!(shop, 0 | 7) {
+            // cafe / bar seating in front of the counter
             for xx in [-1.8f32, 0.0, 1.8] {
-                e.cyl(xx, fy + 0.40, 3.35, 0.34, 0.8, [0.15, 0.15, 0.17], 0.4, 0.4);
-                e.cyl(xx, fy + 0.84, 3.35, 0.38, 0.06, [0.75, 0.55, 0.30], 0.5, 0.0);
+                e.cyl(xx, fy + 0.40, 3.55, 0.34, 0.8, [0.15, 0.15, 0.17], 0.4, 0.4);
+                e.cyl(xx, fy + 0.84, 3.55, 0.6, 0.04, [0.75, 0.55, 0.30], 0.5, 0.0);
+                e.cyl(xx + 0.12, fy + 0.9, 3.5, 0.08, 0.1, [0.95, 0.95, 0.93], 0.3, 0.0);
             }
+            e.pax(-1.8, fy, 4.05, 0.0, PaxPose::Sit, sd + 7, 0.0);
         }
         e.pax(0.0, fy, 2.1, std::f32::consts::PI, PaxPose::Stand, sd + 1, 0.0);
     } else {
@@ -1611,6 +1611,228 @@ const R_CELLS: f32 = 135.0;
 const R_PROPS: f32 = 150.0;
 const SHOP_NAMES: [&str; 8] = ["COFFEE", "BOOKS", "DUTY FREE", "SF GIFTS", "SUSHI", "TECH", "NEWS", "WINE BAR"];
 
+/// Type-specific shop / restaurant dressing (index into `SHOP_NAMES`).  Bay-local frame: x along the shopfront
+/// (`hw` half width), the back wall face at z = `zb`, the sales counter at z = `zc` (customers stand at larger z),
+/// floor at `fy`.  Tier 0 gets the full set, tier 1 the elements that read from a distance.
+#[allow(clippy::too_many_arguments)]
+fn shop_props(e: &mut E, kind: usize, hw: f32, fy: f32, zb: f32, zc: f32, tier: u8, sd: u32) {
+    let near = tier == 0;
+    let wall_d = 0.34; // depth of the back-wall shelving
+    let zs = zb + wall_d * 0.5 + 0.02;
+    let shelf_rows = |e: &mut E, rows: u32, y0: f32, dy: f32, col: [f32; 3]| {
+        for r in 0..rows {
+            e.bxm(0.0, fy + y0 + r as f32 * dy, zs, hw * 1.9, 0.03, wall_d, col, 0.4, 0.3);
+        }
+    };
+    match kind {
+        // COFFEE: menu boards, espresso machine, grinders, a lit pastry case, cup stacks
+        0 => {
+            e.bx(0.0, fy + 1.0, zs, hw * 1.9, 2.0, wall_d, [0.26, 0.17, 0.11], 0.6);
+            for k in 0..3 {
+                let x = (k as f32 - 1.0) * hw * 0.62;
+                e.bx(x, fy + 2.55, zb + 0.03, hw * 0.56, 0.75, 0.04, [0.04, 0.04, 0.045], 0.5);
+                if near {
+                    for l in 0..5 {
+                        let wl = hw * (0.30 + 0.18 * h01(sd + k * 9 + l));
+                        e.em(x - hw * 0.22 + wl * 0.5, fy + 2.82 - l as f32 * 0.12, zb + 0.06, wl, 0.035, 0.01, if l == 0 { AMBER } else { [0.95, 0.95, 0.9] }, 1.2);
+                    }
+                }
+            }
+            e.bxm(-hw * 0.45, fy + 1.32, zc, 0.72, 0.5, 0.42, [0.78, 0.79, 0.81], 0.18, 0.9);
+            e.bx(-hw * 0.45, fy + 1.6, zc, 0.6, 0.06, 0.36, [0.1, 0.1, 0.1], 0.4);
+            if near {
+                for sg in [-1.0f32, 1.0] {
+                    e.cyl(-hw * 0.45 + sg * 0.18, fy + 1.12, zc + 0.24, 0.07, 0.1, [0.15, 0.15, 0.16], 0.3, 0.8);
+                }
+                for k in 0..2 {
+                    e.cyl(-hw * 0.05 + k as f32 * 0.22, fy + 1.25, zc - 0.05, 0.16, 0.38, [0.12, 0.12, 0.13], 0.4, 0.5);
+                    e.cyl(-hw * 0.05 + k as f32 * 0.22, fy + 1.5, zc - 0.05, 0.14, 0.14, [0.75, 0.82, 0.85], 0.1, 0.0);
+                }
+                for k in 0..4 {
+                    e.cyl(hw * 0.05 + k as f32 * 0.09, fy + 1.16, zc + 0.2, 0.08, 0.12 + 0.03 * (k % 2) as f32, [0.95, 0.95, 0.93], 0.4, 0.0);
+                }
+            }
+            // pastry case
+            e.glass(hw * 0.55, fy + 1.3, zc + 0.15, 1.1, 0.42, [0.85, 0.9, 0.92], 0.18);
+            e.em(hw * 0.55, fy + 1.52, zc, 1.1, 0.02, 0.4, WARM, 1.4);
+            if near {
+                for k in 0..8 {
+                    let x = hw * 0.55 - 0.42 + (k % 4) as f32 * 0.28;
+                    let z = zc - 0.08 + (k / 4) as f32 * 0.16;
+                    e.dome(x, fy + 1.11, z, 0.16, 0.07, [0.78, 0.55, 0.28]);
+                }
+            }
+        }
+        // BOOKS / NEWS: shelves packed with spines, a front table of stacked bestsellers, a magazine rack
+        1 | 6 => {
+            e.bx(0.0, fy + 1.15, zs - 0.05, hw * 1.9, 2.3, 0.08, [0.36, 0.25, 0.16], 0.7);
+            shelf_rows(e, 5, 0.3, 0.42, [0.42, 0.30, 0.20]);
+            if near {
+                for r in 0..5u32 {
+                    let mut x = -hw * 0.93;
+                    let mut i = 0u32;
+                    while x < hw * 0.93 && i < 40 {
+                        let id = sd.wrapping_add(r * 97 + i * 13);
+                        let w = 0.06 + 0.05 * h01(id);
+                        let h = 0.24 + 0.1 * h01(id + 1);
+                        if h01(id + 2) > 0.08 {
+                            let c = SIGNS[(hash(id + 3) % 8) as usize];
+                            e.bx(x + w * 0.5, fy + 0.32 + r as f32 * 0.42 + h * 0.5, zs, w * 0.92, h, 0.22, dim(c, 0.45 + 0.35 * h01(id + 4)), 0.7);
+                        }
+                        x += w * 1.6;
+                        i += 1;
+                    }
+                }
+            } else {
+                for r in 0..5u32 {
+                    e.bx(0.0, fy + 0.46 + r as f32 * 0.42, zs, hw * 1.85, 0.27, 0.22, dim(SIGNS[(hash(sd + r) % 8) as usize], 0.5), 0.7);
+                }
+            }
+            if kind == 6 {
+                // magazine rack: tilted shelves of covers
+                for r in 0..4 {
+                    for k in 0..6 {
+                        let c = SIGNS[(hash(sd + r * 11 + k) % 8) as usize];
+                        e.lit_bx(-hw * 0.6 + k as f32 * hw * 0.24, fy + 0.6 + r as f32 * 0.36, zc - 0.2, hw * 0.2, 0.3, 0.02, dim(c, 0.85), 0.5, 0.25);
+                    }
+                }
+            } else if near {
+                // bestseller stacks on the counter
+                for k in 0..6 {
+                    let c = SIGNS[(hash(sd + k * 5) % 8) as usize];
+                    let x = -hw * 0.6 + (k % 3) as f32 * 0.3;
+                    for l in 0..(2 + k % 3) {
+                        e.bx(x, fy + 1.12 + l as f32 * 0.035, zc - 0.1 + (k / 3) as f32 * 0.28, 0.2, 0.032, 0.26, dim(c, 0.55 + 0.1 * l as f32), 0.6);
+                    }
+                }
+            }
+        }
+        // DUTY FREE: backlit glass shelving of bottles, a perfume tester island and a big lit brand panel
+        2 => {
+            e.em(0.0, fy + 1.4, zb + 0.04, hw * 1.9, 2.2, 0.03, [0.95, 0.92, 0.86], 0.9);
+            for r in 0..4u32 {
+                let y = fy + 0.55 + r as f32 * 0.5;
+                e.bxm(0.0, y, zs, hw * 1.9, 0.02, wall_d, [0.8, 0.88, 0.9], 0.05, 0.0);
+                let n = if near { 18 } else { 6 };
+                for k in 0..n {
+                    let id = sd.wrapping_add(r * 41 + k);
+                    let x = -hw * 0.9 + (k as f32 + 0.5) * hw * 1.8 / n as f32;
+                    let col = [[0.55, 0.32, 0.08], [0.18, 0.35, 0.16], [0.85, 0.88, 0.9], [0.45, 0.1, 0.12]][(hash(id) % 4) as usize];
+                    let (d, h) = if near { (0.08, 0.26 + 0.06 * h01(id + 1)) } else { (hw * 1.8 / n as f32 * 0.7, 0.3) };
+                    e.raw(MeshKind::Cylinder, x, y + 0.01 + h * 0.5, zs, d, h, d, col, 0.08, 0.1, col, 0.15);
+                }
+            }
+            // perfume testers lined up on the counter top
+            if near {
+                for k in 0..10 {
+                    let c = SIGNS[(hash(sd + 7 * k) % 8) as usize];
+                    e.bxm(-hw * 0.5 + k as f32 * hw * 0.11, fy + 1.15, zc + 0.1, 0.06, 0.12, 0.06, dim(c, 0.9), 0.1, 0.2);
+                }
+            }
+            e.lit_bx(0.0, fy + 2.75, zb + 0.06, hw * 1.2, 0.5, 0.04, [0.08, 0.08, 0.09], 0.3, 0.2);
+            e.em(0.0, fy + 2.75, zb + 0.09, hw * 0.8, 0.16, 0.01, [0.95, 0.85, 0.55], 1.4);
+        }
+        // SF GIFTS: folded-shirt cubbies, a hanging rack, mugs and a red cable-car model on the counter
+        3 => {
+            e.bx(0.0, fy + 1.15, zs - 0.05, hw * 1.9, 2.3, 0.08, [0.85, 0.85, 0.84], 0.6);
+            let cols = if near { 8 } else { 3 };
+            for r in 0..4u32 {
+                for k in 0..cols {
+                    let id = sd.wrapping_add(r * 17 + k);
+                    let c = [[0.1, 0.18, 0.45], [0.75, 0.12, 0.12], [0.92, 0.92, 0.9], [0.18, 0.18, 0.2], [0.92, 0.55, 0.12], [0.3, 0.55, 0.3]][(hash(id) % 6) as usize];
+                    let w = hw * 1.8 / cols as f32;
+                    e.bx(-hw * 0.9 + (k as f32 + 0.5) * w, fy + 0.45 + r as f32 * 0.45, zs, w * 0.85, 0.22, 0.28, c, 0.85);
+                }
+            }
+            e.bxm(hw * 0.35, fy + 1.55, zc + 0.75, 1.3, 0.03, 0.03, [0.7, 0.72, 0.75], 0.3, 0.9);
+            if near {
+                for k in 0..7 {
+                    let c = [[0.1, 0.18, 0.45], [0.75, 0.12, 0.12], [0.92, 0.92, 0.9], [0.92, 0.55, 0.12]][(hash(sd + k * 3) % 4) as usize];
+                    e.bx(hw * 0.35 - 0.55 + k as f32 * 0.18, fy + 1.15, zc + 0.75, 0.04, 0.7, 0.5, c, 0.9);
+                }
+                for k in 0..5 {
+                    e.cyl(-hw * 0.6 + k as f32 * 0.14, fy + 1.13, zc, 0.09, 0.1, [0.95, 0.95, 0.93], 0.3, 0.0);
+                }
+                e.bx(-hw * 0.1, fy + 1.2, zc - 0.05, 0.36, 0.22, 0.18, [0.75, 0.10, 0.08], 0.5);
+                e.bx(-hw * 0.1, fy + 1.33, zc - 0.05, 0.38, 0.03, 0.2, [0.88, 0.85, 0.75], 0.5);
+            }
+        }
+        // SUSHI: bar with stools, red lanterns, a noren curtain and a chef behind the counter
+        4 => {
+            e.bx(0.0, fy + 1.0, zs, hw * 1.9, 2.0, wall_d, [0.62, 0.50, 0.36], 0.55);
+            e.bx(0.0, fy + 2.4, zb + 0.06, hw * 1.9, 0.08, 0.06, [0.75, 0.12, 0.1], 0.5);
+            for k in 0..4 {
+                let x = -hw * 0.75 + k as f32 * hw * 0.5;
+                e.cyl_em(x, fy + 2.55, zc + 0.2, 0.32, 0.42, [1.0, 0.32, 0.18], 1.3);
+                if near {
+                    e.cyl(x, fy + 0.35, zc + 0.75, 0.36, 0.06, [0.25, 0.15, 0.1], 0.5, 0.0);
+                    e.cyl(x, fy + 0.18, zc + 0.75, 0.05, 0.36, [0.6, 0.6, 0.62], 0.3, 0.9);
+                }
+            }
+            if near {
+                for k in 0..6 {
+                    e.bx(-hw * 0.75 + k as f32 * hw * 0.3, fy + 2.95, zc + 0.9, hw * 0.27, 0.5, 0.02, [0.1, 0.16, 0.32], 0.8);
+                }
+                e.bxm(0.0, fy + 1.1, zc - 0.05, hw * 1.6, 0.04, 0.2, [0.6, 0.62, 0.64], 0.3, 0.8);
+                for k in 0..9 {
+                    let c = [[0.95, 0.45, 0.32], [0.95, 0.92, 0.88], [0.2, 0.3, 0.15]][(k % 3) as usize];
+                    e.bx(-hw * 0.7 + k as f32 * hw * 0.17, fy + 1.15, zc - 0.05, 0.07, 0.04, 0.05, c, 0.6);
+                }
+                e.pax(hw * 0.2, fy, zb + 0.6, 0.0, PaxPose::Stand, sd + 9, 0.0);
+            }
+        }
+        // TECH: headphone pegboard, a big promo screen, display tables of lit phones and laptops
+        5 => {
+            e.bx(0.0, fy + 1.1, zs - 0.05, hw * 1.9, 2.2, 0.06, [0.9, 0.9, 0.92], 0.4);
+            e.em(0.0, fy + 2.0, zb + 0.06, hw * 0.9, 0.55, 0.02, [0.2, 0.45, 0.95], 1.3);
+            let n = if near { 7 } else { 3 };
+            for r in 0..3u32 {
+                for k in 0..n {
+                    let c = [[0.08, 0.08, 0.09], [0.9, 0.9, 0.92], [0.85, 0.2, 0.2], [0.2, 0.4, 0.8]][(hash(sd + r * 13 + k) % 4) as usize];
+                    e.bx(-hw * 0.85 + (k as f32 + 0.5) * hw * 1.7 / n as f32, fy + 0.5 + r as f32 * 0.38, zs + 0.05, 0.16, 0.24, 0.08, c, 0.4);
+                }
+            }
+            for t in 0..2 {
+                let x = (t as f32 - 0.5) * hw * 0.9;
+                e.bx(x, fy + 0.45, zc + 0.45, 1.2, 0.9, 0.7, [0.85, 0.85, 0.86], 0.35);
+                if near {
+                    for k in 0..4 {
+                        let xx = x - 0.42 + k as f32 * 0.28;
+                        e.bx(xx, fy + 0.91, zc + 0.45, 0.09, 0.012, 0.17, [0.05, 0.05, 0.06], 0.2);
+                        e.em(xx, fy + 0.92, zc + 0.45, 0.08, 0.004, 0.155, [0.35, 0.6, 1.0], 1.2);
+                    }
+                }
+            }
+        }
+        // WINE BAR: backlit bottle wall, pendant lights, high stools, glasses on the bar
+        _ => {
+            e.em(0.0, fy + 1.55, zb + 0.04, hw * 1.9, 1.9, 0.03, [1.0, 0.72, 0.42], 1.0);
+            let n = if near { 16 } else { 5 };
+            for r in 0..4u32 {
+                let y = fy + 0.75 + r as f32 * 0.45;
+                e.bx(0.0, y, zs, hw * 1.9, 0.03, wall_d, [0.25, 0.16, 0.10], 0.6);
+                for k in 0..n {
+                    let x = -hw * 0.9 + (k as f32 + 0.5) * hw * 1.8 / n as f32;
+                    let col = [[0.15, 0.03, 0.05], [0.2, 0.28, 0.12], [0.55, 0.42, 0.12]][(hash(sd + r * 7 + k) % 3) as usize];
+                    let d = if near { 0.075 } else { hw * 1.8 / n as f32 * 0.7 };
+                    e.raw(MeshKind::Cylinder, x, y + 0.17, zs, d, 0.32, d, col, 0.06, 0.0, [0.0; 3], 0.0);
+                }
+            }
+            for k in 0..3 {
+                let x = (k as f32 - 1.0) * hw * 0.6;
+                e.cyl(x, fy + 2.9, zc + 0.1, 0.01, 0.8, [0.1, 0.1, 0.1], 0.5, 0.5);
+                e.cyl_em(x, fy + 2.45, zc + 0.1, 0.22, 0.14, WARM, 2.2);
+                if near {
+                    e.cyl(x, fy + 0.75, zc + 0.75, 0.38, 0.05, [0.12, 0.08, 0.06], 0.5, 0.0);
+                    e.cyl(x, fy + 0.37, zc + 0.75, 0.05, 0.74, [0.55, 0.45, 0.3], 0.3, 0.9);
+                    e.cyl(x - 0.15, fy + 1.17, zc + 0.05, 0.06, 0.12, [0.85, 0.9, 0.92], 0.05, 0.0);
+                }
+            }
+        }
+    }
+}
+
+
 fn prop_frame(p: &Prop) -> Frame {
     Frame { p: Vec3::new(p.p.x, CON_FY, p.p.y), t: Vec3::new(p.f.y, 0.0, -p.f.x), o: Vec3::new(p.f.x, 0.0, p.f.y) }
 }
@@ -1886,21 +2108,9 @@ fn prop_draw(e: &mut E, p: &Prop, st: &Style, tier: u8) {
             let sc = SIGNS[(sd % 8) as usize];
             let name = SHOP_NAMES[((sd >> 3) % 8) as usize];
             e.lit_bx(0.0, 1.6, -1.6, 5.2, 3.2, 0.12, dim(st.wall, 0.85), 0.6, 0.15);
-            e.bx(0.0, 0.2, -1.4, 4.8, 0.4, 0.5, [0.15, 0.15, 0.18], 0.6);
-            for r in 0..3 {
-                let y = 0.8 + r as f32 * 0.62;
-                e.bx(0.0, y, -1.38, 4.8, 0.04, 0.45, [0.8, 0.8, 0.82], 0.5);
-                if tier == 0 {
-                    for k in 0..12 {
-                        let id = sd.wrapping_add(r * 31 + k * 5);
-                        let col = SIGNS[(hash(id) % 8) as usize];
-                        e.bx(-2.2 + k as f32 * 0.4, y + 0.17, -1.38, 0.3, 0.3 + h01(id + 1) * 0.12, 0.3, dim(col, 0.8), 0.5);
-                    }
-                } else {
-                    e.bx(0.0, y + 0.18, -1.38, 4.6, 0.3, 0.3, dim(sc, 0.7), 0.5);
-                }
-            }
-            e.em(0.0, 2.5, -1.5, 4.8, 0.04, 0.3, WARM, 1.4);
+            e.bx(0.0, 0.08, -1.4, 4.8, 0.16, 0.5, [0.15, 0.15, 0.18], 0.6);
+            shop_props(e, ((sd >> 3) % 8) as usize, 2.45, 0.0, -1.54, 0.35, tier, sd);
+            e.em(0.0, 3.05, -1.3, 4.8, 0.04, 0.3, WARM, 1.4);
             // counter, till and glass partitions
             e.bx(0.0, 0.52, 0.35, 4.4, 1.04, 0.7, st.accent, 0.4);
             e.bxm(0.0, 1.06, 0.35, 4.5, 0.05, 0.8, [0.88, 0.88, 0.9], 0.3, 0.2);

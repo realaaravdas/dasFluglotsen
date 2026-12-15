@@ -91,6 +91,13 @@ impl Builder {
         let item = inst(make_transform(c, yaw, pitch, 0.0, size), rgb, 1.0, em, 0.0, rough, metal, 0.0, false);
         self.v.push(Stat { mesh, item, c, r2: r * r, e_day, e_night });
     }
+    /// Instance with an explicit pattern mode and raw `tex_params` (procedural shader materials).
+    #[allow(clippy::too_many_arguments)]
+    fn add_pm(&mut self, mesh: MeshKind, c: Vec3, size: Vec3, yaw: f32, pitch: f32, rgb: [f32; 3], rough: f32, metal: f32, pmode: f32, tex: [f32; 4], em: [f32; 3], e_night: f32, r: f32) {
+        let mut item = inst(make_transform(c, yaw, pitch, 0.0, size), rgb, 1.0, em, 0.0, rough, metal, pmode, false);
+        item.tex_params = tex;
+        self.v.push(Stat { mesh, item, c, r2: r * r, e_day: 0.0, e_night });
+    }
     #[allow(clippy::too_many_arguments)]
     fn add_tex(&mut self, mesh: MeshKind, c: Vec3, size: Vec3, yaw: f32, rgb: [f32; 3], rough: f32, metal: f32, em: [f32; 3], e_night: f32, layer: u32, uv: [f32; 2], blend: f32, r: f32) {
         let item = inst_tex(make_transform(c, yaw, 0.0, 0.0, size), rgb, 1.0, em, 0.0, rough, metal, 0.0, false, layer, uv, blend);
@@ -257,11 +264,20 @@ fn build(ap: &AirportDef, g: &GeoData) -> Dress {
         match bl.kind {
             Kind::Hangar => {
                 let rise = (obb_w * 0.16).clamp(3.0, 9.0);
-                b.add(MeshKind::Cylinder, Vec3::new(oc.x, h, oc.y), Vec3::new(obb_w * 0.99, obb_l * 0.99, rise * 2.0), yaw_ax, 90.0, [0.70, 0.74, 0.78], 0.4, 0.55, [0.0; 3], 0.0, 0.0, big_r);
-                // lit hangar doors on both short ends, with door frame and a few high-bay glows
+                // standing-seam barrel vault (pmode 68: seams over the arch every 0.6 m, tex_params.y = vault length)
+                b.add_pm(MeshKind::Cylinder, Vec3::new(oc.x, h, oc.y), Vec3::new(obb_w * 0.99, obb_l * 0.99, rise * 2.0), yaw_ax, 90.0, [0.74, 0.77, 0.80], 0.4, 0.55, 68.0, [0.0, obb_l * 0.99, 1.0, 0.0], [0.0; 3], 0.0, big_r);
+                // sliding hangar doors on both short ends (pmode 67: ~12 m leaves, sheeting ribs, vision panels glowing at
+                // night, wicket doors, kick band, leaf numbers), the head track box above and a concrete threshold
+                let dw = obb_w * 0.84;
+                let dh = h * 0.86;
+                let leaves = (dw / 12.0).round().max(2.0);
                 for s in [-1.0f32, 1.0] {
                     let ep = oc + ax * (s * (obb_l * 0.5 + 0.25));
-                    b.add(MeshKind::Box, Vec3::new(ep.x, h * 0.45, ep.y), Vec3::new(obb_w * 0.84, h * 0.9, 0.3), yaw_ax, 0.0, [0.20, 0.22, 0.25], 0.55, 0.4, [1.0, 0.85, 0.55], 0.0, 1.6, 1100.0);
+                    b.add_pm(MeshKind::Box, Vec3::new(ep.x, dh * 0.5, ep.y), Vec3::new(dw, dh, 0.3), yaw_ax, 0.0, [0.84, 0.86, 0.88], 0.48, 0.35, 67.0, [7.0, leaves, dh, 0.0], [0.0; 3], 0.0, 1100.0);
+                    let tp = oc + ax * (s * (obb_l * 0.5 + 0.55));
+                    b.add(MeshKind::Box, Vec3::new(tp.x, dh + 0.55, tp.y), Vec3::new(dw + 2.0, 1.1, 0.9), yaw_ax, 0.0, [0.56, 0.58, 0.60], 0.5, 0.5, [0.0; 3], 0.0, 0.0, 1100.0);
+                    let thp = oc + ax * (s * (obb_l * 0.5 + 2.2));
+                    b.add_tex(MeshKind::Box, Vec3::new(thp.x, 0.04, thp.y), Vec3::new(dw + 2.0, 0.1, 4.0), yaw_ax, [0.66, 0.66, 0.64], 0.85, 0.0, [0.0; 3], 0.0, TEX_CONCRETE, [dw / 6.0, 1.0], 0.8, 700.0);
                 }
             }
             Kind::Cargo | Kind::Small | Kind::Office | Kind::Garage => {}
@@ -428,6 +444,24 @@ pub fn push_ksfo_dressing(batches: &mut SceneBatches, ap: &AirportDef, night: f3
             let top = Vec3::new(bl.c.x, bl.h + 3.0, bl.c.y);
             let blink = if bl.h > 45.0 { 1.0 } else { 0.55 + 0.45 * ((cam.x * 0.0 + bl.seed as f32 * 0.7).sin()) };
             super::airlights::light(batches, top, [1.0, 0.05, 0.03], 5.0 * blink, 0.5, 2.2, 0.35);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// `cargo test --lib list_ksfo_hangars -- --ignored --nocapture` prints hangar footprints (centre, size, height): a
+    /// helper for placing screenshot cameras.
+    #[test]
+    #[ignore]
+    fn list_ksfo_hangars() {
+        use crate::data::real::geo::*;
+        let g = load_geo("KSFO").expect("geo");
+        for p in g.polys.iter().filter(|p| p.kind == P_HANGAR) {
+            let n = p.pts.len() as f32;
+            let c = p.pts.iter().fold([0.0f32; 2], |a, q| [a[0] + q[0] / n, a[1] + q[1] / n]);
+            let r = p.pts.iter().map(|q| ((q[0] - c[0]).powi(2) + (q[1] - c[1]).powi(2)).sqrt()).fold(0.0, f32::max);
+            println!("hangar c=({:.0},{:.0}) r={:.0} h={:.1}", c[0], c[1], r, p.height);
         }
     }
 }

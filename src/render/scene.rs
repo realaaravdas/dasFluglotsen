@@ -3384,7 +3384,7 @@ fn push_tower_structure(batches: &mut SceneBatches, tw: &crate::data::airports::
             MeshKind::Cylinder,
             inst_tex(
                 make_transform(Vec3::new(tw.pos[0], tw.cab_height_m - 0.28, tw.pos[2]), 0.0, 0.0, 0.0, Vec3::new(br * 2.0 - 0.1, 0.42, br * 2.0 - 0.1)),
-                [0.24, 0.26, 0.30], 1.0, [0.0; 3], 0.0, 0.5, 0.6, 0.0, false, TEX_ENAMEL, [6.0, 1.0], 0.8,
+                [0.60, 0.62, 0.65], 1.0, [0.0; 3], 0.0, 0.5, 0.6, 0.0, false, TEX_ENAMEL, [6.0, 1.0], 0.8,
             ),
             false,
         );

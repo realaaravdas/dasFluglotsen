@@ -1175,6 +1175,27 @@ impl Simulation {
                 }
             }
             "apron" | "ground" => self.arrive_at(Level::Ground),
+            // "shop" / "shop2" ...: stand 4.5 m in front of the n-th nearest terminal shop, facing it (screenshots)
+            s if s.starts_with("shop") => {
+                let nth: usize = s[4..].parse().unwrap_or(1).max(1) - 1;
+                if let (Some((p, _)), Some(w)) = (level_spot(ap, tidx, Level::Terminal), crate::render::scene::interior::world_for(ap)) {
+                    let mut shops: Vec<(f32, glam::Vec2, glam::Vec2)> = Vec::new();
+                    for t in &w.terms {
+                        for pr in &t.props {
+                            if pr.kind == crate::render::scene::interior::K_SHOP {
+                                shops.push(((pr.p - glam::Vec2::new(p[0], p[2])).length(), pr.p, pr.f));
+                            }
+                        }
+                    }
+                    shops.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                    if let Some(&(_, sp, sf)) = shops.get(nth.min(shops.len().saturating_sub(1))) {
+                        let at = sp + sf * 4.5;
+                        self.player.pos = [at.x, p[1], at.y];
+                        self.player.yaw_deg = (-sf.x).atan2(sf.y).to_degrees().rem_euclid(360.0);
+                        self.player.location = PlayerLocation::OnFoot;
+                    }
+                }
+            }
             "buggy" => {
                 self.arrive_at(Level::Ground);
                 if let Some(i) = self.player.buggies.iter().position(|_| true) {

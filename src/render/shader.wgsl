@@ -2386,12 +2386,40 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
                 fr = 0.04;
             }
         } else if pmode == 52 {
-            // corrugated hangar cladding with a roll-up door band and bolted seams
-            let rib = 0.5 + 0.5 * sin(ws * 21.0);
-            fc *= 0.86 + 0.16 * mix(1.0, rib, dfade(0.12));
-            n = normalize(n + vec3<f32>(td.x, 0.0, td.y) * (cos(ws * 21.0) * 0.28) * dfade(0.12) * vert);
-            fc *= 1.0 - 0.12 * (1.0 - smoothstep(0.0, 0.45, abs(fract(wy / 2.4) - 0.5) * 2.4));
-            fr = 0.55;
+            // ---- aircraft hangar cladding (uv = metres along the wall, metres down from the eave): trapezoidal
+            //      profile at 333 mm pitch on 1 m coated-steel sheets, end laps every 6.1 m, a translucent daylight band
+            //      under the eave flashing, fastener rows and run-off streaks below every lap (the precast plinth is
+            //      separate geometry, slot 142 in geomesh) ----
+            let hu = in.uv.x;
+            let hd = in.uv.y;                      // depth below the eave (m)
+            let pr = fract(hu / 0.333);
+            let tz = abs(pr - 0.5) * 2.0;          // 0 crest centre .. 1 valley
+            let prof = smoothstep(0.42, 0.58, tz); // 1 in the wide pan, 0 on the rib crest
+            let slope = (smoothstep(0.40, 0.48, tz) - smoothstep(0.52, 0.60, tz));
+            let rk = dfade(0.10);
+            fc *= mix(1.0, 0.90 + 0.12 * (1.0 - prof), rk);
+            n = normalize(n + vec3<f32>(td.x, 0.0, td.y) * sign(pr - 0.5) * slope * 0.75 * rk * vert);
+            let sheet = floor(hu / 1.0);
+            let lap_i = floor(hd / 6.1);
+            fc *= 0.955 + 0.06 * hash21(vec2<f32>(sheet, lap_i + reg * 17.0));
+            let lap = aaline(abs(fract(hd / 6.1 + 0.5) - 0.5) * 6.1, 0.035) * step(1.0, hd);
+            fc *= 1.0 - 0.30 * lap * vert;
+            // stitch screws along each lap and on every 3rd rib
+            let screws = step(0.8, vh(floor(vec2<f32>(hu / 0.333, hd * 2.0)))) * lap * dfade(0.03);
+            fc *= 1.0 - 0.25 * screws;
+            // run-off streaks hanging below each lap / the eave
+            let below = fract(hd / 6.1);
+            let streak = smoothstep(0.6, 0.95, vn(vec2<f32>(hu * 3.1, hd * 0.12) + vec2<f32>(reg * 19.0, 0.0))) * (1.0 - smoothstep(0.0, 0.7, below)) * 0.14;
+            fc *= 1.0 - streak * vert;
+            // eave flashing (0 .. 0.45 m) and translucent polycarbonate daylight band (1.0 .. 2.6 m below the eave)
+            let flash = 1.0 - smoothstep(0.42, 0.46, hd);
+            fc = mix(fc, vec3<f32>(0.80, 0.81, 0.83), flash * vert);
+            let band = smoothstep(0.98, 1.02, hd) * (1.0 - smoothstep(2.58, 2.62, hd));
+            let night_b = smoothstep(0.25, 0.8, u.env_params.y);
+            fc = mix(fc, vec3<f32>(0.70, 0.74, 0.72) * (0.85 + 0.15 * (1.0 - prof)), band * vert);
+            emissive += vec3<f32>(1.0, 0.93, 0.78) * band * vert * (0.10 + night_b * 1.3) * (0.8 + 0.2 * (1.0 - prof));
+            metal = 0.25;
+            fr = 0.42;
         } else if pmode == 55 {
             // ---- tilt-up concrete warehouse: cast panels with recessed reveals, dock doors, wall packs ----
             let pw = 4.8 + 1.8 * reg;
@@ -2607,6 +2635,112 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         albedo *= 1.0 - 0.28 * wr;
         rough = mix(rough, 0.55, wr * 0.5);
         n = normalize(n + vec3<f32>(sdir.x, 0.0, sdir.y) * (cj * 0.8 + (fract(along / 0.145) - 0.5) * 0.25 * dfade(0.08)) + vec3<f32>(vn(rp * 40.0) - 0.5, 0.0, vn(rp * 40.0 + 3.0) - 0.5) * 0.18 * dfade(0.04));
+    } else if pmode == 67 {
+        // ---- hangar door: multi-leaf sliding steel door on a box face (uv * tex_params.yz = (leaf coordinate 0..N,
+        //      metres down from the top)): horizontal trapezoidal sheeting, leaf stiffeners and seals, a vision-panel
+        //      strip, wicket doors, kick band, rubber bottom seal and the leaf number ----
+        let nl = max(in.tex_params.y, 1.0);
+        let hh = max(in.tex_params.z, 1.0);
+        let lu = in.uv.x * nl;
+        let li = floor(lu);
+        let lf = fract(lu);
+        let up = (1.0 - in.uv.y) * hh;        // metres above the threshold
+        let lw = 12.0;                       // nominal leaf width for line widths
+        let vtop = abs(base_n.y) > 0.5;
+        var dc = in.base_color_alpha.rgb * (0.95 + 0.07 * hash21(vec2<f32>(li, 3.0)));
+        // horizontal sheeting ribs every 0.25 m
+        let rp = fract(up / 0.25);
+        let rib = smoothstep(0.38, 0.5, abs(rp - 0.5) * 2.0);
+        let rk = dfade(0.08);
+        dc *= mix(1.0, 0.90 + 0.12 * rib, rk);
+        n = normalize(n + vec3<f32>(0.0, (smoothstep(0.30, 0.45, rp) - smoothstep(0.55, 0.70, rp)) * 0.55 * rk, 0.0));
+        // leaf edges: dark seal + a stiffener post at each side, a mid rail every 6 m
+        let edge_d = min(lf, 1.0 - lf) * lw;
+        let seal = aaline(edge_d, 0.06);
+        let post = smoothstep(0.30, 0.26, edge_d) - seal;
+        dc = mix(dc, vec3<f32>(0.03), seal);
+        dc *= 1.0 - 0.10 * clamp(post, 0.0, 1.0);
+        let rail = aaline(abs(fract(up / 6.0 + 0.5) - 0.5) * 6.0, 0.18) * step(1.5, up);
+        dc *= 1.0 - 0.14 * rail;
+        // vision-panel strip at 65-72 % of the height (wired glass, lit from inside at night)
+        let vy0 = hh * 0.65;
+        let vis = smoothstep(vy0, vy0 + 0.05, up) * (1.0 - smoothstep(vy0 + 1.35, vy0 + 1.40, up));
+        let pane = step(0.08, fract(lf * 8.0)) * step(fract(lf * 8.0), 0.92) * step(0.04, lf) * step(lf, 0.96);
+        let night_d = smoothstep(0.25, 0.8, u.env_params.y);
+        let glassm = vis * pane;
+        dc = mix(dc, vec3<f32>(0.10, 0.12, 0.13), glassm);
+        emissive += vec3<f32>(1.0, 0.92, 0.76) * glassm * (0.05 + night_d * 1.8);
+        // wicket (personnel) door in every 2nd leaf, kick band and the bottom rubber seal
+        let wick = step(0.5, fract(li * 0.5)) * smoothstep(0.38, 0.385, lf) * (1.0 - smoothstep(0.455, 0.46, lf)) * step(up, 2.2);
+        let wick_e = wick * (1.0 - step(0.39, lf) * step(lf, 0.45) * step(up, 2.15));
+        dc = mix(dc, dc * 0.55, wick_e);
+        let kick = 1.0 - smoothstep(0.85, 0.9, up);
+        dc = mix(dc, dc * vec3<f32>(0.72, 0.70, 0.66), kick * 0.7);
+        dc = mix(dc, vec3<f32>(0.02), 1.0 - smoothstep(0.08, 0.1, up));
+        // big stencilled leaf number near the top of each leaf
+        let num_c = abs(lf - 0.5) * lw;
+        let num = step(num_c, 0.9) * smoothstep(hh * 0.86, hh * 0.86 + 0.05, up) * (1.0 - smoothstep(hh * 0.86 + 1.6, hh * 0.86 + 1.65, up))
+            * step(0.45, vn(vec2<f32>(lf * lw * 2.6 + li * 7.0, up * 2.2)));
+        dc = mix(dc, vec3<f32>(0.08, 0.09, 0.10), num * dfade(0.15) * 0.85);
+        // dirt: streaks from the head track, darkened lower third from tugs and jet blast
+        let st = smoothstep(0.6, 0.95, vn(vec2<f32>(lu * lw * 0.45, up * 0.08))) * smoothstep(hh * 0.5, hh, up) * 0.25;
+        dc *= 1.0 - st - 0.18 * (1.0 - smoothstep(0.0, hh * 0.3, up)) * vn(vec2<f32>(lu * lw * 0.3, up * 0.5));
+        if vtop { dc = in.base_color_alpha.rgb * 0.6; }
+        albedo = dc;
+        rough = mix(0.48, 0.05, glassm);
+        metal = mix(0.35, 0.0, glassm);
+        ao = 1.0 - 0.3 * seal;
+    } else if pmode == 68 {
+        // ---- barrel-vault hangar roof (unit cylinder lying along its local Y): standing seams running over the arch
+        //      every 0.6 m along the length (tex_params.y = length in m), end laps, oil-canning and ponding stains ----
+        let op = in.obj_pos;
+        let along = (op.y + 0.5) * max(in.tex_params.y, 1.0);
+        let arc = atan2(op.x, op.z);
+        let sp = fract(along / 0.6);
+        let seam = aaline(abs(sp - 0.5) * 0.6, 0.05);
+        let sk = dfade(0.12);
+        var rc = in.base_color_alpha.rgb * (0.92 + 0.10 * hash21(vec2<f32>(floor(along / 0.6), 4.0)));
+        rc *= 1.0 - 0.18 * seam * sk;
+        rc *= 0.96 + 0.08 * vn(vec2<f32>(along * 0.9, arc * 18.0)) * sk;    // oil-canning
+        let lap = aaline(abs(fract(arc * 2.2 + 0.5) - 0.5) / 2.2 * 20.0, 0.04);
+        rc *= 1.0 - 0.15 * lap;
+        let crown = clamp(base_n.y, 0.0, 1.0);
+        rc *= 1.0 - 0.22 * smoothstep(0.55, 0.9, vn(vec2<f32>(along * 0.08, arc * 3.0) + 4.0)) * crown;
+        // smoke vents / roof lights in a row along the crown
+        let vent = step(0.998, abs(cos(arc))) * step(fract(along / 18.0), 0.10);
+        rc = mix(rc, vec3<f32>(0.30, 0.33, 0.34), vent);
+        albedo = rc;
+        rough = 0.38 + 0.12 * (1.0 - crown);
+        metal = 0.55;
+    } else if pmode == 69 {
+        // ---- cast-in-place concrete (tower shaft): pour lifts every 1.5 m with a bleed line, panel form joints
+        //      every 2.4 m round the shaft, form-tie holes, water-run streaks and darker weathering towards the base.
+        //      obj_pos is model space with the shaft axis on +Y through the origin ----
+        let op = in.obj_pos;
+        let rad = length(op.xz);
+        let wsr = atan2(op.x, op.z) * max(rad, 0.5);
+        let wyy = op.y;
+        var cc = in.base_color_alpha.rgb;
+        let reg = vn(vec2<f32>(wsr * 0.12, wyy * 0.08));
+        cc *= 0.90 + 0.14 * reg;
+        cc *= 0.95 + 0.07 * vn(vec2<f32>(wsr, wyy) * 1.7) * dfade(0.3);
+        let lift = floor(wyy / 1.5);
+        cc *= 0.97 + 0.05 * hash21(vec2<f32>(lift, 2.0));
+        let pour = aaline(abs(fract(wyy / 1.5 + 0.5) - 0.5) * 1.5, 0.018);
+        cc *= 1.0 - 0.22 * pour;
+        let form = aaline(abs(fract(wsr / 2.4 + 0.5) - 0.5) * 2.4, 0.012);
+        cc *= 1.0 - 0.14 * form;
+        let tie = (1.0 - smoothstep(0.012, 0.02, length(vec2<f32>(fract(wsr / 0.6 + 0.5) - 0.5, (fract(wyy / 0.75 + 0.5) - 0.5) * 1.25) * 0.6))) * dfade(0.03);
+        cc *= 1.0 - 0.35 * tie;
+        // streaks: run down from the expansion bands / the cab skirt, dark and long
+        let runs = smoothstep(0.58, 0.92, vn(vec2<f32>(wsr * 1.9, wyy * 0.05) + 3.0)) * 0.55 + smoothstep(0.65, 0.95, vn(vec2<f32>(wsr * 6.0, wyy * 0.2))) * 0.25;
+        let base_w = 1.0 - smoothstep(0.0, 6.0, wyy);
+        cc = mix(cc, cc * vec3<f32>(0.62, 0.61, 0.58), clamp(runs * 0.5 + base_w * 0.45, 0.0, 0.7));
+        albedo = cc;
+        rough = 0.86;
+        metal = 0.0;
+        n = normalize(n + vec3<f32>(0.0, pour * 0.25 * dfade(0.05), 0.0));
+        ao = 1.0 - 0.25 * tie - 0.1 * pour;
     } else if pmode == 61 {
         // ---- chain-link fence panel: diamond mesh as an alpha mask (uv = metres along, metres up) ----
         let msh = 0.060;

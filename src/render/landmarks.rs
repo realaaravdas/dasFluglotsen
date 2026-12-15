@@ -485,8 +485,18 @@ fn build(ap: &AirportDef) -> Vec<Placed> {
 }
 
 fn emit(batches: &mut SceneBatches, def: &ModelDef, xf: Mat4, night: f32) {
+    emit_ex(batches, def, xf, night, false);
+}
+
+/// `cast_concrete`: draw the `sfo_concrete` parts with the procedural cast-in-place concrete (pmode 69: pour lifts,
+/// form joints, tie holes, streaking) - for revolved shafts whose model origin is on the axis.
+fn emit_ex(batches: &mut SceneBatches, def: &ModelDef, xf: Mat4, night: f32, cast_concrete: bool) {
     for part in &def.parts {
         let (mut estr, mut rough, mut metal) = (0.0f32, part.rough, part.metal);
+        let mut pmode = 0.0f32;
+        if cast_concrete && part.slot == "sfo_concrete" {
+            pmode = 69.0;
+        }
         match part.slot.as_str() {
             "sfo_glass" => {
                 estr = 0.05 + night * 0.45;
@@ -502,7 +512,7 @@ fn emit(batches: &mut SceneBatches, def: &ModelDef, xf: Mat4, night: f32) {
             model: xf.to_cols_array_2d(),
             base_color_alpha: [part.base[0], part.base[1], part.base[2], 1.0],
             emissive_rgb_str: [part.emissive[0], part.emissive[1], part.emissive[2], estr],
-            material_params: [rough, metal, 0.0, 0.0],
+            material_params: [rough, metal, pmode, 0.0],
             tex_params: [0.0, 1.0, 1.0, 0.0],
         };
         batches.push_idx(part.kind, item, false);
@@ -524,7 +534,7 @@ pub fn push_ksfo_landmarks(batches: &mut SceneBatches, ap: &AirportDef, night: f
 /// Returns false when the model is missing so the caller can keep the generic shaft.
 pub fn push_ksfo_tower_shaft(batches: &mut SceneBatches, pos: [f32; 3], night: f32) -> bool {
     let Some(def) = models::get("sfo_tower_shaft") else { return false };
-    emit(batches, def, Mat4::from_translation(Vec3::new(pos[0], 0.0, pos[2])), night);
+    emit_ex(batches, def, Mat4::from_translation(Vec3::new(pos[0], 0.0, pos[2])), night, true);
     true
 }
 

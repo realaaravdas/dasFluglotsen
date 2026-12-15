@@ -143,6 +143,47 @@ pub fn blast(strength: f32) -> Vec<f32> {
         .collect()
 }
 
+/// The cab espresso machine, about 3.3 s: a burr-grinder whir (0-0.8 s), the click of the group handle, then the
+/// vibration pump's 50 Hz buzz with its rattle, the hiss of steam and the gurgle and drip of the shot.
+pub fn espresso(seed: u32) -> Vec<f32> {
+    let mut n = Noise(seed.wrapping_mul(97_531).max(11));
+    let tau = std::f32::consts::TAU;
+    let len = (3.3 * RATE as f32) as usize;
+    let (mut g1, mut g2, mut h1, mut h2, mut d1) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    let mut drip_t = -1.0f32;
+    let mut out = vec![0.0f32; len];
+    for (i, o) in out.iter_mut().enumerate() {
+        let t = i as f32 / RATE as f32;
+        let nz = n.next();
+        // grinder: band-limited noise amplitude-modulated by the burr rotation, spinning up and down
+        let g_env = if t < 0.8 { (t / 0.06).min(1.0) * (1.0 - ((t - 0.7) / 0.1).clamp(0.0, 1.0)) } else { 0.0 };
+        g1 += (nz - g1) * 0.45;
+        g2 += (g1 - g2) * 0.35;
+        let burr = 0.6 + 0.4 * (t * 37.0 * tau).sin().abs();
+        let grind = (g1 - g2) * burr * g_env * 0.9 + (t * 210.0 * tau).sin() * g_env * 0.05;
+        // the portafilter locking into the group
+        let lock = if (0.95..1.05).contains(&t) { nz * env_ad(t - 0.95, 0.0005, 0.012) * 0.5 } else { 0.0 };
+        // vibration pump: 50 Hz with strong odd harmonics, slightly rattly
+        let p_env = ((t - 1.1) / 0.08).clamp(0.0, 1.0) * (1.0 - ((t - 3.0) / 0.15).clamp(0.0, 1.0));
+        let ph = t * 50.0 * tau;
+        let pump = (ph.sin() + 0.45 * (3.0 * ph).sin() + 0.2 * (5.0 * ph).sin() + 0.12 * (7.0 * ph).sin()) * (0.85 + 0.15 * nz);
+        // steam hiss and the shot gurgling through (low-passed noise bursts)
+        h1 += (nz - h1) * 0.6;
+        h2 += (h1 - h2) * 0.5;
+        let hiss = (h1 - h2) * p_env * (0.25 + 0.2 * (t * 3.1).sin().abs());
+        d1 += (nz - d1) * 0.05;
+        let gurgle = d1 * p_env * (0.5 + 0.5 * (t * 9.0 * tau).sin().max(0.0)) * 1.4;
+        // drips into the cup at irregular intervals once the shot runs
+        if t > 1.6 && t < 3.25 && n.next() > 0.99965 && t - drip_t > 0.12 {
+            drip_t = t;
+        }
+        let dt = t - drip_t;
+        let drip = if drip_t > 0.0 && dt < 0.06 { ((900.0 + 900.0 * dt * 10.0) * dt * tau).sin() * env_ad(dt, 0.001, 0.015) * 0.18 } else { 0.0 };
+        *o = (grind * 0.5 + lock + pump * p_env * 0.07 + hiss * 0.5 + gurgle * 0.35 + drip).clamp(-1.0, 1.0);
+    }
+    out
+}
+
 /// Buffer for one event, with a stereo pan (-1..1 irrelevant for foley, always centred).
 pub fn render(e: &AudioEvent, seed: u32) -> Vec<f32> {
     match *e {
@@ -153,6 +194,7 @@ pub fn render(e: &AudioEvent, seed: u32) -> Vec<f32> {
         AudioEvent::ElevatorDing => elevator_ding(),
         AudioEvent::Bump { strength } => bump(strength),
         AudioEvent::Blast { strength } => blast(strength),
+        AudioEvent::Espresso => espresso(seed),
     }
 }
 
@@ -181,6 +223,16 @@ mod tests {
         let hi = |v: &[f32]| v.windows(2).map(|w| (w[1] - w[0]).abs()).sum::<f32>() / v.len() as f32;
         assert!(hi(&hard) > hi(&soft));
         assert!(rms(&footstep(Surface::Asphalt, 1.0, true, 3)) > rms(&footstep(Surface::Asphalt, 1.0, false, 3)));
+    }
+
+    #[test]
+    fn espresso_grinds_then_pumps_and_stays_in_range() {
+        let v = espresso(3);
+        assert!(v.len() as f32 / RATE as f32 > 3.0);
+        let seg = |a: f32, b: f32| rms(&v[(a * RATE as f32) as usize..(b * RATE as f32) as usize]);
+        assert!(seg(0.1, 0.6) > 0.01, "grinder audible");
+        assert!(seg(1.4, 2.8) > 0.01, "pump audible");
+        assert!(v.iter().all(|x| x.abs() <= 1.0 && x.is_finite()));
     }
 
     #[test]

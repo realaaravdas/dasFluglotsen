@@ -491,6 +491,7 @@ impl Simulation {
             }
             InteractableId::CoffeeMachine => {
                 self.tower.coffee_brewing_s = 3.2;
+                self.player.push_audio(player::AudioEvent::Espresso);
                 let boost = 24.0 + f32::from(self.state.profile.upgrade_level(UpgradeId::EspressoBar)) * 12.0;
                 self.state.profile.alertness = (self.state.profile.alertness + boost).min(100.0);
                 self.state.push_caption(
@@ -610,16 +611,6 @@ impl Simulation {
                     CaptionCategory::Emergency,
                     "Crash alarm sounded — ARFF fire tenders & ambulances rolling on alert!",
                     5.0,
-                );
-            }
-            InteractableId::DeskPlant => {
-                self.tower.plant_watered += 1;
-                self.state.push_caption(
-                    "Lucky Fern",
-                    "CAB",
-                    CaptionCategory::System,
-                    format!("Watered the lucky control tower fern (hydration level {}).", self.tower.plant_watered),
-                    3.0,
                 );
             }
             InteractableId::WallClock => {
@@ -1371,6 +1362,8 @@ impl Simulation {
             .as_ref()
             .map(|d| d.kind == DisasterKind::TowerPowerOutage)
             .unwrap_or(false);
+        // the season drifts with the shifts worked: day 203 (22 July) on the first day
+        self.env.day_of_year = 203.0 + (self.state.day_count % 365) as f32;
         self.env.update_lighting_and_traffic(
             self.state.time_of_day_hours,
             ap.latitude_deg,
@@ -1396,8 +1389,10 @@ impl Simulation {
         // cab / balcony footsteps go out through the player foley queue
         let (on_grating, n) = std::mem::take(&mut self.tower.steps_due);
         if n > 0 && !self.player.is_away() && !self.tower.drone.active {
-            let surface = if on_grating { walk::Surface::Metal } else { walk::Surface::Carpet };
-            self.player.push_audio(player::AudioEvent::Footstep { surface, vol: if on_grating { 0.7 } else { 0.5 }, sprint: false });
+            // the cab has a raised access floor of hard tiles: a dull, slightly hollow click, ringing steel outside
+            let surface = if on_grating { walk::Surface::Metal } else { walk::Surface::Terrazzo };
+            let sprint = self.tower.bob_amp > 1.2;
+            self.player.push_audio(player::AudioEvent::Footstep { surface, vol: if on_grating { 0.95 } else { 0.85 }, sprint });
         }
         self.step_drone(dt);
         if self.tower.cutscene != CutsceneKind::None {

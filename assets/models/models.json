@@ -539,7 +539,6 @@
  "tower_pillar": {},
  "tower_podium": {},
  "tower_coffee": {},
- "tower_plant": {},
  "tower_binoculars": {},
  "tower_lightgun": {},
  "tower_controller": {},
@@ -577,5 +576,6 @@
  "sfo_ltr_T": {},
  "sfo_ridge": {},
  "sfo_step": {},
- "sfo_tower_shaft": {}
+ "sfo_tower_shaft": {},
+ "sfo_tower_base": {}
 }

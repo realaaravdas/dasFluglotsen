@@ -11,7 +11,7 @@ pub mod cctv;
 mod computer;
 mod hud;
 mod world;
-mod ops;
+pub(crate) mod ops;
 pub mod radar;
 pub mod theme;
 

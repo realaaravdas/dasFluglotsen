@@ -332,10 +332,10 @@ def build_shell():
         w = 2 * 8.34 * math.tan(math.pi / N_PANE)
         if k % 2 == 0:  # HVAC / defroster louvres
             for q in range(5):
-                obox(m, "console_kick", dirn * 8.29 + (0, 0.46 + q * 0.045, 0), (1.5, 0.014, 0.012), ry=-yaw + 90)
+                obox(m, "console_kick", dirn * 8.29 + (0, 0.46 + q * 0.045, 0), (1.5, 0.014, 0.012), ry=-yaw)
         else:           # perforated acoustic panel
             for q in range(3):
-                obox(m, "console_kick", dirn * 8.29 + (0, 0.2 + q * 0.2, 0), (w * 0.8, 0.07, 0.01), ry=-yaw + 90)
+                obox(m, "console_kick", dirn * 8.29 + (0, 0.2 + q * 0.2, 0), (w * 0.8, 0.07, 0.01), ry=-yaw)
     # window sill (aluminium, sloping outward), interrupted by the door
     gap_lo, gap_hi = DOOR_DEG - DOOR_HALF, DOOR_DEG + DOOR_HALF
     annulus(m, "alu", Y_SILL, 8.42, rv(Y_SILL) + 0.12, seg=N_PANE * 2, a0=WIN_OFF, a1=gap_lo)
@@ -1202,5 +1202,5 @@ def build_island():
 
 def build_all():
     return [build_floor(), build_shell(), build_pod(), build_bay(), build_bay_wing(), build_chair(), build_core(), build_elev_door(),
-            build_rack(), build_bench(), build_pillar(), build_podium(), build_coffee(), build_plant(), build_binoculars(),
+            build_rack(), build_bench(), build_pillar(), build_podium(), build_coffee(), build_binoculars(),
             build_lightgun(), build_controller(), build_mon2(), build_printer(), build_supdesk(), build_island()] + [build_label(w) for w in ("GROUND", "LOCAL", "TOWER", "CLEARANCE", "FDM", "SUPV")]

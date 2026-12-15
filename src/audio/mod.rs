@@ -213,6 +213,8 @@ mod output {
         local: Sink,
         _amb: Sink,
         foley: Sink,
+        /// Longer world one-shots (the espresso machine) so they do not hold up the footstep queue.
+        fx: Sink,
         pub amb_params: Arc<Mutex<AmbParams>>,
     }
 
@@ -224,9 +226,10 @@ mod output {
             let local = Sink::connect_new(stream.mixer());
             let amb = Sink::connect_new(stream.mixer());
             let foley = Sink::connect_new(stream.mixer());
+            let fx = Sink::connect_new(stream.mixer());
             let amb_params = Arc::new(Mutex::new(AmbParams::default()));
             amb.append(AmbSource { synth: AmbSynth::new(AMB_RATE), shared: amb_params.clone(), buf: vec![0.0; 1024], pos: 1024 });
-            Some(Self { _stream: stream, radio, local, _amb: amb, foley, amb_params })
+            Some(Self { _stream: stream, radio, local, _amb: amb, foley, fx, amb_params })
         }
         pub fn set_voice_volume(&self, v: f32) {
             self.radio.set_volume(v);
@@ -247,6 +250,14 @@ mod output {
             }
             self.foley.set_volume(volume);
             self.foley.append(SamplesBuffer::new(1, rate, samples));
+        }
+        /// A longer mono one-shot on its own sink; a new one replaces whatever is still playing.
+        pub fn play_fx(&self, samples: Vec<f32>, rate: u32, volume: f32) {
+            while self.fx.len() > 0 {
+                self.fx.skip_one();
+            }
+            self.fx.set_volume(volume);
+            self.fx.append(SamplesBuffer::new(1, rate, samples));
         }
         pub fn stop_voices(&self) {
             while self.radio.len() > 0 {
@@ -543,7 +554,12 @@ impl AudioEngine {
             let vol = self.settings.ambience_gain().max(self.settings.voice_gain() * 0.6);
             for e in &events {
                 self.foley_seed = self.foley_seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                o.play_foley(foley::render(e, self.foley_seed), foley::RATE, vol);
+                let buf = foley::render(e, self.foley_seed);
+                if matches!(e, crate::sim::player::AudioEvent::Espresso) {
+                    o.play_fx(buf, foley::RATE, vol);
+                } else {
+                    o.play_foley(buf, foley::RATE, vol);
+                }
             }
         }
         #[cfg(target_arch = "wasm32")]

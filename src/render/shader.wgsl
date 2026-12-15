@@ -1958,7 +1958,7 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     let l = normalize(u.sun_dir.xyz);
     let h = normalize(l + v);
 
-    let layer_idx = clamp(i32(in.tex_params.x + 0.5), 0, 21);
+    let layer_idx = clamp(i32(in.tex_params.x + 0.5), 0, 22);
     // negative tex_params.y marks an authored-model part: its GLB texture id is -(y + 1), z = metres per object-space repeat
     let is_mt = in.tex_params.y < -0.5;
     let tiled_uv = select(in.uv * in.tex_params.yz, in.uv, is_mt);
@@ -2055,7 +2055,7 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     let pmode_pre = i32(in.material_params.z + 0.5);
     // procedural pavements / facades carry their own micro-relief; the tiled texture normal would only add visible repetition
     let tex_n_k = select(select(0.92, 0.12, pmode_pre == 1), 0.0, pmode_pre >= 40);
-    let norm_str = tex_blend * (1.0 - smoothstep(180.0, 1400.0, dist)) * select(0.92, 0.0, layer_idx == 8) * tex_n_k / 0.92;
+    let norm_str = tex_blend * (1.0 - smoothstep(180.0, 1400.0, dist)) * select(0.92, 0.0, layer_idx == 8 || layer_idx == 22) * tex_n_k / 0.92;
     var n = perturb_normal(base_n, v_vec, tiled_uv, n_map_xy, norm_str);
 
     var albedo = in.base_color_alpha.rgb * mix(vec3<f32>(1.0), tex_sample.rgb, tex_blend);
@@ -2144,7 +2144,39 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     }
 
     // Layer 8 crisp glowing STARS+ ATC monitor screen inside tower cab
-    if layer_idx == 8 && tex_blend > 0.2 {
+    if (layer_idx == 8 || layer_idx == 22) && tex_blend > 0.2 {
+        if layer_idx == 8 && pmode >= 90 && pmode < 100 {
+            // colleagues' screens are alive: a radar sweep with afterglow over the scope, slowly drifting blips, the strip
+            // list's highlight stepping down the bay and a blinking cursor. pmode 90..99 seeds each screen differently.
+            let sd = f32(pmode - 90) * 0.731 + 0.17;
+            let t = u.env_params.x;
+            let uvs = in.uv;
+            let rx = (uvs.x - 0.335) / 0.26;
+            let ry = (uvs.y - 0.50) / 0.34;
+            let rr = length(vec2<f32>(rx, ry));
+            if uvs.x < 0.62 && uvs.y > 0.135 && uvs.y < 0.87 && rr < 1.0 {
+                let ang = atan2(ry, rx);
+                let sw = t * (1.05 + sd * 0.2) + sd * 6.2831;
+                let lag = fract((sw - ang) / 6.2831853);
+                emissive += vec3<f32>(0.10, 0.85, 0.40) * exp(-lag * 7.0) * 0.55 * (1.0 - rr * 0.4);
+                for (var k = 0; k < 4; k = k + 1) {
+                    let fk = f32(k);
+                    let ba = sd * 9.0 + fk * 1.7 + t * (0.010 + 0.006 * fk) * select(1.0, -1.0, k % 2 == 1);
+                    let br = 0.25 + 0.55 * fract(sd * 3.3 + fk * 0.37 + t * 0.004);
+                    let bp = vec2<f32>(cos(ba), sin(ba)) * br;
+                    let bd = length(vec2<f32>(rx, ry) - bp);
+                    let fresh = exp(-fract((sw - ba) / 6.2831853) * 3.0);
+                    emissive += vec3<f32>(0.40, 1.0, 0.55) * (1.0 - smoothstep(0.025, 0.05, bd)) * (0.5 + 1.4 * fresh);
+                }
+            } else if uvs.x > 0.65 && uvs.x < 0.93 && uvs.y > 0.34 && uvs.y < 0.87 {
+                let row = floor(uvs.y * 9.0);
+                let hl = floor(fract(t * 0.045 + sd) * 5.0) + 3.0;
+                emissive += vec3<f32>(0.25, 0.45, 0.9) * select(0.0, 0.35, row == hl);
+                if row == 7.0 && uvs.x > 0.67 && uvs.x < 0.68 && fract(t * 0.8 + sd) < 0.5 {
+                    emissive += vec3<f32>(0.9, 0.95, 1.0);
+                }
+            }
+        }
         // LCD sub-structure: the pixel grid shows up when the screen is close enough to resolve it (1280x720 panel)
         let pxf = fract(in.uv * vec2<f32>(1280.0, 720.0));
         let gridm = smoothstep(0.0, 0.16, pxf.x) * smoothstep(0.0, 0.16, pxf.y);
@@ -2741,6 +2773,58 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         metal = 0.0;
         n = normalize(n + vec3<f32>(0.0, pour * 0.25 * dfade(0.05), 0.0));
         ao = 1.0 - 0.25 * tie - 0.1 * pour;
+    } else if pmode == 70 {
+        // ---- KSFO tower "torch" skin: SFO Silver ACM, ~1,500 curved trapezoidal panels whose joints spiral up the shaft.
+        //      obj_pos is model space: the axis leans from (0, 0, 2) at the base to (0, 66.25, 0) at the flare rim and the
+        //      plan is 4% oval (tools/sfo_landmarks.py tower_shaft) ----
+        let op = in.obj_pos;
+        let cz = 2.0 * (1.0 - op.y / 66.25);
+        let q = vec2<f32>(op.x / 1.04, (op.z - cz) / 0.96);
+        let rad = max(length(q), 0.5);
+        let ang = atan2(q.x, q.y);
+        let around = ang / 6.2831853;
+        // 1.45 m rows that climb one row every third of a turn (spiral joints), 30 panels round -> trapezoids as r changes
+        let rowf = op.y / 1.45 + around * 3.0;
+        let row = floor(rowf);
+        let colf = around * 30.0 + row * 0.5;
+        let col = floor(colf);
+        let jr = abs(fract(rowf + 0.5) - 0.5) * 1.45;
+        let jc = abs(fract(colf + 0.5) - 0.5) * (6.2831853 * rad / 30.0);
+        let joint = max(aaline(jr, 0.010), aaline(jc, 0.009));
+        let ph = hash21(vec2<f32>(row, col) + vec2<f32>(3.1, 7.7));
+        var cc = in.base_color_alpha.rgb * (0.975 + 0.05 * ph);
+        // grime washes down from each horizontal joint; the base gets splash-back
+        let below = fract(rowf) * 1.45;
+        let streak = smoothstep(0.55, 0.95, vn(vec2<f32>(ang * rad * 2.3, op.y * 0.07) + 7.0)) * (1.0 - smoothstep(0.0, 1.3, 1.45 - below));
+        let splash = 1.0 - smoothstep(0.0, 3.5, op.y);
+        cc *= 1.0 - 0.12 * streak - 0.18 * splash;
+        cc = mix(cc, cc * 0.45, joint * 0.7);
+        albedo = cc;
+        // mica-silver PVDF paint, not a mirror: a broad sheen that keeps the shaft pale on the shaded side too
+        rough = 0.36 + 0.08 * ph + 0.2 * streak + 0.2 * splash;
+        metal = 0.45 * (1.0 - joint);
+        // oil-canning: every panel bows a little, so reflections break up panel by panel
+        let tng = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), n) + vec3<f32>(1e-4, 0.0, 0.0));
+        let pu = fract(colf) - 0.5;
+        let pv = fract(rowf) - 0.5;
+        n = normalize(n + (tng * pu * (0.05 + 0.06 * ph) + vec3<f32>(0.0, pv * 0.05, 0.0)) * dfade(0.4));
+        ao = 1.0 - 0.3 * joint;
+        // after dark the shaft is washed by ground floodlights from the base building roof, fading up the shaft
+        emissive += cc * u.env_params.y * (0.05 + 0.16 * (1.0 - smoothstep(14.0, 44.0, op.y)));
+    } else if pmode == 71 {
+        // ---- KSFO tower landside glass ribbon: dark glazing, transoms every 1.5 m, and an LED wash behind it that
+        //      slowly cycles colour after dark (emission strength = night from landmarks.rs) ----
+        let op = in.obj_pos;
+        let t = u.env_params.x;
+        let mull = aaline(abs(fract(op.y / 1.5 + 0.5) - 0.5) * 1.5, 0.05);
+        let hue = fract(t * 0.006 + op.y * 0.005);
+        let led = clamp(abs(fract(vec3<f32>(hue) + vec3<f32>(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, vec3<f32>(0.0), vec3<f32>(1.0));
+        let wash = mix(vec3<f32>(0.85, 0.92, 1.0), led * 0.85 + 0.15, 0.8);
+        let band = 0.7 + 0.3 * sin(op.y * 0.3 - t * 0.5);
+        albedo = mix(in.base_color_alpha.rgb, vec3<f32>(0.62, 0.64, 0.66), mull);
+        rough = 0.05 + mull * 0.3;
+        metal = 0.5 * (1.0 - mull) + 0.3 * mull;
+        emissive = wash * band * in.emissive_rgb_str.a * (1.0 - mull);
     } else if pmode == 61 {
         // ---- chain-link fence panel: diamond mesh as an alpha mask (uv = metres along, metres up) ----
         let msh = 0.060;

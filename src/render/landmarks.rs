@@ -8,7 +8,7 @@
 //!    departures canopy on columns, white brise-soleil fins and the block lettering "SAN FRANCISCO INTERNATIONAL".
 //!  * International Boarding Areas A / G: lighter barrel vault with a skylight ridge.
 //!  * Terminals 1 / 2 / C: glazed skylight ridges inset along the roof edges; Terminal 3: stepped clerestory roof.
-//!  * Control tower shaft: tapered white concrete with vertical slits (see `push_ksfo_tower_shaft`).
+//!  * Control tower: the silver ACM "torch" shaft with its landside glass ribbon and base building (see `push_ksfo_tower_shaft`).
 use crate::data::airports::AirportDef;
 use crate::data::real::geo::{self, P_TERMINAL};
 use crate::render::mesh::InstanceRaw;
@@ -497,6 +497,9 @@ fn emit_ex(batches: &mut SceneBatches, def: &ModelDef, xf: Mat4, night: f32, cas
         if cast_concrete && part.slot == "sfo_concrete" {
             pmode = 69.0;
         }
+        if cast_concrete && part.slot == "sfo_acm" {
+            pmode = 70.0;
+        }
         match part.slot.as_str() {
             "sfo_glass" => {
                 estr = 0.05 + night * 0.45;
@@ -504,6 +507,17 @@ fn emit_ex(batches: &mut SceneBatches, def: &ModelDef, xf: Mat4, night: f32, cas
                 metal = 0.5;
             }
             "sfo_skylight" => estr = 0.08 + night * 0.9,
+            "sfo_base_glass" => {
+                estr = 0.04 + night * 0.55;
+                rough = 0.04;
+                metal = 0.55;
+            }
+            "sfo_ribbon" => {
+                // backlit glass ribbon: the LED colour cycle is in the shader (pmode 71)
+                estr = night * 2.2;
+                rough = 0.05;
+                pmode = 71.0;
+            }
             "sfo_letter" => estr = 0.15 + night * 1.8,
             "sfo_soffit" => estr = 0.5 + night * 2.4,
             _ => {}
@@ -530,11 +544,16 @@ pub fn push_ksfo_landmarks(batches: &mut SceneBatches, ap: &AirportDef, night: f
     }
 }
 
-/// Tapered white concrete tower shaft with vertical slits (replaces the plain cylinder core for the KSFO tower).
-/// Returns false when the model is missing so the caller can keep the generic shaft.
+/// The KSFO ATCT "torch": SFO Silver ACM shaft that tapers then flares under the cab, leaning towards the airfield, with
+/// the backlit glass ribbon on its landside face, plus the three-storey base building round it (replaces the generic
+/// cylinder core and podium). Returns false when the shaft model is missing so the caller can keep the generic tower.
 pub fn push_ksfo_tower_shaft(batches: &mut SceneBatches, pos: [f32; 3], night: f32) -> bool {
     let Some(def) = models::get("sfo_tower_shaft") else { return false };
-    emit_ex(batches, def, Mat4::from_translation(Vec3::new(pos[0], 0.0, pos[2])), night, true);
+    let xf = Mat4::from_translation(Vec3::new(pos[0], 0.0, pos[2]));
+    emit_ex(batches, def, xf, night, true);
+    if let Some(base) = models::get("sfo_tower_base") {
+        emit_ex(batches, base, xf, night, true);
+    }
     true
 }
 
@@ -542,7 +561,7 @@ pub fn push_ksfo_tower_shaft(batches: &mut SceneBatches, pos: [f32; 3], night: f
 mod tests {
     #[test]
     fn sfo_models_load() {
-        for n in ["sfo_it_roof", "sfo_it_gable", "sfo_vault", "sfo_cw_40", "sfo_fins", "sfo_canopy", "sfo_column", "sfo_ltr_S", "sfo_ridge", "sfo_step", "sfo_tower_shaft"] {
+        for n in ["sfo_it_roof", "sfo_it_gable", "sfo_vault", "sfo_cw_40", "sfo_fins", "sfo_canopy", "sfo_column", "sfo_ltr_S", "sfo_ridge", "sfo_step", "sfo_tower_shaft", "sfo_tower_base"] {
             assert!(crate::render::models::get(n).is_some(), "missing {n}");
         }
     }

@@ -356,7 +356,7 @@ class Model:
         "carpet_e": ("carpet", 1.0), "carpet_worn": ("carpet", 1.0), "floor_dark": ("rubber", 1.0),
         "wall_paint": ("paint_wall", 1.0), "cream": ("paint_wall", 1.0), "wall_panel": ("laminate", 1.0),
         "ceil_tile": ("ceiling", 1.0), "ceil_grid": ("brushed", 1.0),
-        "console_top": ("laminate", 1.0), "console_body": ("laminate", 1.0), "console_kick": ("plastic", 1.0),
+        "console_top": ("worktop", 1.0), "console_body": ("laminate", 1.0), "console_kick": ("plastic", 1.0),
         "trim_dark": ("brushed", 1.0), "mullion": ("brushed", 1.0), "alu": ("brushed", 1.0), "steel": ("brushed", 1.0),
         "rack_plate": ("brushed", 1.0), "rack_body": ("plastic", 1.0), "monitor_shell": ("plastic", 1.0),
         "bezel": ("plastic", 1.0), "keyboard": ("plastic", 1.0), "keycap": ("plastic", 1.0), "chair_plastic": ("plastic", 1.0),

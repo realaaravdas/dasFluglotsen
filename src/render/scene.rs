@@ -36,6 +36,7 @@ pub(crate) const TEX_TERRAZZO: u32 = 18;
 pub(crate) const TEX_PLASTER: u32 = 19;
 pub(crate) const TEX_ACOUSTIC: u32 = 20;
 pub(crate) const TEX_GRATING: u32 = 21;
+pub(crate) const TEX_LIVE_SCREEN: u32 = 22;
 
 pub struct SceneBatches {
     pub opaque: Vec<Vec<InstanceRaw>>,
@@ -3232,12 +3233,18 @@ fn push_tower_balcony(batches: &mut SceneBatches, tw: &crate::data::airports::To
     batches.push(MeshKind::Box, inst(make_transform(dp(0.55 + 0.95, fy + 1.0, rg + 0.22), dyaw, 0.0, 0.0, Vec3::new(0.05, 0.04, 0.5)), [0.7, 0.72, 0.75], 1.0, [0.0; 3], 0.0, 0.3, 0.8, 0.0, false), false);
     // lit exit sign above the opening + a lamp lighting the landing
     batches.push(MeshKind::Box, inst(make_transform(dp(0.0, fy + 2.5, rg + 0.1), dyaw, 0.0, 0.0, Vec3::new(0.46, 0.17, 0.05)), [0.05, 0.6, 0.2], 1.0, [0.1, 1.0, 0.3], 1.6 + night * 1.6, 0.4, 0.0, 0.0, true), false);
-    // wall lamps under the visor
+    // recessed downlights in the visor soffit over the walkway (they used to hang in mid-air below the visor and showed up
+    // as floating boxes at the top of the cab glazing): a trim ring flush with the soffit and a lens that glows at dusk/night
+    let soffit_y = tw.cab_height_m + 3.85 - 0.95 * 0.5;
     for i in 0..6 {
         let ang = (BALCONY_DOOR_DEG + 30.0 + i as f32 * 60.0).to_radians();
-        let p = o + Vec3::new(ang.sin() * (out_r - 0.3), tw.cab_height_m + 3.2, -ang.cos() * (out_r - 0.3));
-        batches.push(MeshKind::Box, inst(make_transform(p, ang.to_degrees(), 0.0, 0.0, Vec3::new(0.3, 0.1, 0.18)), [1.0, 0.9, 0.7], 1.0, [1.0, 0.82, 0.55], 2.0 + night * 3.0, 0.3, 0.0, 0.0, true), false);
-        airlights::light(batches, p - Vec3::Y * 0.1, [1.0, 0.85, 0.6], 3.0, 0.2, 0.9, 0.12);
+        let p = o + Vec3::new(ang.sin() * (out_r - 0.55), soffit_y - 0.012, -ang.cos() * (out_r - 0.55));
+        batches.push(MeshKind::Cylinder, inst(make_transform(p, 0.0, 0.0, 0.0, Vec3::new(0.30, 0.03, 0.30)), [0.62, 0.63, 0.65], 1.0, [0.0; 3], 0.0, 0.35, 0.8, 0.0, false), false);
+        let lit = 0.15 + night * 3.2;
+        batches.push(MeshKind::Cylinder, inst(make_transform(p - Vec3::Y * 0.006, 0.0, 0.0, 0.0, Vec3::new(0.22, 0.03, 0.22)), [1.0, 0.95, 0.85], 1.0, [1.0, 0.84, 0.6], lit, 0.2, 0.0, 0.0, true), false);
+        if night > 0.05 {
+            airlights::light(batches, p - Vec3::Y * 0.08, [1.0, 0.85, 0.6], 3.0, 0.2, 0.9, 0.12);
+        }
     }
 }
 
@@ -3246,6 +3253,9 @@ fn push_tower_structure(batches: &mut SceneBatches, tw: &crate::data::airports::
     let shaft_h = (tw.cab_height_m - 2.6).max(12.0);
     let is_twisted = tw.name.contains("Twisted");
 
+    // the KSFO tower is the real "torch" (shaft + base building from `landmarks`); everywhere else the generic tower
+    let ksfo_shaft = tw.id.starts_with("KSFO") && crate::render::landmarks::push_ksfo_tower_shaft(batches, tw.pos, night);
+    if !ksfo_shaft {
     // 1. Multi-story Concrete TRACON Operations Base Podium + Glazed Lobby Entrance
     let base_w = tw.cab_radius_m * 2.35;
     batches.push(
@@ -3285,8 +3295,8 @@ fn push_tower_structure(batches: &mut SceneBatches, tw: &crate::data::airports::
         false,
     );
 
+    }
     // 2. Central Reinforced Concrete Core Shaft
-    let ksfo_shaft = tw.id.starts_with("KSFO") && crate::render::landmarks::push_ksfo_tower_shaft(batches, tw.pos, night);
     if !ksfo_shaft {
     batches.push(
         MeshKind::Cylinder,
@@ -3340,7 +3350,8 @@ fn push_tower_structure(batches: &mut SceneBatches, tw: &crate::data::airports::
     }
 
     }
-    // 4. Sub-Cab Mechanical Equipment Deck & Louvered Equipment Collar
+    // 4. Sub-Cab Mechanical Equipment Deck & Louvered Equipment Collar (the KSFO flare already closes under the cab)
+    if !ksfo_shaft {
     batches.push(
         MeshKind::Cylinder,
         inst_tex(
@@ -3359,11 +3370,12 @@ fn push_tower_structure(batches: &mut SceneBatches, tw: &crate::data::airports::
         ),
         false,
     );
+    }
     batches.push(
         MeshKind::Cylinder,
         inst_tex(
-            make_transform(Vec3::new(tw.pos[0], tw.cab_height_m - 0.55, tw.pos[2]), 0.0, 0.0, 0.0, Vec3::new(tw.cab_radius_m * 2.02, 1.15, tw.cab_radius_m * 2.02)),
-            [0.32, 0.35, 0.40],
+            make_transform(Vec3::new(tw.pos[0], tw.cab_height_m - 0.6, tw.pos[2]), 0.0, 0.0, 0.0, Vec3::new(tw.cab_radius_m * 2.02, 1.1, tw.cab_radius_m * 2.02)),
+            if ksfo_shaft { [0.70, 0.72, 0.74] } else { [0.32, 0.35, 0.40] },
             1.0,
             [0.0, 0.0, 0.0],
             0.0,
@@ -3442,6 +3454,7 @@ fn push_tower_structure(batches: &mut SceneBatches, tw: &crate::data::airports::
         ),
         false,
     );
+    if !ksfo_shaft {
     batches.push(
         MeshKind::Dome,
         inst_tex(
@@ -3475,11 +3488,12 @@ fn push_tower_structure(batches: &mut SceneBatches, tw: &crate::data::airports::
         ),
         false,
     );
+    }
     let blink = ((time_s * 2.0).sin() > 0.2) as u8 as f32;
     batches.push(
         MeshKind::Dome,
         inst(
-            make_transform(Vec3::new(tw.pos[0], tw.cab_height_m + 7.5, tw.pos[2]), 0.0, 0.0, 0.0, Vec3::new(0.85, 0.85, 0.85)),
+            make_transform(Vec3::new(tw.pos[0], tw.cab_height_m + if ksfo_shaft { 4.7 } else { 7.5 }, tw.pos[2]), 0.0, 0.0, 0.0, Vec3::new(0.85, 0.85, 0.85)),
             [1.0, 0.12, 0.10],
             1.0,
             [1.0, 0.14, 0.10],
@@ -3614,10 +3628,21 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         push_model(b, name, xf, None, &pose, night);
     };
     // thin emissive ATC screen quad (live texture) placed through a parent transform
+    // Colleagues' screens animate in the shader (pmode 90..99 = per-screen seed taken from the screen's position)
     let screen = |b: &mut SceneBatches, xf: Mat4, tint: [f32; 3], glow: f32| {
+        let p = xf.w_axis;
+        let seed = ((p.x * 7.13 + p.z * 3.71 + p.y * 1.37).abs() * 10.0) as i32 % 10;
         b.push(
             MeshKind::Box,
-            inst_tex(xf, [0.95, 0.97, 1.0], 1.0, tint, glow, 0.08, 0.2, 0.0, true, TEX_ATC_SCREEN, [1.0, 1.0], 1.0),
+            inst_tex(xf, [0.95, 0.97, 1.0], 1.0, tint, glow, 0.08, 0.2, 90.0 + seed as f32, true, TEX_ATC_SCREEN, [1.0, 1.0], 1.0),
+            false,
+        );
+    };
+    // the player's own position (LOCAL) shows the live radar / strips picture of the ATC computer (render/livescreen.rs)
+    let live_screen = |b: &mut SceneBatches, xf: Mat4, glow: f32| {
+        b.push(
+            MeshKind::Box,
+            inst_tex(xf, [0.95, 0.97, 1.0], 1.0, [0.10, 0.16, 0.24], glow, 0.08, 0.2, 0.0, true, TEX_LIVE_SCREEN, [1.0, 1.0], 1.0),
             false,
         );
     };
@@ -3716,7 +3741,12 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         if bay_deg.abs() < 65.0 {
             put(batches, "tower_bay", bxf);
             // main STARS display + VCCS touch panel
-            screen(batches, bxf * make_transform(Vec3::new(0.0, 1.005, -0.133), 0.0, -10.0, 0.0, Vec3::new(0.77, 0.38, 0.012)), [0.10, 0.26, 0.44], 0.42);
+            let main_xf = bxf * make_transform(Vec3::new(0.0, 1.005, -0.133), 0.0, -10.0, 0.0, Vec3::new(0.77, 0.38, 0.012));
+            if bay_deg == 0.0 {
+                live_screen(batches, main_xf, 0.30);
+            } else {
+                screen(batches, main_xf, [0.10, 0.26, 0.44], 0.42);
+            }
             screen(batches, bxf * make_transform(Vec3::new(-0.82, 0.885, -0.082), -14.0, -24.0, 0.0, Vec3::new(0.30, 0.20, 0.01)), [1.0, 0.72, 0.25], 1.0);
             let (label, kit) = match bay_deg as i32 {
                 -58 => ("tower_lbl_clearance", 1),
@@ -3737,7 +3767,7 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
                     // local: second, larger radar display
                     let m2 = bxf * make_transform(Vec3::new(1.12, TOP_Y, -0.06), -14.0, 0.0, 0.0, Vec3::splat(1.3));
                     put(batches, "tower_mon2", m2);
-                    screen(batches, m2 * make_transform(Vec3::new(0.0, 0.26, -0.013), 0.0, -10.0, 0.0, Vec3::new(0.77, 0.38, 0.012)), [0.08, 0.30, 0.46], 0.5);
+                    live_screen(batches, m2 * make_transform(Vec3::new(0.0, 0.26, -0.013), 0.0, -10.0, 0.0, Vec3::new(0.77, 0.38, 0.012)), 0.34);
                 }
                 _ => {
                     let m2 = bxf * make_transform(Vec3::new(0.98, TOP_Y, -0.08), -12.0, 0.0, 0.0, Vec3::ONE);
@@ -3974,7 +4004,6 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
             ),
             false,
         );
-        put(batches, "tower_plant", make_transform(origin + Vec3::new(-1.25, 0.745, -edge_r + 0.15), 0.0, 0.0, 0.0, Vec3::ONE));
     }
     // --- colleagues (articulated, working / walking: sim/colwork.rs) ---
     for col in &sim.tower.colleagues {

@@ -24,6 +24,10 @@ MATS.update({
     "sfo_letter": ((0.96, 0.97, 0.99, 1), 0.45, 0.10, (1.0, 1.0, 1.0)),
     "sfo_soffit": ((0.90, 0.88, 0.80, 1), 0.5, 0.0, (1.0, 0.88, 0.62)),
     "sfo_slit": ((0.02, 0.025, 0.03, 1), 0.3, 0.2, (0, 0, 0)),
+    # tower: "SFO Silver" Alucobond ACM skin (pmode 70 adds the spiral panel joints) and the backlit landside glass ribbon
+    "sfo_acm": ((0.80, 0.81, 0.82, 1), 0.36, 0.45, (0, 0, 0)),
+    "sfo_ribbon": ((0.10, 0.14, 0.17, 1), 0.05, 0.55, (0.85, 0.92, 1.0)),
+    "sfo_base_glass": ((0.08, 0.12, 0.15, 1), 0.05, 0.6, (1.0, 0.86, 0.62)),
 })
 
 
@@ -248,28 +252,95 @@ def step_tile(name="sfo_step", L=6.0):
 # --------------------------------------------------------------------------------------------------
 # control tower shaft: tapered white concrete cylinder with vertical slits and expansion bands
 # --------------------------------------------------------------------------------------------------
-def tower_shaft(name="sfo_tower_shaft", H=64.8, r0=6.9, r1=4.7, nslit=16):
+# KSFO ATCT (2016, 221 ft): a "torch" of SFO Silver ACM panels.  The shaft tapers as it rises, then flares out under the
+# cab; the base sits ~2 m landside (+Z, south) of the cab so the tower leans towards the airfield.  A 45 m backlit glass
+# ribbon runs up the landside face.  The same numbers are mirrored in the shader (pmode 70 / 71).
+TWR_TOP = 66.25        # flare rim = cab floor (67.4) - collar (1.15)
+TWR_WAIST = 46.0
+TWR_LEAN = 2.0         # base centre offset towards +Z (landside)
+
+
+def twr_r(y):
+    if y <= TWR_WAIST:
+        return 4.4 + 2.0 * (1.0 - y / TWR_WAIST) ** 1.3
+    s = (y - TWR_WAIST) / (TWR_TOP - TWR_WAIST)
+    return 4.4 + 4.5 * s ** 2.2
+
+
+def twr_cz(y):
+    return TWR_LEAN * (1.0 - y / TWR_TOP)
+
+
+def tower_shaft(name="sfo_tower_shaft", seg=72):
     m = Model(name)
-    rr = lambda y: r0 + (r1 - r0) * y / H
-    prof = [(0.0, r0 + 0.5), (1.5, r0 + 0.25)] + [(y, rr(y)) for y in np.linspace(3.0, H, 14)]
-    m.revolve("sfo_concrete", prof, "y", (0, 0, 0), seg=32)
-    # protruding expansion bands
-    for y in np.arange(9.0, H - 3, 9.0):
-        for ya, yb in ((y, y + 0.55),):
-            m.revolve("sfo_white", [(ya, rr(ya) + 0.16), (yb, rr(yb) + 0.16)], "y", (0, 0, 0), seg=32)
-    # slits
-    groups = [(3.2, 20.0), (22.8, 40.0), (42.8, 61.0)]
-    for k in range(nslit):
-        th = 2 * math.pi * (k + 0.5) / nslit
-        for (ya, yb) in groups:
-            hw = 0.26
-            pts = []
-            for (y, s) in ((ya, -1), (ya, 1), (yb, 1), (yb, -1)):
-                r = rr(y) + 0.07
-                a = th + s * hw / r
-                pts.append((r * math.sin(a), y, r * math.cos(a)))
-            nrm = (math.sin(th), 0.0, math.cos(th))
-            m.quad("sfo_slit", pts[0], pts[1], pts[2], pts[3], n=nrm)
+    ys = sorted(set([0.0] + list(np.arange(0.5, TWR_WAIST, 1.5)) + list(np.linspace(TWR_WAIST, TWR_TOP, 22))))
+    # slightly oval plan, wider across (x) than deep (z)
+    def ring(y, dr=0.0):
+        r = twr_r(y) + dr
+        ph = np.linspace(0, 2 * math.pi, seg + 1)
+        return np.stack([np.sin(ph) * r * 1.04, np.full_like(ph, y), twr_cz(y) + np.cos(ph) * r * 0.96], -1)
+    P = np.stack([ring(y) for y in ys])
+    refc = np.array([(0.0, y, twr_cz(y)) for y in ys])
+    UV = np.zeros(P.shape[:2] + (2,))
+    m.grid("sfo_acm", P, UV, closed=True, ref=refc)
+    # rim of the flare: a rolled silver lip that the cab collar sits on
+    m.revolve("sfo_white", [(TWR_TOP - 0.25, twr_r(TWR_TOP) + 0.02), (TWR_TOP - 0.05, twr_r(TWR_TOP) + 0.14), (TWR_TOP + 0.02, twr_r(TWR_TOP) + 0.1)],
+              "y", (0, 0, 0), seg=seg)
+    # landside glass ribbon, 2.4 m wide, y 7-52 m, set 6 cm proud of the skin, with silver edge fins
+    ry = np.linspace(7.0, 52.0, 31)
+    cols = 5
+    G = np.zeros((len(ry), cols, 3))
+    fins = []
+    for i, y in enumerate(ry):
+        r = twr_r(y)
+        hw = 1.2 / r
+        for j in range(cols):
+            ph = -hw + 2 * hw * j / (cols - 1)
+            G[i, j] = (math.sin(ph) * (r * 1.04 + 0.06), y, twr_cz(y) + math.cos(ph) * (r * 0.96 + 0.06))
+        fins.append((y, r, hw))
+    m.grid("sfo_ribbon", G, ref=np.array([(0.0, y, twr_cz(y)) for y in ry]))
+    for side in (-1, 1):
+        F = np.zeros((len(ry), 2, 3))
+        for i, (y, r, hw) in enumerate(fins):
+            ph = side * (hw + 0.06 / r)
+            for j, dr in enumerate((0.0, 0.32)):
+                F[i, j] = (math.sin(ph) * (r * 1.04 + dr), y, twr_cz(y) + math.cos(ph) * (r * 0.96 + dr))
+        m.grid("sfo_white", F)
+        m.grid("sfo_white", F, flip=True)
+    # ribbon head / sill caps
+    for y in (7.0, 52.0):
+        r = twr_r(y)
+        m.box("sfo_white", (0.0, y, twr_cz(y) + r * 0.96 + 0.16), (2.8, 0.22, 0.34))
+    return m
+
+
+def tower_base(name="sfo_tower_base", W=21.15, D=17.98):
+    """Three-storey base building round the shaft (structurally separate, neutral palette): glass ribbon windows between
+    silver spandrels, a deep roof fascia and a glazed lobby with a canopy on the north (airfield) face."""
+    m = Model(name)
+    fl = 4.4
+    for k in range(3):
+        y0 = k * fl
+        # spandrel / slab edge band, then a recessed strip of glazing with slim mullions
+        m.box("sfo_white", (0, y0 + 0.55, 0), (W, 1.1, D))
+        m.box("sfo_base_glass", (0, y0 + 1.1 + 1.55, 0), (W - 0.5, 3.1, D - 0.5))
+        m.box("sfo_concrete", (0, y0 + fl - 0.1, 0), (W - 0.6, 0.2, D - 0.6))
+        for x in np.arange(-W / 2 + 0.25, W / 2, 1.5):
+            for sz in (-1, 1):
+                m.box("sfo_mullion", (x, y0 + 2.65, sz * (D / 2 - 0.24)), (0.07, 3.1, 0.1))
+        for z in np.arange(-D / 2 + 0.25, D / 2, 1.5):
+            for sx in (-1, 1):
+                m.box("sfo_mullion", (sx * (W / 2 - 0.24), y0 + 2.65, z), (0.1, 3.1, 0.07))
+    H = 3 * fl
+    m.box("sfo_white", (0, H + 0.6, 0), (W + 0.3, 1.2, D + 0.3))      # roof fascia / parapet
+    m.box("sfo_roof", (0, H + 0.35, 0), (W - 0.4, 0.5, D - 0.4))
+    # rooftop plant screen on the landside half
+    m.box("sfo_mullion", (0, H + 1.9, D / 2 - 3.2), (8.0, 1.6, 4.0))
+    # lobby: double-height glass box + thin canopy on the north face
+    m.box("sfo_base_glass", (0, 3.6, -D / 2 - 0.9), (7.4, 7.2, 1.8))
+    for x in np.arange(-3.6, 3.7, 1.2):
+        m.box("sfo_mullion", (x, 3.6, -D / 2 - 1.82), (0.08, 7.2, 0.08))
+    m.box("sfo_white", (0, 7.35, -D / 2 - 1.6), (9.6, 0.3, 3.4))
     return m
 
 
@@ -291,4 +362,5 @@ def build_all():
     out.append(ridge())
     out.append(step_tile())
     out.append(tower_shaft())
+    out.append(tower_base())
     return out

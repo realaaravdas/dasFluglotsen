@@ -8,6 +8,8 @@ pub mod landmarks;
 pub mod mesh;
 pub mod models;
 pub mod scene;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod livescreen;
 pub mod worldplay;
 pub mod textures;
 
@@ -283,6 +285,10 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
         /// graphics adapters that can drive the window (unique names, discrete GPUs first) and the one in use
         pub gpu_list: Vec<String>,
         pub gpu_name: String,
+        /// material albedo array (kept to refresh the live console layer) + its size, and the refresh timer
+        albedo_tex: wgpu::Texture,
+        tex_res: u32,
+        live_last_t: f32,
         quality: QualityProfile,
         surface: wgpu::Surface<'static>,
         device: wgpu::Device,
@@ -773,13 +779,14 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                         wgpu::Extent3d { width: ls, height: ls, depth_or_array_layers: TEX_LAYERS },
                     );
                 }
-                tex.create_view(&wgpu::TextureViewDescriptor {
+                let view = tex.create_view(&wgpu::TextureViewDescriptor {
                     dimension: Some(wgpu::TextureViewDimension::D2Array),
                     ..Default::default()
-                })
+                });
+                (tex, view)
             };
-            let albedo_view = create_tex_array("pbr_albedo_array", &albedo_bytes);
-            let pbr_view = create_tex_array("pbr_normal_rough_ao_array", &pbr_bytes);
+            let (albedo_tex, albedo_view) = create_tex_array("pbr_albedo_array", &albedo_bytes);
+            let (_pbr_tex, pbr_view) = create_tex_array("pbr_normal_rough_ao_array", &pbr_bytes);
             // GLB-embedded PBR sets of the authored aircraft / vehicles (base sRGB + packed normal/rough/metal), see models.rs
             let model_tex = crate::render::textures::upload_model_textures(&device, &queue, if quality.downlevel_limits { 1 } else { 0 });
             if std::env::var("DFL_DBG").is_ok() {
@@ -1192,6 +1199,9 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                 backend_name,
                 gpu_list: Vec::new(),
                 gpu_name: String::new(),
+                albedo_tex,
+                tex_res: pbr_res,
+                live_last_t: -100.0,
                 quality,
                 surface,
                 device,
@@ -1376,6 +1386,37 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
             self.render_impl(sim, time_s, |_, _, _, _, _, _, _| {}, Some(idx));
         }
 
+        /// Refresh the player's console picture (texture layer `TEX_LIVE_SCREEN`) from the simulation twice a second while
+        /// the player is in the cab. CPU-drawn low-res frame (render/livescreen.rs), nearest-upscaled, own mip chain.
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn update_live_screen(&mut self, sim: &Simulation, time_s: f32) {
+            if sim.state.mode == GameMode::Landing || sim.player.is_away() {
+                return;
+            }
+            if time_s - self.live_last_t < 0.5 && time_s >= self.live_last_t {
+                return;
+            }
+            self.live_last_t = time_s;
+            let frame = crate::render::livescreen::draw(sim, time_s);
+            let res = self.tex_res;
+            let rgba = crate::render::livescreen::to_rgba(&frame, res as usize);
+            let layer = crate::render::scene::TEX_LIVE_SCREEN;
+            for (lvl, bytes) in crate::render::textures::build_mip_chain(&rgba, res, 1).iter().enumerate() {
+                let ls = (res >> lvl).max(1);
+                self.queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &self.albedo_tex,
+                        mip_level: lvl as u32,
+                        origin: wgpu::Origin3d { x: 0, y: 0, z: layer },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    bytes,
+                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(ls * 4), rows_per_image: Some(ls) },
+                    wgpu::Extent3d { width: ls, height: ls, depth_or_array_layers: 1 },
+                );
+            }
+        }
+
         pub fn render_with_overlay<F>(&mut self, sim: &Simulation, time_s: f32, overlay_fn: F)
         where
             F: FnOnce(
@@ -1388,6 +1429,8 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                 u32,
             ),
         {
+            #[cfg(not(target_arch = "wasm32"))]
+            self.update_live_screen(sim, time_s);
             self.render_impl(sim, time_s, overlay_fn, None);
         }
 
@@ -1441,7 +1484,15 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
             let active_tw = &ap.towers[sim.state.current_tower_idx % ap.towers.len()];
             let tw_center = Vec3::new(active_tw.pos[0], 0.0, active_tw.pos[2]);
             let sun_dir = Vec3::from(sim.env.sun_dir).normalize_or_zero();
-            let light_dir = if sun_dir.y > 0.08 { sun_dir } else { Vec3::new(0.45, 0.55, 0.45).normalize() };
+            // shadows follow the sun all the way down (held at >= 4.6 deg so they stay a usable length near sunrise /
+            // sunset); after sunset the moon (opposite the sun, as the sky shader draws it) casts them
+            let light_dir = if sun_dir.y > -0.02 {
+                let h = Vec3::new(sun_dir.x, 0.0, sun_dir.z).normalize_or_zero();
+                let y = sun_dir.y.max(0.08);
+                (h * (1.0 - y * y).sqrt() + Vec3::Y * y).normalize()
+            } else {
+                Vec3::new(-sun_dir.x, (-sun_dir.y).max(0.28), -sun_dir.z).normalize()
+            };
             let cam_v = Vec3::from(cam_pos);
             let shadow_center = if Vec3::new(cam_v.x - tw_center.x, 0.0, cam_v.z - tw_center.z).length() > 420.0 {
                 let f = Vec3::new(fwd.x, 0.0, fwd.z).normalize_or_zero();
@@ -1570,7 +1621,7 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                 #[cfg(target_arch = "wasm32")]
                 let post_off: f32 = 0.0;
                 let hq = if self.quality.downlevel_limits { 0.5f32 } else { 1.0 };
-                let dof = if sim.state.mode == GameMode::Landing { 1.0f32 } else { 0.12 };
+                let dof = if sim.state.mode == GameMode::Landing { 1.0f32 } else { 0.10 };
                 let mblur = if self.quality.downlevel_limits { 0.0f32 } else { 0.45 };
                 let prev_vp = self.prev_view_proj.unwrap_or(view_proj);
                 self.prev_view_proj = Some(view_proj);

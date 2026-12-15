@@ -1,5 +1,5 @@
 pub const TEX_SIZE: u32 = 512;
-pub const TEX_LAYERS: u32 = 22;
+pub const TEX_LAYERS: u32 = 23;
 
 #[inline]
 fn hash2(x: i32, y: i32, seed: u32) -> f32 {
@@ -254,8 +254,9 @@ fn sample_layer_pbr(layer: u32, u: f32, v: f32) -> TexelPbr {
                 normal_strength: 0.95,
             }
         }
-        // 8: Live macOS Yosemite + STARS+ ATC Monitor Display
-        8 => {
+        // 8: ATC monitor display (colleagues' screens, animated in the shader); 22: the player's own console, starts as the
+        // same picture and is overwritten with the live radar / strips frame by `Renderer::update_live_screen`
+        8 | 22 => {
             let albedo = sample_atc_screen(u, v);
             TexelPbr {
                 albedo,

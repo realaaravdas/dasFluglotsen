@@ -133,9 +133,11 @@ pub fn halo(b: &mut SceneBatches, c: &mut Ctx, p: Vec3, col: [f32; 3], radius: f
         return; // ground-level fixtures: the HDR core + bloom carry the glare when close (a dome halo would show its rim)
     }
     c.budget -= 2;
-    let r = (radius * (1.0 + c.haze * 0.8)).max(d * 0.0045).min(radius * 6.0 + 4.0);
+    // a real eye/lens spreads a point light into a tight glare, not a big glowing ball: kept ~20 % smaller and fainter than
+    // the first pass (the bloom pass adds the soft wide part)
+    let r = (radius * 0.8 * (1.0 + c.haze * 0.8)).max(d * 0.0036).min(radius * 4.8 + 3.2);
     // fog / rain scatter makes the glare broader and a touch dimmer
-    let a = (strength * (1.0 + 0.3 * c.haze) * smooth(6.0, 70.0, d)).min(1.0);
+    let a = (strength * 0.85 * (1.0 + 0.3 * c.haze) * smooth(6.0, 70.0, d)).min(1.0);
     for flip in [1.0f32, -1.0] {
         b.push(
             MeshKind::Dome,

@@ -135,6 +135,8 @@ pub enum AudioEvent {
     ElevatorDing,
     Bump { strength: f32 },
     Blast { strength: f32 },
+    /// The cab espresso machine: grinder, pump buzz, extraction hiss (about 3.2 s, matches `coffee_brewing_s`).
+    Espresso,
 }
 
 #[derive(Clone, Debug)]

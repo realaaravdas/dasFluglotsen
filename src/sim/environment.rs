@@ -25,6 +25,8 @@ pub enum AmbientKind {
 #[derive(Debug, Clone, Default)]
 pub struct EnvironmentSim {
     pub sun_dir: [f32; 3],
+    /// day of the year driving the sun's declination (1 = 1 Jan); late July by default, advances with each new shift day
+    pub day_of_year: f32,
     pub sun_color: [f32; 3],
     pub ambient_color: [f32; 3],
     pub night_factor: f32, // 0.0 day .. 1.0 full night
@@ -251,15 +253,20 @@ impl EnvironmentSim {
         power_outage: bool,
         dt: f32,
     ) {
-        // Summer aviation daylight curve: sunrise ~05:30, solar noon ~13:00, golden hour ~16:30-19:15, dusk ~19:30
-        let day_angle = ((hour - 6.0) / 24.0) * std::f32::consts::TAU;
-        let sun_elev = day_angle.sin() * 0.90 + 0.17;
-        let sun_horiz = day_angle.cos();
-
-        // Keep late-day sun in front-west sky (-Z) so looking out the cab frames golden hour light & reflections
-        let sx = sun_horiz * 0.86;
-        let sy = sun_elev.max(-0.32);
-        let sz = -0.52;
+        // Real solar position (world: x east, y up, z south) from the airport latitude, the date and the local clock:
+        // the sun rises in the east, crosses the southern sky (northern sky south of the tropics) and sets in the west,
+        // so shadows swing and lengthen through the day. Clock = solar time + 1 h (summer time), so solar noon is 13:00.
+        let (sin_alt, dir) = solar_direction(latitude_deg, if self.day_of_year < 1.0 { 203.0 } else { self.day_of_year }, hour - 1.0);
+        let sun_elev = sin_alt;
+        // keep the vector a little above the nadir (the sky / moon code reads it at night)
+        let (mut sx, mut sy, mut sz) = (dir[0], dir[1], dir[2]);
+        if sy < -0.32 {
+            let h = (sx * sx + sz * sz).sqrt().max(1e-4);
+            let k = (1.0 - 0.32f32 * 0.32).sqrt() / h;
+            sx *= k;
+            sz *= k;
+            sy = -0.32;
+        }
         let len = (sx * sx + sy * sy + sz * sz).sqrt().max(0.001);
         self.sun_dir = [sx / len, sy / len, sz / len];
 
@@ -381,5 +388,40 @@ mod wx_tests {
         }
         assert!(b.wet > 0.6 && b.wet < 0.85, "wet after 60 s of sun: {}", b.wet);
         assert!(b.precip < 0.05);
+    }
+}
+
+/// Unit vector towards the sun (x east, y up, z south) and the sine of its altitude, for latitude `lat_deg`, day of year `n`
+/// and local solar time `solar_h` (12 = solar noon). Standard declination / hour-angle formulas (Cooper 1969).
+pub fn solar_direction(lat_deg: f32, n: f32, solar_h: f32) -> (f32, [f32; 3]) {
+    let decl = (23.44f32).to_radians() * (std::f32::consts::TAU * (284.0 + n) / 365.0).sin();
+    let ha = (15.0 * (solar_h - 12.0)).to_radians();
+    let lat = lat_deg.to_radians();
+    let up = lat.sin() * decl.sin() + lat.cos() * decl.cos() * ha.cos();
+    let east = -decl.cos() * ha.sin();
+    let north = lat.cos() * decl.sin() - lat.sin() * decl.cos() * ha.cos();
+    (up, [east, up, -north])
+}
+
+#[cfg(test)]
+mod solar_tests {
+    use super::solar_direction;
+
+    #[test]
+    fn sun_rises_east_crosses_south_and_sets_west_at_sfo() {
+        // San Francisco, 22 July
+        let (s_noon, d_noon) = solar_direction(37.6, 203.0, 12.0);
+        let alt = s_noon.asin().to_degrees();
+        assert!((alt - 72.5).abs() < 1.5, "noon altitude {alt}");
+        assert!(d_noon[2] > 0.0 && d_noon[0].abs() < 0.01, "noon sun is due south: {d_noon:?}");
+        let (_, d_morn) = solar_direction(37.6, 203.0, 8.0);
+        assert!(d_morn[0] > 0.5 && d_morn[1] > 0.2, "morning sun in the east: {d_morn:?}");
+        let (_, d_eve) = solar_direction(37.6, 203.0, 18.0);
+        assert!(d_eve[0] < -0.5 && d_eve[1] > 0.0, "evening sun in the west: {d_eve:?}");
+        let (s_night, _) = solar_direction(37.6, 203.0, 0.0);
+        assert!(s_night < -0.3, "midnight sun below the horizon");
+        // southern hemisphere: the noon sun stands in the north
+        let (_, d_s) = solar_direction(-33.9, 203.0, 12.0);
+        assert!(d_s[2] < 0.0);
     }
 }

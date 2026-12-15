@@ -19,7 +19,7 @@ ImageFile.MAXBLOCK = 1 << 27   # big optimised JPEGs need a large encoder block
 F = np.float32
 TILE_M = {"alu_panel": 2.4, "steel_rust": 0.8, "rubber": 0.5, "paint_veh": 1.2, "paint_air": 3.2, "tyre": 0.0,
           # interior families (tower cab): ~0.5-2 mm per texel
-          "carpet": 0.5, "ceiling": 0.6, "laminate": 0.5, "paint_wall": 1.0, "brushed": 0.4, "plastic": 0.3,
+          "carpet": 0.5, "ceiling": 0.6, "laminate": 0.5, "worktop": 1.0, "paint_wall": 1.0, "brushed": 0.4, "plastic": 0.3,
           "fabric": 0.25, "wood": 0.8, "granite": 0.4, "skin": 0.2, "hair": 0.1, "leaf": 0.0}
 
 
@@ -371,6 +371,65 @@ def laminate(n=512, seed=81):
     return _pack(col, rough, np.ones((n, n), F), nm)
 
 
+def worktop(n=512, seed=85):
+    """Console / desk worktop: speckled high-pressure laminate (1 m repeat, 2 mm/texel) after years of 24/7 shifts:
+    multi-tone stone fleck, hand-polished wear patches where forearms rest, coffee-cup rings, tape residue where strips
+    and cheat sheets were stuck down, biro marks, hairline scratches and dust."""
+    mpp = TILE_M["worktop"] / n
+    rng = np.random.default_rng(seed)
+    y, x = np.mgrid[0:n, 0:n].astype(F)
+    peel = tile_noise(n, 0.85, seed)
+    fl = tile_noise(n, 0.05, seed + 1)
+    fl2 = tile_noise(n, 0.05, seed + 2)
+    fleck = sstep(fl, 0.70, 0.86) * 0.22 - sstep(fl2, 0.72, 0.88) * 0.16 + (tile_noise(n, 0.6, seed + 3) - 0.5) * 0.06
+    # forearm / keyboard wear: broad low-frequency patches that are glossier and a touch lighter
+    wear = sstep(tile_noise(n, 2.2, seed + 4), 0.55, 0.85)
+    grime = sstep(tile_noise(n, 1.6, seed + 5), 0.62, 0.92)
+    def wrap_d(cx, cy):
+        dx = np.abs(x - cx); dx = np.minimum(dx, n - dx)
+        dy = np.abs(y - cy); dy = np.minimum(dy, n - dy)
+        return np.sqrt(dx * dx + dy * dy)
+    rings = np.zeros((n, n), F)
+    for _ in range(4):
+        cx, cy = rng.uniform(0, n, 2)
+        r = rng.uniform(15, 21)              # 60-85 mm cups
+        d = wrap_d(cx, cy)
+        a0 = rng.uniform(0, 6.283)
+        ang = np.arctan2(y - cy, x - cx)
+        part = 0.55 + 0.45 * np.cos(ang - a0)            # rings are never complete: heavier on one side
+        rings = np.maximum(rings, np.clip(1 - np.abs(d - r) / 1.3, 0, 1) * part * rng.uniform(0.5, 1.0))
+        rings = np.maximum(rings, np.clip(1 - d / r, 0, 1) ** 4 * 0.12)
+    tape = np.zeros((n, n), F)
+    for _ in range(5):
+        cx, cy = rng.uniform(0, n, 2)
+        w, h = rng.uniform(25, 70), rng.uniform(8, 12)
+        if rng.uniform() < 0.5:
+            w, h = h, w
+        dx = np.abs(x - cx); dx = np.minimum(dx, n - dx)
+        dy = np.abs(y - cy); dy = np.minimum(dy, n - dy)
+        inside = np.clip(w / 2 - dx, 0, 1) * np.clip(h / 2 - dy, 0, 1)
+        tape = np.maximum(tape, inside * rng.uniform(0.4, 1.0))
+    tape_edge = np.clip(blur(tape, 1) - blur(tape, 3), 0, 1) * 3.0
+    ink_im = Image.new("L", (n, n), 0)
+    dr = ImageDraw.Draw(ink_im)
+    for _ in range(3):                        # a few faded biro ticks where strips were annotated on the desk
+        cx, cy = rng.uniform(40, n - 40, 2)
+        a = rng.uniform(0, 6.283)
+        L = rng.uniform(6, 16)
+        dr.line([(cx, cy), (cx + np.cos(a) * L, cy + np.sin(a) * L), (cx + np.cos(a + 1.9) * L * 0.5 + np.cos(a) * L, cy + np.sin(a + 1.9) * L * 0.5 + np.sin(a) * L)], fill=int(rng.uniform(90, 170)), width=1)
+    ink = blur(np.asarray(ink_im, F) / 255.0, 1) * 1.6
+    sc = _hairlines(n, seed + 6, 70, 6, 60, 30, 160)
+    sc2 = _hairlines(n, seed + 7, 25, 20, 110, 20, 90)
+    dust = _speckle((n, n), seed + 8, 0.0008, 0.8)
+    lum = 1.0 + fleck + (peel - 0.5) * 0.03 + wear * 0.06 - grime * 0.05 - rings * 0.20 + tape * 0.04 + tape_edge * 0.07 \
+        + sc * 0.10 + sc2 * 0.05 + dust * 0.10
+    col = np.stack([lum - ink * 0.45, lum - ink * 0.38, lum - ink * 0.05], -1) * 0.92
+    rough = 0.78 * (1.0 - wear * 0.38 + grime * 0.12 + rings * 0.25 - tape * 0.20 + tape_edge * 0.2 + sc * 0.35 + (peel - 0.5) * 0.08)
+    hm = (peel - 0.5) * 0.00012 - sc * 0.00006 - sc2 * 0.00003 + tape * 0.00003 + rings * 0.00001
+    nm = normal_from_height_phys(hm, mpp, mpp, 1.4)
+    return _pack(col, rough, np.ones((n, n), F), nm)
+
+
 def paint_wall(n=512, seed=91):
     """Roller-applied matt wall paint on plaster board (1 m repeat, 2 mm/texel): stipple, roller lap marks, faint stains and scuffs."""
     mpp = TILE_M["paint_wall"] / n
@@ -665,7 +724,7 @@ def fuselage(L, D=3.8, w=2048, h=1024, seed=51, win_y=0.30, doors=(), wing_t=0.4
 
 
 SETS = {"alu_panel": alu_panel, "paint_air": paint_air, "paint_veh": paint_veh, "steel_rust": steel_rust, "rubber": rubber, "tyre": tyre,
-        "carpet": carpet, "ceiling": ceiling, "laminate": laminate, "paint_wall": paint_wall, "brushed": brushed, "plastic": plastic,
+        "carpet": carpet, "ceiling": ceiling, "laminate": laminate, "worktop": worktop, "paint_wall": paint_wall, "brushed": brushed, "plastic": plastic,
         "fabric": fabric, "wood": wood, "granite": granite, "skin": skin, "hair": hair, "leaf": leaf}
 _cache = {}
 

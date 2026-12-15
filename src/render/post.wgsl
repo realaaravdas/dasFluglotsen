@@ -559,7 +559,7 @@ fn fs_composite(in: PostOut) -> @location(0) vec4<f32> {
 
     if !done {
         // tiny lateral CA, only towards the corners (max ~0.8 px)
-        let ca = normalize(centered + vec2<f32>(1e-5)) * pp.screen.zw * (r2 * 0.75);
+        let ca = normalize(centered + vec2<f32>(1e-5)) * pp.screen.zw * (r2 * 0.55);
         col = vec3<f32>(tex_hdr(uv + ca).r, tex_hdr(uv).g, tex_hdr(uv - ca).b);
         if sky {
             // the ray-marched sky/clouds carry per-pixel jitter: resolve it over sky-only neighbours (never across the
@@ -693,7 +693,7 @@ fn fs_composite(in: PostOut) -> @location(0) vec4<f32> {
 
     // ---------------- bloom ----------------
     let bloom = textureSampleLevel(t1, s_linear, uv, 0.0).rgb;
-    col += bloom * 0.42;
+    col += bloom * 0.36;
 
     // ---------------- sun: volumetric light shafts + glare + lens flare ----------------
     let sun_vis = pp.sun.z * ex.b;

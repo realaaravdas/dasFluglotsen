@@ -1228,6 +1228,34 @@ pub struct RoadPath {
     pub total: f32,
     pub width: f32,
     pub major: bool,
+    /// The road was cut where it meets a building: cars fade out / in at the cut ends instead of driving on.
+    pub dead_end: bool,
+}
+
+/// A building footprint road traffic must keep out of.
+struct Block {
+    pts: Vec<[f32; 2]>,
+    lo: [f32; 2],
+    hi: [f32; 2],
+    top: f32,
+}
+
+impl Block {
+    /// True when a car at (x, y, z) would be inside the building or within `clear` metres of its walls.
+    /// Flyovers that pass well above the roof are fine.
+    fn hits(&self, x: f32, y: f32, z: f32, clear: f32) -> bool {
+        if x < self.lo[0] - clear || x > self.hi[0] + clear || z < self.lo[1] - clear || z > self.hi[1] + clear {
+            return false;
+        }
+        if y > self.top + 1.0 {
+            return false;
+        }
+        if pip(&self.pts, x, z) {
+            return true;
+        }
+        let n = self.pts.len();
+        (0..n).any(|i| dist_to_seg([x, z], self.pts[i], self.pts[(i + 1) % n]).0 < clear)
+    }
 }
 
 /// Cached road centrelines of an airport's baked data (roads within ~3.2 km of the field).
@@ -1242,6 +1270,21 @@ pub fn road_paths(icao: &str, elev_ft: i32) -> std::sync::Arc<Vec<RoadPath>> {
     if let Some(geo) = load_geo(icao) {
         let ter = Terrain { dem: load_dem(icao), lc: None, elev_m: elev_ft as f32 * 0.3048 };
         let end_h = road_end_heights(&geo);
+        let blocks: Vec<Block> = geo
+            .polys
+            .iter()
+            .filter(|p| p.kind != P_APRON && p.pts.len() >= 3)
+            .map(|p| {
+                let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+                let mut gmin = f32::MAX;
+                for q in &p.pts {
+                    lo = [lo[0].min(q[0]), lo[1].min(q[1])];
+                    hi = [hi[0].max(q[0]), hi[1].max(q[1])];
+                    gmin = gmin.min(ter.ground(q[0], q[1]));
+                }
+                Block { pts: p.pts.clone(), lo, hi, top: gmin + p.height.max(2.5) }
+            })
+            .collect();
         for (li, l) in geo.lines.iter().enumerate().filter(|(_, l)| l.kind == L_ROAD_MAJOR || l.kind == L_ROAD_MINOR) {
             if l.pts.len() < 2 || l.pts.iter().all(|q| q[0].hypot(q[1]) > 3200.0) {
                 continue;
@@ -1264,14 +1307,37 @@ pub fn road_paths(icao: &str, elev_ft: i32) -> std::sync::Arc<Vec<RoadPath>> {
             }
             let e = *lp.last().unwrap();
             pts.push([e[0], ter.ground(e[0], e[1]).max(0.0) + 0.18 + lift(seg_total), e[1]]);
-            let mut cum = vec![0.0f32];
-            for i in 1..pts.len() {
-                let d = ((pts[i][0] - pts[i - 1][0]).powi(2) + (pts[i][2] - pts[i - 1][2]).powi(2)).sqrt();
-                cum.push(cum[i - 1] + d);
+            // Cut the road where it runs into a building (OSM service roads that end at a loading dock,
+            // garage ramps drawn through the structure, roads mapped under a terminal): cars drive the
+            // free pieces only, so nothing ever passes through a wall.
+            let width = l.width.max(5.0);
+            let clear = width * 0.25 + 1.6;
+            let mut piece: Vec<[f32; 3]> = Vec::new();
+            let mut pieces: Vec<Vec<[f32; 3]>> = Vec::new();
+            for p in &pts {
+                if blocks.iter().any(|b| b.hits(p[0], p[1], p[2], clear)) {
+                    if piece.len() >= 2 {
+                        pieces.push(std::mem::take(&mut piece));
+                    }
+                    piece.clear();
+                } else {
+                    piece.push(*p);
+                }
             }
-            let total = *cum.last().unwrap();
-            if total > 40.0 {
-                out.push(RoadPath { pts, cum, total, width: l.width.max(5.0), major: l.kind == L_ROAD_MAJOR });
+            if piece.len() >= 2 {
+                pieces.push(piece);
+            }
+            let whole = pieces.len() == 1 && pieces[0].len() == pts.len();
+            for pts in pieces {
+                let mut cum = vec![0.0f32];
+                for i in 1..pts.len() {
+                    let d = ((pts[i][0] - pts[i - 1][0]).powi(2) + (pts[i][2] - pts[i - 1][2]).powi(2)).sqrt();
+                    cum.push(cum[i - 1] + d);
+                }
+                let total = *cum.last().unwrap();
+                if total > 40.0 {
+                    out.push(RoadPath { pts, cum, total, width, major: l.kind == L_ROAD_MAJOR, dead_end: !whole });
+                }
             }
         }
     }

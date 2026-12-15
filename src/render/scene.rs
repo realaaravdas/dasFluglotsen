@@ -5363,7 +5363,7 @@ fn push_road_traffic(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, n
     let left_hand = ap.icao.starts_with("EG") || ap.icao.starts_with("VI") || ap.icao.starts_with("VA") || ap.icao.starts_with("VH");
     let roads = crate::render::geomesh::road_paths(ap.icao, ap.elevation_ft);
     let mut budget = 260usize;
-    if std::env::var("DFL_DBG").is_ok() { eprintln!("traffic: {} roads, kinds {:?}", roads.len(), kinds); }
+    if std::env::var("DFL_DBG").is_ok() { eprintln!("traffic: {} roads ({} cut at buildings), kinds {:?}", roads.len(), roads.iter().filter(|r| r.dead_end).count(), kinds); }
     for (ri, rd) in roads.iter().enumerate() {
         if budget == 0 {
             break;
@@ -5375,6 +5375,11 @@ fn push_road_traffic(batches: &mut SceneBatches, ap: &AirportDef, time_s: f32, n
             let speed = if rd.major { 9.0 + (h % 700) as f32 / 100.0 } else { 4.5 + (h % 350) as f32 / 100.0 };
             let off = (h >> 8) as f32 / 16_777_216.0 * rd.total;
             let s = (off + dir * speed * time_s).rem_euclid(rd.total);
+            // a road cut short by a building: the car turns off out of sight before the wall
+            // (and a new one pulls in at the other end) rather than driving into it
+            if rd.dead_end && (s < 7.0 || s > rd.total - 7.0) {
+                continue;
+            }
             // locate the segment
             let i = match rd.cum.binary_search_by(|c| c.partial_cmp(&s).unwrap_or(std::cmp::Ordering::Equal)) {
                 Ok(i) => i.min(rd.pts.len() - 2),

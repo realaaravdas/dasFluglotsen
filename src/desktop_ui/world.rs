@@ -198,7 +198,7 @@ fn draw_cheat_sheet(ctx: &egui::Context, sim: &Simulation) {
         PlayerLocation::InBuggy => &["W / S  throttle, reverse", "A / D  steer", "Space  brake", "E  get out", "F  flashlight", "R  handheld radio"],
         PlayerLocation::Elevator if pw.ride.map(|r| r.phase == crate::sim::player::RidePhase::Moving).unwrap_or(false) => &[],
         PlayerLocation::Elevator => &["1 / 2 / 3  choose a level", "Esc  step out"],
-        _ => &["WASD  walk (1.6 m/s)", "Shift  sprint (stamina)", "C / Ctrl  crouch", "E  interact / pick up", "F  flashlight   G  drop item", "R  handheld radio", "Elevator at the tower base takes you home"],
+        _ => &["Mouse  look   Alt  free cursor", "WASD  walk (1.6 m/s)", "Shift  sprint (stamina)", "C / Ctrl  crouch", "E / click  interact / pick up", "F  flashlight   G  drop item", "R  handheld radio", "Elevator at the tower base takes you home"],
     };
     let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::new("world_cheat")));
     let screen = ctx.content_rect();

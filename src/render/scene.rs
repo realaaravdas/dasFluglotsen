@@ -3601,7 +3601,7 @@ fn put_model_local(batches: &mut SceneBatches, name: &str, xf: Mat4, night: f32)
 /// Control tower cab interior. The static furniture lives in `assets/models/tower_*.glb` (authored by
 /// `tools/tower_models.py` at a reference cab radius of 9 m and stretched in the horizontal plane by `r / 9`); this
 /// function places those models and draws the live parts (windows, ATC screens, LEDs, coffee, donuts, light-gun
-/// lens, alarm glow, paper plane, elevator doors, colleagues).
+/// lens, alarm glow, elevator doors, colleagues).
 fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32, ty: f32, tz: f32, r: f32, time_s: f32, night: f32) {
     let origin = Vec3::new(tx, ty, tz);
     let s = r / 9.0;
@@ -3942,7 +3942,7 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         put(batches, "tower_bench", make_transform(origin + Vec3::new(a.sin() * r * 0.8, 0.0, -a.cos() * r * 0.8), 196.0, 0.0, 0.0, Vec3::ONE));
     }
 
-    // --- desk props: binoculars, light gun, fern, paper plane ---
+    // --- desk props: binoculars, light gun, fern ---
     {
         let bw = |deg: f32, lx: f32, ly: f32, lz: f32| -> Vec3 {
             let b = deg.to_radians();
@@ -3976,22 +3976,6 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         );
         put(batches, "tower_plant", make_transform(origin + Vec3::new(-1.25, 0.745, -edge_r + 0.15), 0.0, 0.0, 0.0, Vec3::ONE));
     }
-    batches.push(
-        MeshKind::SweptWing,
-        inst(
-            make_transform(origin + Vec3::from(sim.tower.paper_plane.local_pos), sim.tower.paper_plane.yaw_deg, 0.0, 0.0, Vec3::new(0.32, 0.12, 0.42)),
-            [0.98, 0.98, 0.96],
-            1.0,
-            [0.0, 0.0, 0.0],
-            0.0,
-            0.8,
-            0.0,
-            0.0,
-            false,
-        ),
-        false,
-    );
-
     // --- colleagues (articulated, working / walking: sim/colwork.rs) ---
     for col in &sim.tower.colleagues {
         crate::render::crew::colleague(batches, col, origin, time_s, night);

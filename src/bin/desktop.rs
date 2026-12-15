@@ -11,10 +11,10 @@ use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{Fullscreen, Window, WindowAttributes, WindowId};
+use winit::window::{CursorGrabMode, Fullscreen, Window, WindowAttributes, WindowId};
 
 fn desktop_save_path() -> PathBuf {
     #[cfg(target_os = "windows")]
@@ -38,16 +38,32 @@ fn save_settings(sim: &Simulation, ui: &DesktopUiState, save: &PathBuf) {
     if let Some(parent) = p.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let _ = std::fs::write(p, format!("difficulty={:.3}\nui_scale={:.3}\n", sim.state.difficulty.level, ui.ui_scale));
+    let _ = std::fs::write(
+        p,
+        format!(
+            "difficulty={:.3}\nui_scale={:.3}\nmouse_sens={:.3}\ninvert_y={}\ngpu={}\n",
+            sim.state.difficulty.level,
+            ui.ui_scale,
+            ui.mouse_sens,
+            if ui.invert_y { 1 } else { 0 },
+            ui.gpu_pref.replace('\n', " ")
+        ),
+    );
 }
 
 fn load_settings(sim: &mut Simulation, ui: &mut DesktopUiState, save: &PathBuf) {
     let Ok(raw) = std::fs::read_to_string(settings_path(save)) else { return };
     for line in raw.lines() {
         if let Some((k, v)) = line.split_once('=') {
+            if k.trim() == "gpu" {
+                ui.gpu_pref = v.trim().to_string();
+                continue;
+            }
             match (k.trim(), v.trim().parse::<f32>()) {
                 ("difficulty", Ok(d)) => sim.state.difficulty.level = d.clamp(0.0, 1.0),
                 ("ui_scale", Ok(u)) => ui.ui_scale = if u <= 0.01 { 0.0 } else { u.clamp(0.6, 3.0) },
+                ("mouse_sens", Ok(m)) => ui.mouse_sens = m.clamp(0.2, 3.0),
+                ("invert_y", Ok(i)) => ui.invert_y = i > 0.5,
                 _ => {}
             }
         }
@@ -82,8 +98,10 @@ struct DesktopApp {
     sim: Simulation,
     ui_state: DesktopUiState,
     keys: HashSet<KeyCode>,
-    dragging: bool,
-    last_cursor: Option<(f64, f64)>,
+    /// first-person mouse look: the OS cursor is grabbed + hidden and raw mouse motion turns the head (no dragging).
+    /// Released whenever a screen that needs the pointer is up (computer, CCTV, menus, globe) or Alt is held.
+    look_grabbed: bool,
+    focused: bool,
     pending_yaw: f32,
     pending_pitch: f32,
     start_time: Instant,
@@ -140,6 +158,10 @@ impl DesktopApp {
         }
         if !smoke_test {
             load_settings(&mut sim, &mut ui_state, &save_path);
+            // relaunched after switching graphics card mid-shift: carry straight on from the save
+            if std::env::args().any(|a| a == "--resume") {
+                let _ = load_from_disk(&mut sim, &save_path);
+            }
         }
         // debug / screenshot knobs
         if let Some(d) = std::env::var("DFL_DIFF").ok().and_then(|v| v.parse::<f32>().ok()) {
@@ -187,8 +209,8 @@ impl DesktopApp {
             sim,
             ui_state,
             keys: HashSet::new(),
-            dragging: false,
-            last_cursor: None,
+            look_grabbed: false,
+            focused: true,
             pending_yaw: 0.0,
             pending_pitch: 0.0,
             start_time: now,
@@ -206,10 +228,55 @@ impl DesktopApp {
         }
     }
 
+    /// Should the mouse drive the camera right now (Phasmophobia-style) rather than a free cursor?
+    fn wants_mouse_look(&self) -> bool {
+        use das_fluglotsen::sim::player::RidePhase;
+        let alt = self.keys.contains(&KeyCode::AltLeft) || self.keys.contains(&KeyCode::AltRight);
+        self.focused
+            && !self.smoke_test
+            && self.shoot_frames.is_none()
+            && !alt
+            && self.sim.state.mode != GameMode::Landing
+            && !self.ui_state.pause_open
+            && !self.ui_state.globe_open
+            && !self.ui_state.wants_cursor
+            && !self.sim.tower.computer_open
+            && !self.sim.tower.cctv_open
+            && self.sim.tower.computer_zoom < 0.02
+            && self.sim.tower.cutscene == CutsceneKind::None
+            && self.sim.player.fids_open.is_none()
+            && !self.sim.player.ride.map(|r| r.phase == RidePhase::Menu).unwrap_or(false)
+    }
+
+    fn update_mouse_grab(&mut self, window: &Window) {
+        let want = self.wants_mouse_look();
+        if want != self.look_grabbed {
+            if want {
+                // Locked where the platform has it (macOS, Wayland), confined + re-centred elsewhere (Windows, X11)
+                if window.set_cursor_grab(CursorGrabMode::Locked).is_err() {
+                    let _ = window.set_cursor_grab(CursorGrabMode::Confined);
+                }
+                window.set_cursor_visible(false);
+            } else {
+                let _ = window.set_cursor_grab(CursorGrabMode::None);
+                window.set_cursor_visible(true);
+            }
+            self.look_grabbed = want;
+            self.ui_state.look_locked = want;
+        }
+        if self.look_grabbed {
+            // keep the hidden cursor parked under the crosshair: it never hits the window edge, and when the cursor is
+            // freed (Tab, Esc, Alt) it appears in the middle of the screen
+            let sz = window.inner_size();
+            let _ = window.set_cursor_position(winit::dpi::PhysicalPosition::new(sz.width as f64 * 0.5, sz.height as f64 * 0.5));
+        }
+    }
+
     fn render_frame(&mut self, event_loop: &ActiveEventLoop) {
         let Some(window) = self.window.as_ref().cloned() else {
             return;
         };
+        self.update_mouse_grab(&window);
         let now = Instant::now();
         let dt = (now - self.last_frame).as_secs_f32().clamp(0.0005, 0.1);
         self.last_frame = now;
@@ -248,6 +315,8 @@ impl DesktopApp {
             ap.towers[self.sim.state.current_tower_idx % ap.towers.len()].cab_radius_m
         };
         if self.sim.player.cab_camera_active() {
+            self.sim.tower.sprint = !self.egui_ctx.egui_wants_keyboard_input()
+                && (self.keys.contains(&KeyCode::ShiftLeft) || self.keys.contains(&KeyCode::ShiftRight));
             self.sim.tower.move_player(
                 fwd,
                 right,
@@ -302,14 +371,29 @@ impl DesktopApp {
             return;
         };
 
-        let raw_input = egui_state.take_egui_input(&window);
+        let mut raw_input = egui_state.take_egui_input(&window);
+        if self.look_grabbed {
+            // the crosshair is the pointer: egui sees the mouse at the screen centre, so clicking an aircraft tag (or any
+            // panel) under the crosshair works exactly like clicking it with the cursor
+            if let Some(c) = raw_input.screen_rect.map(|r| r.center()) {
+                raw_input.events.retain(|e| !matches!(e, egui::Event::PointerGone));
+                for e in raw_input.events.iter_mut() {
+                    match e {
+                        egui::Event::PointerMoved(p) => *p = c,
+                        egui::Event::PointerButton { pos, .. } => *pos = c,
+                        _ => {}
+                    }
+                }
+                raw_input.events.insert(0, egui::Event::PointerMoved(c));
+            }
+        }
         let mut toggle_fs = false;
         let sim_ptr = &mut self.sim;
         let ui_state = &mut self.ui_state;
         let save_path = &self.save_path;
         let fps = self.fps_smooth;
 
-        let full_output = self.egui_ctx.run_ui(raw_input, |ui| {
+        let mut full_output = self.egui_ctx.run_ui(raw_input, |ui| {
             let mut save_cb = |s: &Simulation| save_to_disk(s, save_path);
             let mut load_cb = |s: &mut Simulation| load_from_disk(s, save_path);
             if std::env::var("DFL_NOUI").is_err() { draw_desktop_ui(
@@ -338,6 +422,25 @@ impl DesktopApp {
             event_loop.exit();
             return;
         }
+        if self.ui_state.gpu_restart {
+            // the renderer is built once per process: save everything and start a fresh copy on the chosen card
+            self.ui_state.gpu_restart = false;
+            if self.sim.state.mode != GameMode::Landing {
+                let _ = save_to_disk(&self.sim, &self.save_path);
+            }
+            save_settings(&self.sim, &self.ui_state, &self.save_path);
+            if let Ok(exe) = std::env::current_exe() {
+                let mut args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--resume").collect();
+                if self.sim.state.mode != GameMode::Landing {
+                    args.push("--resume".to_string());
+                }
+                if std::process::Command::new(exe).args(args).env_remove("DFL_GPU").spawn().is_ok() {
+                    event_loop.exit();
+                    return;
+                }
+            }
+            self.sim.state.push_caption("Graphics", "GPU", das_fluglotsen::state::captions::CaptionCategory::System, "Could not restart automatically - the new graphics card is used next time you start the game", 5.0);
+        }
         if toggle_fs {
             let fs = if window.fullscreen().is_some() {
                 None
@@ -347,6 +450,10 @@ impl DesktopApp {
             window.set_fullscreen(fs);
         }
 
+        if self.look_grabbed {
+            // egui-winit shows the cursor again for any other icon
+            full_output.platform_output.cursor_icon = egui::CursorIcon::None;
+        }
         egui_state.handle_platform_output(&window, full_output.platform_output);
         let tris = self
             .egui_ctx
@@ -597,11 +704,23 @@ impl ApplicationHandler for DesktopApp {
                 .expect("Failed creating desktop window"),
         );
 
+        // DFL_GPU=<name> overrides the saved choice (testing); a saved card that has gone away falls back to automatic
+        let gpu_pref = std::env::var("DFL_GPU").ok().unwrap_or_else(|| self.ui_state.gpu_pref.clone());
         let renderer = pollster::block_on(Renderer::new_native(
             window.clone(),
             QualityProfile::desktop_ultra(),
+            Some(gpu_pref.as_str()),
         ))
         .expect("Failed initializing native GPU renderer");
+        self.ui_state.gpu_list = renderer.gpu_list.clone();
+        self.ui_state.gpu_active = renderer.gpu_name.clone();
+        if let Ok(extra) = std::env::var("DFL_FAKE_GPUS") {
+            // screenshot knob: pretend more cards are installed so the pickers can be checked on a one-GPU machine
+            self.ui_state.gpu_list.extend(extra.split(',').map(|g| g.trim().to_string()).filter(|g| !g.is_empty()));
+        }
+        if std::env::var("DFL_DBG").is_ok() {
+            eprintln!("GPUs: {:?}  active: {}", renderer.gpu_list, renderer.gpu_name);
+        }
 
         self.sim.backend_name = renderer.backend_name.clone();
         println!("Native GPU Initialized: {}", self.sim.backend_name);
@@ -756,29 +875,44 @@ impl ApplicationHandler for DesktopApp {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                if button == MouseButton::Left {
-                    if state == ElementState::Pressed && !self.egui_ctx.egui_wants_pointer_input() {
-                        self.dragging = true;
-                    } else if state == ElementState::Released {
-                        self.dragging = false;
+                // crosshair click: when nothing of the UI sits under the crosshair, a left click uses what you look at
+                // (same as E). Clicks on aircraft tags / panels under the crosshair already went to egui above.
+                if self.look_grabbed
+                    && button == MouseButton::Left
+                    && state == ElementState::Pressed
+                    && !self.egui_ctx.egui_wants_pointer_input()
+                    && !self.egui_ctx.is_pointer_over_egui()
+                {
+                    if self.sim.player.fids_open.is_some() {
+                        self.sim.player.fids_open = None;
+                    } else {
+                        self.sim.interact_focused();
                     }
                 }
             }
-            WindowEvent::CursorMoved { position, .. } => {
-                if let Some((lx, ly)) = self.last_cursor {
-                    if self.dragging {
-                        let dx = (position.x - lx) as f32;
-                        let dy = (position.y - ly) as f32;
-                        self.pending_yaw += dx * 0.18;
-                        self.pending_pitch -= dy * 0.18;
-                    }
+            WindowEvent::Focused(f) => {
+                self.focused = f;
+                if !f {
+                    // alt-tab: let go of the mouse and of every held key (their key-up never arrives)
+                    self.keys.clear();
                 }
-                self.last_cursor = Some((position.x, position.y));
             }
             WindowEvent::RedrawRequested => {
                 self.render_frame(event_loop);
             }
             _ => {}
+        }
+    }
+
+    fn device_event(&mut self, _event_loop: &ActiveEventLoop, _device_id: DeviceId, event: DeviceEvent) {
+        // raw mouse counts (no acceleration, unaffected by the cursor being parked at the centre)
+        if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
+            if self.look_grabbed {
+                let k = 0.11 * self.ui_state.mouse_sens.clamp(0.2, 3.0);
+                let inv = if self.ui_state.invert_y { -1.0 } else { 1.0 };
+                self.pending_yaw += dx as f32 * k;
+                self.pending_pitch -= dy as f32 * k * inv;
+            }
         }
     }
 

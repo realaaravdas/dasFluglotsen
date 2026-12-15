@@ -622,24 +622,6 @@ impl Simulation {
                     3.0,
                 );
             }
-            InteractableId::PaperAirplane => {
-                let rad = self.tower.yaw_deg.to_radians();
-                self.tower.paper_plane.active = true;
-                self.tower.paper_plane.local_pos = [
-                    self.tower.player_local_pos[0] + rad.sin() * 0.6,
-                    1.45,
-                    self.tower.player_local_pos[2] - rad.cos() * 0.6,
-                ];
-                self.tower.paper_plane.vel = [rad.sin() * 4.5, 0.7, -rad.cos() * 4.5];
-                self.tower.paper_plane.yaw_deg = self.tower.yaw_deg;
-                self.state.push_caption(
-                    "Elena",
-                    "GROUND",
-                    CaptionCategory::Colleague,
-                    "Hey! Watch the radar screen with that paper airplane! (Cleared for Cab Visual Approach.)",
-                    4.0,
-                );
-            }
             InteractableId::WallClock => {
                 let h = self.state.time_of_day_hours as u32 % 24;
                 let m = ((self.state.time_of_day_hours.fract()) * 60.0) as u32;

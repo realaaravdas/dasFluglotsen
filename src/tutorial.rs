@@ -17,8 +17,8 @@ pub struct Step {
 pub const STEPS: &[Step] = &[
     Step {
         title: "Welcome to the tower",
-        body: "You are the local controller. Everything outside the glass is live traffic. Look around by dragging the mouse and walk the cab with W A S D. A door on the east side of the cab leads out onto the balcony: step outside for an open view of the airfield.",
-        hint: "Mouse drag  |  W A S D  |  east door = balcony",
+        body: "You are the local controller. Everything outside the glass is live traffic. The mouse looks around (no button needed) and W A S D walks the cab; hold Shift to walk briskly. Click, or press E, to use whatever the crosshair is on. Hold Alt for a free cursor to click the panels at the screen edges; the cursor comes back by itself whenever the computer or a menu is open. A door on the east side of the cab leads out onto the balcony: step outside for an open view of the airfield.",
+        hint: "Mouse look  |  W A S D  |  click / E use  |  hold Alt: cursor  |  Enter: next",
         wait_computer_open: false,
     },
     Step {
@@ -35,8 +35,8 @@ pub const STEPS: &[Step] = &[
     },
     Step {
         title: "Find your traffic",
-        body: "Floating tags sit over each aircraft. A tag with a coloured outline and a short status (WAIT TAXI, HOLD XING, REQ LAND...) is waiting on you; the 'waiting on you' card on the left lists them too. Click a tag to select that aircraft; the clearance bar at the bottom shows what you can do with it.",
-        hint: "Click a tag  |  clearance bar",
+        body: "Floating tags sit over each aircraft. A tag with a coloured outline and a short status (WAIT TAXI, HOLD XING, REQ LAND...) is waiting on you; the 'waiting on you' card on the left lists them too. Put the crosshair on a tag and click to select that aircraft; the clearance bar at the bottom shows what you can do with it.",
+        hint: "Crosshair + click a tag  |  clearance bar",
         wait_computer_open: false,
     },
     Step {
@@ -163,7 +163,7 @@ pub fn draw(ctx: &egui::Context, step: &mut Option<usize>, computer_open: bool) 
                         prev = true;
                     }
                     if !s.wait_computer_open || computer_open {
-                        let label = if last { "Finish" } else { "Next" };
+                        let label = if last { "Finish  [Enter]" } else { "Next  [Enter]" };
                         if theme::btn(ui, label, Kind::Primary).clicked() {
                             next = true;
                         }
@@ -173,6 +173,11 @@ pub fn draw(ctx: &egui::Context, step: &mut Option<usize>, computer_open: bool) 
                 });
             });
     });
+    // Enter advances the card, so the tutorial works with the mouse locked to first-person look
+    let s_now = &STEPS[i];
+    if !next && (!s_now.wait_computer_open || computer_open) && ctx.input(|inp| inp.key_pressed(egui::Key::Enter)) && !ctx.egui_wants_keyboard_input() {
+        next = true;
+    }
     if close {
         *step = None;
     } else if next {

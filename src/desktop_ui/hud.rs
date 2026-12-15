@@ -396,13 +396,14 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
                 }
                 return;
             }
-            ui.label(RichText::new("WASD move   Drag look   E use   Tab ATC   B drone   Balcony: east door").size(11.0).color(TEXT_MUTE));
+            let hint = if st.look_locked { "WASD move   Mouse look   Click / E use   Hold Alt: cursor   Tab ATC   B drone" } else { "WASD move   Tab ATC   B drone   Esc menu   Balcony: east door" };
+            ui.label(RichText::new(hint).size(11.0).color(TEXT_MUTE));
             if !st.hud_actions_open {
                 return;
             }
             ui.add_space(4.0);
             ui.set_width(300.0);
-            let items: [(&str, InteractableId); 11] = [
+            let items: [(&str, InteractableId); 10] = [
                 ("Coffee", InteractableId::CoffeeMachine),
                 ("Spin chair", InteractableId::OfficeChair),
                 ("Binoculars", InteractableId::Binoculars),
@@ -410,7 +411,6 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
                 ("Elevator", InteractableId::Elevator),
                 ("Blinds", InteractableId::WindowBlinds),
                 ("ARFF alarm", InteractableId::EmergencyAlarm),
-                ("Paper plane", InteractableId::PaperAirplane),
                 ("Donuts", InteractableId::DonutBox),
                 ("Clock", InteractableId::WallClock),
                 ("Notes", InteractableId::StickyNotes),
@@ -560,6 +560,14 @@ pub fn pause_panel(
                     muted(ui, "scales for 1080p / 4K");
                 }
             });
+            if !st.gpu_list.is_empty() {
+                gpu_picker(ui, st);
+            }
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Mouse sensitivity").color(TEXT_DIM));
+                ui.add(egui::Slider::new(&mut st.mouse_sens, 0.2..=3.0).fixed_decimals(2));
+                ui.checkbox(&mut st.invert_y, "Invert Y");
+            });
             ui.horizontal(|ui| {
                 let sw = snap.swearing_enabled;
                 if btn(ui, if sw { "Pilot language: spicy" } else { "Pilot language: clean" }, Kind::Ghost).clicked() {
@@ -607,3 +615,29 @@ pub fn pause_panel(
 
 #[allow(dead_code)]
 fn _p(_: Pos2) {}
+
+/// Graphics-card choice (pause menu, and the start screen when the machine has two or more). The renderer is built
+/// once per process, so a different card takes effect after a quick restart that the window loop performs.
+pub fn gpu_picker(ui: &mut egui::Ui, st: &mut DesktopUiState) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Graphics card").color(TEXT_DIM));
+        let shown = if st.gpu_pref.is_empty() { format!("Automatic ({})", st.gpu_active) } else { st.gpu_pref.clone() };
+        egui::ComboBox::from_id_salt("gpu_pick").selected_text(RichText::new(shown).size(12.0)).width(250.0).show_ui(ui, |ui| {
+            ui.selectable_value(&mut st.gpu_pref, String::new(), "Automatic (fastest)");
+            for g in st.gpu_list.clone() {
+                ui.selectable_value(&mut st.gpu_pref, g.clone(), g);
+            }
+        });
+    });
+    let target = if st.gpu_pref.is_empty() { None } else { Some(st.gpu_pref.as_str()) };
+    if target.map(|t| t != st.gpu_active).unwrap_or(false) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("Running on {}", st.gpu_active)).size(11.0).color(AMBER_SOFT));
+            if btn(ui, "Restart on this card", Kind::Primary).clicked() {
+                st.gpu_restart = true;
+            }
+        });
+    } else {
+        ui.label(RichText::new(format!("In use: {}", st.gpu_active)).size(11.0).color(TEXT_MUTE));
+    }
+}

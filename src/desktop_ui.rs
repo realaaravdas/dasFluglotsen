@@ -72,6 +72,19 @@ pub struct DesktopUiState {
     pub pause_open: bool,
     /// 0 = automatic (scales for 1080p / 4K), otherwise an explicit egui zoom factor
     pub ui_scale: f32,
+    /// mouse-look sensitivity multiplier (1 = default) and inverted vertical look
+    pub mouse_sens: f32,
+    pub invert_y: bool,
+    /// set by the window loop: the mouse is locked to first-person look (cursor hidden, the crosshair clicks)
+    pub look_locked: bool,
+    /// graphics adapters the window can use, the one running now, the saved choice ("" = automatic) and a request to
+    /// restart the game on the chosen one (filled / acted on by the window loop)
+    pub gpu_list: Vec<String>,
+    pub gpu_active: String,
+    pub gpu_pref: String,
+    pub gpu_restart: bool,
+    /// set while drawing: a modal card that needs the pointer is on screen (story ending)
+    pub wants_cursor: bool,
     /// toast: (text, ok, expires at egui time)
     pub feedback: Option<(String, bool, f64)>,
     pub cmd_queue: Vec<AtcCommand>,
@@ -109,6 +122,14 @@ impl Default for DesktopUiState {
             radar: radar::RadarState::default(),
             pause_open: false,
             ui_scale: 0.0,
+            mouse_sens: 1.0,
+            invert_y: false,
+            look_locked: false,
+            gpu_list: Vec::new(),
+            gpu_active: String::new(),
+            gpu_pref: String::new(),
+            gpu_restart: false,
+            wants_cursor: false,
             feedback: None,
             cmd_queue: Vec::new(),
             requests: Vec::new(),
@@ -273,6 +294,7 @@ pub fn draw_desktop_ui(
     cctv::draw(&ctx, sim, ui_state, &snap);
 
     // 6. Story ending modal
+    ui_state.wants_cursor = snap.story_ending_triggered && !ui_state.ending_dismissed;
     if snap.story_ending_triggered && !ui_state.ending_dismissed {
         egui::Area::new(egui::Id::new("ending_modal")).anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO).order(egui::Order::Foreground).show(&ctx, |ui| {
             glass_frame().inner_margin(egui::Margin::same(24)).show(ui, |ui| {
@@ -497,6 +519,10 @@ fn draw_landing_window(
             }
             if menu_item(ui, "Exit to Desktop", "Save and quit", false).clicked() {
                 ui_state.quit_requested = true;
+            }
+            if ui_state.gpu_list.len() >= 2 {
+                ui.add_space(18.0);
+                hud::gpu_picker(ui, ui_state);
             }
         });
 

@@ -280,6 +280,9 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
 
     pub struct Renderer {
         pub backend_name: String,
+        /// graphics adapters that can drive the window (unique names, discrete GPUs first) and the one in use
+        pub gpu_list: Vec<String>,
+        pub gpu_name: String,
         quality: QualityProfile,
         surface: wgpu::Surface<'static>,
         device: wgpu::Device,
@@ -395,6 +398,7 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
         pub async fn new_native(
             window: std::sync::Arc<winit::window::Window>,
             quality: QualityProfile,
+            gpu_pref: Option<&str>,
         ) -> Result<Self, String> {
             let size = window.inner_size();
             let width = size.width.max(1);
@@ -407,15 +411,48 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                 .create_surface(window)
                 .map_err(|e| format!("Failed to create native surface: {e}"))?;
 
-            let adapter = instance
-                .request_adapter(&wgpu::RequestAdapterOptions {
-                    power_preference: wgpu::PowerPreference::HighPerformance,
-                    compatible_surface: Some(&surface),
-                    force_fallback_adapter: false,
-                    apply_limit_buckets: false,
-                })
+            // every adapter that can present to this window; the same card can show up once per backend (Vulkan + DX12)
+            let mut usable: Vec<wgpu::Adapter> = instance
+                .enumerate_adapters(wgpu::Backends::PRIMARY)
                 .await
-                .map_err(|e| format!("No compatible native GPU adapter found: {e}"))?;
+                .into_iter()
+                .filter(|a| a.is_surface_supported(&surface))
+                .collect();
+            let rank = |t: wgpu::DeviceType| match t {
+                wgpu::DeviceType::DiscreteGpu => 0,
+                wgpu::DeviceType::IntegratedGpu => 1,
+                wgpu::DeviceType::VirtualGpu => 2,
+                wgpu::DeviceType::Other => 3,
+                wgpu::DeviceType::Cpu => 4,
+            };
+            usable.sort_by_key(|a| rank(a.get_info().device_type));
+            let mut gpu_list: Vec<String> = Vec::new();
+            for a in &usable {
+                let n = a.get_info().name;
+                if !n.is_empty() && !gpu_list.contains(&n) {
+                    gpu_list.push(n);
+                }
+            }
+            let wanted = gpu_pref.map(str::trim).filter(|p| !p.is_empty() && !p.eq_ignore_ascii_case("auto"));
+            let picked = wanted.and_then(|w| {
+                let pos = usable.iter().position(|a| a.get_info().name == w)?;
+                Some(usable.swap_remove(pos))
+            });
+            if let (Some(w), None) = (wanted, picked.as_ref()) {
+                eprintln!("GPU '{w}' not found, using the automatic choice");
+            }
+            let adapter = match picked {
+                Some(a) => a,
+                None => instance
+                    .request_adapter(&wgpu::RequestAdapterOptions {
+                        power_preference: wgpu::PowerPreference::HighPerformance,
+                        compatible_surface: Some(&surface),
+                        force_fallback_adapter: false,
+                        apply_limit_buckets: false,
+                    })
+                    .await
+                    .map_err(|e| format!("No compatible native GPU adapter found: {e}"))?,
+            };
 
             let adapter_info = adapter.get_info();
             let limits = if quality.downlevel_limits {
@@ -446,6 +483,11 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                 format!("{:?} • {}", adapter_info.backend, adapter_info.name),
                 quality,
             )?;
+            renderer.gpu_name = adapter_info.name.clone();
+            if !gpu_list.contains(&renderer.gpu_name) {
+                gpu_list.insert(0, renderer.gpu_name.clone());
+            }
+            renderer.gpu_list = gpu_list;
             let actual = renderer.quality;
             renderer.backend_name = format!(
                 "{:?} • {} ({}x MSAA • {}px Shadows)",
@@ -1148,6 +1190,8 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
             let thumbs = create_thumbs(&device, config.format, config.width, config.height);
             Ok(Self {
                 backend_name,
+                gpu_list: Vec::new(),
+                gpu_name: String::new(),
                 quality,
                 surface,
                 device,

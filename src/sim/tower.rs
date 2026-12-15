@@ -193,7 +193,6 @@ pub enum InteractableId {
     WindowBlinds,
     EmergencyAlarm,
     DeskPlant,
-    PaperAirplane,
     WallClock,
     DonutBox,
     StickyNotes,
@@ -213,7 +212,6 @@ impl InteractableId {
             "blinds" => Some(Self::WindowBlinds),
             "alarm" => Some(Self::EmergencyAlarm),
             "plant" => Some(Self::DeskPlant),
-            "paper_plane" => Some(Self::PaperAirplane),
             "clock" => Some(Self::WallClock),
             "donuts" => Some(Self::DonutBox),
             "notes" => Some(Self::StickyNotes),
@@ -234,7 +232,6 @@ impl InteractableId {
             Self::WindowBlinds => "[E] Adjust Cab Anti-Glare Blinds",
             Self::EmergencyAlarm => "[E] Sound ARFF Alarm / Backup Generator",
             Self::DeskPlant => "[E] Water Lucky Tower Fern",
-            Self::PaperAirplane => "[E] Throw Paper Airplane Across Cab!",
             Self::WallClock => "[E] Check Zulu Shift Clock",
             Self::DonutBox => "[E] Grab a Glazed Donut (+Morale)",
             Self::StickyNotes => "[E] Read Runway Sticky Notes",
@@ -396,14 +393,6 @@ pub struct CutsceneEnv {
     pub atis: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PaperAirplaneState {
-    pub active: bool,
-    pub local_pos: [f32; 3],
-    pub vel: [f32; 3],
-    pub yaw_deg: f32,
-}
-
 #[derive(Debug, Clone)]
 pub struct TowerSim {
     /// Cab radius the layout was last synced to (metres).
@@ -418,6 +407,11 @@ pub struct TowerSim {
     /// audio queue: (on the balcony grating?, count).  Drained by `Simulation::tick`.
     pub step_phase: f32,
     pub steps_due: (bool, u8),
+    /// Shift held: brisk walk in the cab / on the balcony (set by the window loop before `move_player`)
+    pub sprint: bool,
+    /// eased walking velocity in the cab plane (m/s, x / z) and the head-bob strength that follows it (0..1)
+    pub walk_vel: [f32; 2],
+    pub bob_amp: f32,
     pub binoculars_zoom: bool,
     /// aircraft the camera is currently following ("Track in 3D"); None = free look
     pub tracking_ac: Option<u32>,
@@ -441,7 +435,6 @@ pub struct TowerSim {
     pub alarm_flash_s: f32,
     pub plant_watered: u32,
     pub donuts_remaining: u8,
-    pub paper_plane: PaperAirplaneState,
 
     pub focused_interactable: Option<InteractableId>,
     pub interactables: Vec<CabInteractable>,
@@ -473,7 +466,6 @@ impl Default for TowerSim {
             CabInteractable { id: InteractableId::WindowBlinds, local_pos: [4.2, 1.5, -2.5], radius: 2.1 },
             CabInteractable { id: InteractableId::EmergencyAlarm, local_pos: [4.0, 1.4, 2.2], radius: 2.1 },
             CabInteractable { id: InteractableId::DeskPlant, local_pos: [-1.4, 1.15, -4.2], radius: 1.7 },
-            CabInteractable { id: InteractableId::PaperAirplane, local_pos: [1.3, 1.05, -4.1], radius: 1.7 },
             CabInteractable { id: InteractableId::WallClock, local_pos: [2.5, 2.1, 4.2], radius: 2.4 },
             CabInteractable { id: InteractableId::StickyNotes, local_pos: [-0.8, 1.2, -4.45], radius: 1.6 },
             CabInteractable { id: InteractableId::ShuttleCall, local_pos: [-1.6, 1.25, 4.9], radius: 2.2 },
@@ -496,6 +488,9 @@ impl Default for TowerSim {
             chair_spin_deg: 0.0,
             step_phase: 0.0,
             steps_due: (false, 0),
+            sprint: false,
+            walk_vel: [0.0, 0.0],
+            bob_amp: 0.0,
             binoculars_zoom: false,
             tracking_ac: None,
             drone: DroneState::default(),
@@ -515,12 +510,6 @@ impl Default for TowerSim {
             alarm_flash_s: 0.0,
             plant_watered: 0,
             donuts_remaining: 6,
-            paper_plane: PaperAirplaneState {
-                active: false,
-                local_pos: [1.3, 1.15, -4.1],
-                vel: [0.0, 0.0, 0.0],
-                yaw_deg: 0.0,
-            },
             focused_interactable: None,
             interactables,
             colleagues,
@@ -552,7 +541,6 @@ impl TowerSim {
                 InteractableId::Binoculars => [edge_r * 0.48, 1.15, -edge_r * 0.87],
                 InteractableId::LightGun => [-edge_r * 0.48, 1.15, -edge_r * 0.87],
                 InteractableId::DeskPlant => [-1.25, 1.05, -edge_r + 0.15],
-                InteractableId::PaperAirplane => [1.25, 1.02, -edge_r + 0.15],
                 InteractableId::StickyNotes => [-0.65, 1.08, -edge_r - 0.05],
                 InteractableId::Elevator => [0.0, 1.2, cab_radius * 0.46],
                 InteractableId::CoffeeMachine => [-cab_radius * 0.42, 1.1, cab_radius * 0.34],
@@ -570,7 +558,6 @@ impl TowerSim {
         for (i, c) in self.colleagues.iter_mut().enumerate() {
             super::colwork::init_colleague(c, i, cab_radius);
         }
-        self.paper_plane.local_pos = [1.25, 1.08, -edge_r + 0.15];
     }
 
     pub fn sync_to_airport(&mut self, ap: &AirportDef, tower_idx: usize) {
@@ -860,6 +847,8 @@ impl TowerSim {
         self.pitch_deg = (self.pitch_deg + pitch_delta).clamp(-78.0, 72.0);
 
         if self.seated_in_chair {
+            self.walk_vel = [0.0, 0.0];
+            self.bob_amp = 0.0;
             if fwd.abs() > 0.1 || right.abs() > 0.1 {
                 // Spin chair lightly with A/D!
                 self.chair_spin_deg = (self.chair_spin_deg + right * 140.0 * dt) % 360.0;
@@ -868,17 +857,35 @@ impl TowerSim {
         }
 
         if self.cutscene != CutsceneKind::None || self.computer_open || self.cctv_open {
+            self.walk_vel = [0.0, 0.0];
+            self.bob_amp = (self.bob_amp - dt * 4.0).max(0.0);
             return;
         }
 
+        // first-person walking: the input is a direction (diagonals are not faster), the body eases up to walking pace
+        // in ~0.2 s and stops in ~0.12 s, Shift lengthens the stride. 2.9 m/s walk / 4.4 m/s brisk.
         let rad = self.yaw_deg.to_radians();
         let fx = rad.sin();
         let fz = -rad.cos();
         let rx = rad.cos();
         let rz = rad.sin();
-        let speed = 4.2 * dt;
-        let mut nx = self.player_local_pos[0] + (fx * fwd + rx * right) * speed;
-        let mut nz = self.player_local_pos[2] + (fz * fwd + rz * right) * speed;
+        let (mut ix, mut iz) = (fx * fwd + rx * right, fz * fwd + rz * right);
+        let il = (ix * ix + iz * iz).sqrt();
+        if il > 1.0 {
+            ix /= il;
+            iz /= il;
+        }
+        let pace = if self.sprint { 4.4 } else { 2.9 };
+        let (tx, tz) = (ix * pace, iz * pace);
+        let rate = if il > 0.01 { 14.0 } else { 22.0 };
+        let k = 1.0 - (-rate * dt).exp();
+        self.walk_vel[0] += (tx - self.walk_vel[0]) * k;
+        self.walk_vel[1] += (tz - self.walk_vel[1]) * k;
+        if il <= 0.01 && self.walk_vel[0].hypot(self.walk_vel[1]) < 0.03 {
+            self.walk_vel = [0.0, 0.0];
+        }
+        let mut nx = self.player_local_pos[0] + self.walk_vel[0] * dt;
+        let mut nz = self.player_local_pos[2] + self.walk_vel[1] * dt;
 
         let max_r = (cab_radius - 1.4).max(3.5);
         let (px, pz) = (self.player_local_pos[0], self.player_local_pos[2]);
@@ -917,6 +924,13 @@ impl TowerSim {
             }
         }
         let moved = ((nx - self.player_local_pos[0]).powi(2) + (nz - self.player_local_pos[2]).powi(2)).sqrt();
+        if dt > 1e-5 {
+            // walls and furniture eat the velocity too, so letting go after pushing into the railing does not lurch
+            let (ax, az) = ((nx - self.player_local_pos[0]) / dt, (nz - self.player_local_pos[2]) / dt);
+            self.walk_vel = [ax, az];
+            let target = ((ax * ax + az * az).sqrt() / 2.9).min(1.4);
+            self.bob_amp += (target - self.bob_amp) * (1.0 - (-8.0 * dt).exp());
+        }
         self.player_local_pos[0] = nx;
         self.player_local_pos[2] = nz;
         // footsteps: ~0.75 m stride, carpet in the cab, ringing steel on the balcony grating
@@ -978,19 +992,6 @@ impl TowerSim {
             self.elevator_door_open = if self.elevator_riding_s < 0.8 { 1.0 } else { 0.0 };
         } else {
             self.elevator_door_open = (self.elevator_door_open - dt * 0.4).max(0.0);
-        }
-
-        // Paper airplane flight inside the cab!
-        if self.paper_plane.active {
-            self.paper_plane.local_pos[0] += self.paper_plane.vel[0] * dt;
-            self.paper_plane.local_pos[1] += self.paper_plane.vel[1] * dt;
-            self.paper_plane.local_pos[2] += self.paper_plane.vel[2] * dt;
-            self.paper_plane.vel[1] -= 0.45 * dt;
-            let r = (self.paper_plane.local_pos[0].powi(2) + self.paper_plane.local_pos[2].powi(2)).sqrt();
-            if self.paper_plane.local_pos[1] <= 0.25 || r > 6.5 {
-                self.paper_plane.active = false;
-                self.paper_plane.local_pos = [1.3, 1.08, -4.1];
-            }
         }
 
         // Watch team: work at the consoles, walk to coffee / printer / racks / windows / the balcony and back
@@ -1058,10 +1059,15 @@ impl TowerSim {
                     0.0
                 };
                 let eye_y = if self.seated_in_chair { 1.28 } else { 1.68 };
+                // head bob: one dip per footstep (step_phase counts strides), a little side sway every second step
+                let tau = std::f32::consts::TAU;
+                let bob = if self.seated_in_chair { 0.0 } else { -0.034 * self.bob_amp * (1.0 - (tau * self.step_phase).cos()) * 0.5 };
+                let sway = if self.seated_in_chair { 0.0 } else { 0.018 * self.bob_amp * (tau * self.step_phase * 0.5).sin() };
+                let yr = self.yaw_deg.to_radians();
                 let pos = [
-                    t.pos[0] + self.player_local_pos[0],
-                    cab_y + eye_y + elev_y_offset,
-                    t.pos[2] + self.player_local_pos[2],
+                    t.pos[0] + self.player_local_pos[0] + yr.cos() * sway,
+                    cab_y + eye_y + elev_y_offset + bob,
+                    t.pos[2] + self.player_local_pos[2] + yr.sin() * sway,
                 ];
                 let rad = (self.yaw_deg + if self.seated_in_chair { self.chair_spin_deg } else { 0.0 }).to_radians();
                 let prad = self.pitch_deg.to_radians();
@@ -1070,7 +1076,7 @@ impl TowerSim {
                     pos[1] + prad.sin() * 100.0,
                     pos[2] - rad.cos() * prad.cos() * 100.0,
                 ];
-                let fov = if self.binoculars_zoom { 18.0 } else { 62.0 };
+                let fov = if self.binoculars_zoom { 18.0 } else { 62.0 + 2.5 * ((self.bob_amp - 1.0) / 0.4).clamp(0.0, 1.0) };
                 if self.computer_zoom > 0.001 {
                     let z = self.computer_zoom.clamp(0.0, 1.0);
                     let k = z * z * (3.0 - 2.0 * z);

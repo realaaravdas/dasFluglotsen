@@ -7,7 +7,6 @@ use crate::data::airports::AirportDef;
 use crate::data::real::geo::{self, GeoData};
 use crate::render::mesh::{inst, make_transform, MeshKind};
 use crate::sim::Simulation;
-use crate::state::story::WeatherType;
 use glam::{Vec2, Vec3};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -69,13 +68,12 @@ impl Ctx {
         let sun_y = sim.env.sun_dir[1];
         let dusk = ((0.20 - sun_y) / 0.28).clamp(0.0, 1.0);
         let on = night.max(dusk).clamp(0.0, 1.0);
-        let (wet, haze) = match sim.state.weather {
-            WeatherType::Rain | WeatherType::Thunderstorm => (1.0, 0.6),
-            WeatherType::Fog => (0.3, 1.4),
-            WeatherType::Snow => (0.0, 0.9),
-            WeatherType::Cloudy => (0.0, 0.2),
-            _ => (0.0, 0.0),
-        };
+        // blended weather so halos swell / shrink with the transition instead of popping
+        let w = &sim.env.wx;
+        let rainy = (w.rain + w.storm).min(1.0);
+        let cloudy = ((w.cover - 0.30) / 0.34).clamp(0.0, 1.0) * (1.0 - rainy - w.fog - w.snow).max(0.0);
+        let wet = rainy.max(w.fog * 0.3);
+        let haze = rainy * 0.6 + w.fog * 1.4 + w.snow * 0.9 + cloudy * 0.2;
         Self { cam: crate::render::crew::cam_pos(), look: crate::render::crew::cam_dir(), t, on, wet, haze, budget: 16000 }
     }
     /// Lamp brightness multiplier: bright when dark, a faint glimmer in daylight (lamps are never fully off at dusk).

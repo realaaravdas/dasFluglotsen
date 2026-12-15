@@ -242,6 +242,7 @@ impl Simulation {
         self.active_disaster = None;
         self.ground.init_for_airport(ap, &mut self.rng);
         self.env.init_for_airport(ap);
+        self.env.wx.snap(self.state.weather);
         self.tower = TowerSim::default();
         self.tower.sync_to_airport(ap, self.state.current_tower_idx);
         self.reset_player_for_airport();
@@ -1342,14 +1343,18 @@ impl Simulation {
                 self.weather_cycle_s -= dt;
                 if self.weather_cycle_s <= 0.0 {
                     self.weather_cycle_s = self.rng.gen_range(90.0..150.0);
-                    let options = [
-                        WeatherType::Clear,
-                        WeatherType::Cloudy,
-                        WeatherType::Rain,
-                        WeatherType::Fog,
-                        WeatherType::Snow,
-                        WeatherType::Thunderstorm,
-                    ];
+                    // weather evolves to a neighbouring state (clear skies cloud over before it rains, a storm
+                    // decays to rain) instead of jumping across the table; the visuals then blend over ~1 minute
+                    use WeatherType as W;
+                    let options: &[WeatherType] = match self.state.weather {
+                        W::Clear => &[W::Clear, W::Cloudy, W::Cloudy, W::Fog],
+                        W::Cloudy => &[W::Clear, W::Clear, W::Rain, W::Fog, W::Snow, W::Cloudy],
+                        W::Rain => &[W::Cloudy, W::Cloudy, W::Thunderstorm, W::Rain],
+                        W::Thunderstorm => &[W::Rain, W::Rain, W::Cloudy],
+                        W::Fog => &[W::Cloudy, W::Clear, W::Fog],
+                        W::Snow => &[W::Cloudy, W::Snow],
+                        W::WindShear => &[W::Cloudy, W::Rain],
+                    };
                     let next_w = options[self.rng.gen_range(0..options.len())];
                     self.state.weather = next_w;
                     self.state.wind_speed_kts = match next_w {

@@ -70,6 +70,9 @@ mod gpu {
         cab_params: [f32; 4],    // x = camera_sheltered (1 inside the cab glass line), y = glass-line radius, z = cab floor y, w = cab roof y
         flash_pos: [f32; 4],     // handheld flashlight: xyz = source, w = intensity (0 = off)
         flash_dir: [f32; 4],     // xyz = beam direction, w = cos(outer cone)
+        wx_kind: [f32; 4],       // blended weather weights: rain, storm, snow, fog
+        wx_cloud: [f32; 4],      // cloud cover, stratiform share, storm darkening, precipitation intensity
+        wx_wind: [f32; 4],       // xy = integrated cloud drift (m), zw = cloud-level wind velocity (m/s)
     }
 
     struct GpuGeo {
@@ -1420,15 +1423,9 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
             );
             let light_view_proj = light_proj * light_view;
 
-            let (fog_rgb, fog_density, wet) = match sim.state.weather {
-                WeatherType::Clear => ([0.66, 0.80, 0.94], 0.000018, 0.0),
-                WeatherType::Cloudy => ([0.58, 0.67, 0.77], 0.00014, 0.1),
-                WeatherType::Rain => ([0.36, 0.45, 0.56], 0.00038, 1.0),
-                WeatherType::Fog => ([0.74, 0.79, 0.84], 0.00125, 0.35),
-                WeatherType::Snow => ([0.80, 0.85, 0.92], 0.00052, 0.2),
-                WeatherType::Thunderstorm => ([0.24, 0.28, 0.36], 0.00058, 1.0),
-                WeatherType::WindShear => ([0.46, 0.52, 0.60], 0.00032, 0.6),
-            };
+            // weather as the eye sees it: eased toward the sim's weather type (sim::environment::WeatherBlend)
+            let wxb = &sim.env.wx;
+            let (fog_rgb, fog_density, wet) = (wxb.fog_rgb, wxb.fog_density, wxb.wet);
             let night = sim.env.night_factor;
             let fog_col = [
                 fog_rgb[0] * (1.0 - night * 0.78),
@@ -1474,6 +1471,14 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                 cab_params: [sheltered, cab_edge_r, active_tw.cab_height_m, active_tw.cab_height_m + 3.85],
                 flash_pos: flash_u.0,
                 flash_dir: flash_u.1,
+                wx_kind: [wxb.rain, wxb.storm, wxb.snow, wxb.fog],
+                wx_cloud: [wxb.cover, wxb.strat, wxb.dark, wxb.precip],
+                wx_wind: [
+                    wxb.cloud_off[0],
+                    wxb.cloud_off[1],
+                    crate::sim::environment::WIND_DIR[0] * wxb.wind_mps,
+                    crate::sim::environment::WIND_DIR[1] * wxb.wind_mps,
+                ],
             };
             self.queue
                 .write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
@@ -1489,12 +1494,7 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                 } else {
                     (0.5, 0.5, 0.0)
                 };
-                let overcast = match sim.state.weather {
-                    WeatherType::Clear => 0.0f32,
-                    WeatherType::Cloudy => 0.55,
-                    WeatherType::WindShear => 0.6,
-                    _ => 1.0,
-                };
+                let overcast = sim.env.wx.overcast;
                 let sun_vis = in_front
                     * ((sun_dir.y + 0.02) / 0.10).clamp(0.0, 1.0)
                     * (1.0 - overcast * 0.9)
@@ -1516,15 +1516,7 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                 let lerp3 = |a: [f32; 3], b: [f32; 3], t: f32| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
                 let wb_gold = lerp3([1.0, 1.0, 1.0], [1.045, 1.0, 0.925], golden);
                 let wb = lerp3(wb_gold, [wb_gold[0] * 0.90, wb_gold[1] * 0.97, wb_gold[2] * 1.12], night);
-                let grey = match sim.state.weather {
-                    WeatherType::Clear => 0.0f32,
-                    WeatherType::Cloudy => 0.10,
-                    WeatherType::Rain => 0.22,
-                    WeatherType::Fog => 0.15,
-                    WeatherType::Snow => 0.10,
-                    WeatherType::Thunderstorm => 0.26,
-                    WeatherType::WindShear => 0.12,
-                };
+                let grey = sim.env.wx.grade_grey;
                 let sat = (1.05 + 0.07 * golden - 0.10 * night) * (1.0 - grey);
                 let contrast = 0.28 + 0.05 * (1.0 - overcast) - 0.06 * night;
                 let sh_tint = lerp3([0.93, 1.0, 1.07], [0.88, 0.99, 1.12], night);

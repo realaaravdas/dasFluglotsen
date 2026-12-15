@@ -30,6 +30,154 @@ pub struct EnvironmentSim {
     pub night_factor: f32, // 0.0 day .. 1.0 full night
     pub aurora_strength: f32,
     pub ambient_entities: Vec<AmbientTraffic>,
+    /// Smoothly blended weather the renderer and lighting use (the sim's weather type switches instantly; what you see
+    /// drifts toward it over about a minute).
+    pub wx: WeatherBlend,
+}
+
+/// Continuous weather parameters eased toward the current [`WeatherType`].
+#[derive(Debug, Clone, Default)]
+pub struct WeatherBlend {
+    /// Precipitation / fog kind weights 0..1.
+    pub rain: f32,
+    pub storm: f32,
+    pub snow: f32,
+    pub fog: f32,
+    /// Cloud coverage, stratiform share (0 cumulus .. 1 flat deck), storm darkening, precipitation intensity.
+    pub cover: f32,
+    pub strat: f32,
+    pub dark: f32,
+    pub precip: f32,
+    pub fog_rgb: [f32; 3],
+    pub fog_density: f32,
+    /// Ground wetness: soaks in fairly quickly under rain, dries over a few minutes.
+    pub wet: f32,
+    /// Wind at cloud level, m/s, blowing along `WIND_DIR`.
+    pub wind_mps: f32,
+    /// Integrated cloud drift (metres) so a change in wind speed never jumps the cloud field.
+    pub cloud_off: [f32; 2],
+    /// Lighting: direct sun dimming, sky-light dimming, desaturation; post-grade overcast and grey.
+    pub sun_dim: f32,
+    pub amb_dim: f32,
+    pub grey: f32,
+    pub overcast: f32,
+    pub grade_grey: f32,
+    init: bool,
+}
+
+/// Cloud-level wind direction (x east, z south), shared with the shader.
+pub const WIND_DIR: [f32; 2] = [0.932, 0.362];
+
+struct WxTarget {
+    kind: [f32; 4],
+    cloud: [f32; 4],
+    fog_rgb: [f32; 3],
+    fog_density: f32,
+    wet: f32,
+    wind: f32,
+    light: [f32; 3],
+    overcast: f32,
+    grade_grey: f32,
+}
+
+fn wx_target(w: WeatherType) -> WxTarget {
+    use WeatherType as W;
+    let (kind, cloud) = match w {
+        W::Clear => ([0.0, 0.0, 0.0, 0.0], [0.30, 0.0, 0.0, 0.0]),
+        W::Cloudy => ([0.0, 0.0, 0.0, 0.0], [0.64, 0.35, 0.10, 0.0]),
+        W::WindShear => ([0.0, 0.0, 0.0, 0.0], [0.60, 0.25, 0.25, 0.0]),
+        W::Rain => ([1.0, 0.0, 0.0, 0.0], [0.95, 0.85, 0.55, 0.78]),
+        W::Snow => ([0.0, 0.0, 1.0, 0.0], [0.97, 0.90, 0.30, 0.85]),
+        W::Thunderstorm => ([0.0, 1.0, 0.0, 0.0], [1.00, 0.20, 1.00, 1.0]),
+        W::Fog => ([0.0, 0.0, 0.0, 1.0], [1.00, 1.00, 0.20, 0.0]),
+    };
+    let (fog_rgb, fog_density, wet) = match w {
+        W::Clear => ([0.66, 0.80, 0.94], 0.000018, 0.0),
+        W::Cloudy => ([0.58, 0.67, 0.77], 0.00014, 0.1),
+        W::Rain => ([0.36, 0.45, 0.56], 0.00038, 1.0),
+        W::Fog => ([0.74, 0.79, 0.84], 0.00125, 0.35),
+        W::Snow => ([0.80, 0.85, 0.92], 0.00052, 0.2),
+        W::Thunderstorm => ([0.24, 0.28, 0.36], 0.00058, 1.0),
+        W::WindShear => ([0.46, 0.52, 0.60], 0.00032, 0.6),
+    };
+    let light = match w {
+        W::Clear => [1.0, 1.0, 0.0],
+        W::Cloudy => [0.58, 0.88, 0.30],
+        W::Rain => [0.20, 0.80, 0.62],
+        W::WindShear => [0.46, 0.84, 0.40],
+        W::Fog => [0.24, 0.84, 0.60],
+        W::Snow => [0.30, 0.95, 0.55],
+        W::Thunderstorm => [0.10, 0.58, 0.55],
+    };
+    let overcast = match w {
+        W::Clear => 0.0,
+        W::Cloudy => 0.55,
+        W::WindShear => 0.6,
+        _ => 1.0,
+    };
+    let grade_grey = match w {
+        W::Clear => 0.0,
+        W::Cloudy => 0.10,
+        W::Rain => 0.22,
+        W::Fog => 0.15,
+        W::Snow => 0.10,
+        W::Thunderstorm => 0.26,
+        W::WindShear => 0.12,
+    };
+    let wind = 10.0 + kind[0] * 6.0 + kind[1] * 16.0 + kind[2] * 3.0 - kind[3] * 7.0;
+    WxTarget { kind, cloud, fog_rgb, fog_density, wet, wind, light, overcast, grade_grey }
+}
+
+impl WeatherBlend {
+    /// Ease toward `w`. Clouds build or break up with a ~25 s time constant (about a minute to settle), precipitation
+    /// follows the cloud cover, the ground wets in ~40 s and dries in ~3 min. The first call snaps.
+    pub fn update(&mut self, w: WeatherType, dt: f32) {
+        let t = wx_target(w);
+        let k = |tau: f32| if self.init { 1.0 - (-dt.max(0.0) / tau).exp() } else { 1.0 };
+        let (kc, kp, kf) = (k(25.0), k(18.0), k(30.0));
+        let ease = |v: &mut f32, target: f32, a: f32| *v += (target - *v) * a;
+        ease(&mut self.cover, t.cloud[0], kc);
+        ease(&mut self.strat, t.cloud[1], kc);
+        ease(&mut self.dark, t.cloud[2], kc);
+        // rain / snow only fall once the deck has thickened (and stop before it breaks up)
+        let deck = if self.init { ((self.cover - 0.55) / 0.35).clamp(0.0, 1.0) } else { 1.0 };
+        ease(&mut self.precip, t.cloud[3] * deck, kp);
+        ease(&mut self.rain, t.kind[0], kp);
+        ease(&mut self.storm, t.kind[1], kc);
+        ease(&mut self.snow, t.kind[2], kp);
+        ease(&mut self.fog, t.kind[3], kf);
+        for i in 0..3 {
+            ease(&mut self.fog_rgb[i], t.fog_rgb[i], kf);
+        }
+        // fog density eases in log space so 2e-5 -> 1e-3 doesn't sit near the top for most of the transition
+        let ld = self.fog_density.max(1e-6).ln();
+        self.fog_density = if self.init { (ld + (t.fog_density.ln() - ld) * kf).exp() } else { t.fog_density };
+        let wet_k = if t.wet > self.wet { k(40.0) } else { k(180.0) };
+        ease(&mut self.wet, t.wet, wet_k);
+        ease(&mut self.wind_mps, t.wind, k(40.0));
+        ease(&mut self.sun_dim, t.light[0], kc);
+        ease(&mut self.amb_dim, t.light[1], kc);
+        ease(&mut self.grey, t.light[2], kc);
+        ease(&mut self.overcast, t.overcast, kc);
+        ease(&mut self.grade_grey, t.grade_grey, kc);
+        if self.init {
+            self.cloud_off[0] += WIND_DIR[0] * self.wind_mps * dt;
+            self.cloud_off[1] += WIND_DIR[1] * self.wind_mps * dt;
+            // keep f32 precision: the shader's noise lattice repeats nowhere near this, so wrap far away
+            for o in &mut self.cloud_off {
+                if o.abs() > 2.0e6 {
+                    *o = o.rem_euclid(2.0e6);
+                }
+            }
+        }
+        self.init = true;
+    }
+
+    /// Jump straight to `w` (new shift / airport).
+    pub fn snap(&mut self, w: WeatherType) {
+        self.init = false;
+        self.update(w, 0.0);
+    }
 }
 
 impl EnvironmentSim {
@@ -122,15 +270,8 @@ impl EnvironmentSim {
         let sunset_band = (1.0 - ((sun_elev - 0.12).abs() / 0.26).min(1.0)).max(0.0) * day_t;
         // (direct sun dimming, sky-light dimming, desaturation toward neutral grey): under overcast the sun is mostly
         // diffused (weak shadows, grey light) while the sky light stays comparatively bright.
-        let (sun_dim, amb_dim, grey) = match weather {
-            WeatherType::Clear => (1.0, 1.0, 0.0),
-            WeatherType::Cloudy => (0.58, 0.88, 0.30),
-            WeatherType::Rain => (0.20, 0.80, 0.62),
-            WeatherType::WindShear => (0.46, 0.84, 0.40),
-            WeatherType::Fog => (0.24, 0.84, 0.60),
-            WeatherType::Snow => (0.30, 0.95, 0.55),
-            WeatherType::Thunderstorm => (0.10, 0.58, 0.55),
-        };
+        self.wx.update(weather, dt);
+        let (sun_dim, amb_dim, grey) = (self.wx.sun_dim, self.wx.amb_dim, self.wx.grey);
         let desat = |c: [f32; 3], k: f32| {
             let l = c[0] * 0.30 + c[1] * 0.59 + c[2] * 0.11;
             [c[0] + (l - c[0]) * k, c[1] + (l - c[1]) * k, c[2] + (l - c[2]) * k]
@@ -205,5 +346,40 @@ pub fn visibility_for_weather(weather: WeatherType) -> f32 {
         WeatherType::Fog => 1600.0,
         WeatherType::Thunderstorm => 2800.0,
         WeatherType::WindShear => 6200.0,
+    }
+}
+
+#[cfg(test)]
+mod wx_tests {
+    use super::*;
+
+    #[test]
+    fn weather_blends_over_about_a_minute_and_clouds_drift() {
+        let mut b = WeatherBlend::default();
+        b.snap(WeatherType::Clear);
+        assert!((b.cover - 0.30).abs() < 1e-4 && b.precip == 0.0);
+        let mut t = 0.0f32;
+        let mut cover_at_10 = 0.0f32;
+        while t < 120.0 {
+            b.update(WeatherType::Rain, 0.1);
+            t += 0.1;
+            if (t - 10.0).abs() < 0.05 {
+                cover_at_10 = b.cover;
+                // the deck is still building: no rain falls from a broken sky yet
+                assert!(b.precip < 0.25, "precip {} too early", b.precip);
+            }
+        }
+        assert!(cover_at_10 > 0.35 && cover_at_10 < 0.75, "cover after 10 s: {cover_at_10}");
+        assert!(b.cover > 0.92, "cover after 2 min: {}", b.cover);
+        assert!(b.precip > 0.7 && b.rain > 0.95);
+        assert!(b.fog_density > 3.0e-4);
+        // clouds moved with the wind
+        assert!(b.cloud_off[0].hypot(b.cloud_off[1]) > 1000.0);
+        // and drying out is slower than wetting
+        for _ in 0..600 {
+            b.update(WeatherType::Clear, 0.1);
+        }
+        assert!(b.wet > 0.6 && b.wet < 0.85, "wet after 60 s of sun: {}", b.wet);
+        assert!(b.precip < 0.05);
     }
 }

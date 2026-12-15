@@ -13,6 +13,9 @@ struct Uniforms {
     cab_params: vec4<f32>,        // x = camera_sheltered (1 inside the cab glass line, 0 on the balcony / outside), y = glass-line radius, z = cab floor y, w = cab roof y
     flash_pos: vec4<f32>,         // handheld flashlight: xyz = source, w = intensity (0 = off)
     flash_dir: vec4<f32>,         // xyz = beam direction, w = cos(outer cone)
+    wx_kind: vec4<f32>,           // blended weather weights: rain, storm, snow, fog (eased on the CPU, sim::environment::WeatherBlend)
+    wx_cloud: vec4<f32>,          // cloud cover, stratiform share, storm darkening, precipitation intensity
+    wx_wind: vec4<f32>,           // xy = integrated cloud drift (m), zw = cloud-level wind (m/s)
 };
 
 @group(0) @binding(0)
@@ -147,9 +150,8 @@ fn compute_sky_base(dir: vec3<f32>, sun_dir: vec3<f32>, night: f32) -> vec3<f32>
     return mix(day_sky, night_sky, night) + night_sky * 0.35 * (1.0 - night);
 }
 
-// ---- Weather decode. The renderer only uploads fog density + wet factor (distinct per weather type), so the weather
-// kind is recovered from those. (density, wet): clear 1.8e-5/0, cloudy 1.4e-4/.1, shear 3.2e-4/.6, rain 3.8e-4/1,
-// snow 5.2e-4/.2, storm 5.8e-4/1, fog 1.25e-3/.35.
+// ---- Weather: continuous parameters eased on the CPU toward the sim's weather type, so a change of weather
+// builds / breaks up the clouds, thickens the fog and starts the rain over about a minute instead of popping.
 struct Wx {
     rain: f32,
     storm: f32,
@@ -162,30 +164,25 @@ struct Wx {
 }
 
 fn wx() -> Wx {
-    let d = u.fog_color_density.w;
-    let wet = u.env_params.w;
     var o: Wx;
-    let hi = step(0.85, wet);
-    o.storm = hi * step(4.8e-4, d);
-    o.rain = hi * (1.0 - o.storm);
-    o.snow = step(abs(wet - 0.2), 0.04) * step(3.5e-4, d);
-    o.fog = step(8.0e-4, d);
-    o.cover = 0.30;
-    o.strat = 0.0;
-    o.dark = 0.0;
-    if d > 1.0e-4 { o.cover = 0.64; o.strat = 0.35; o.dark = 0.10; }
-    if abs(wet - 0.6) < 0.05 { o.cover = 0.60; o.strat = 0.25; o.dark = 0.25; }
-    if o.rain > 0.5 { o.cover = 0.95; o.strat = 0.85; o.dark = 0.55; }
-    if o.snow > 0.5 { o.cover = 0.97; o.strat = 0.90; o.dark = 0.30; }
-    if o.storm > 0.5 { o.cover = 1.00; o.strat = 0.20; o.dark = 1.00; }
-    if o.fog > 0.5 { o.cover = 1.00; o.strat = 1.00; o.dark = 0.20; }
-    o.precip = o.rain * 0.78 + o.storm + o.snow * 0.85;
+    o.rain = u.wx_kind.x;
+    o.storm = u.wx_kind.y;
+    o.snow = u.wx_kind.z;
+    o.fog = u.wx_kind.w;
+    o.cover = u.wx_cloud.x;
+    o.strat = u.wx_cloud.y;
+    o.dark = u.wx_cloud.z;
+    o.precip = u.wx_cloud.w;
     return o;
 }
 
 fn wind_vel(w: Wx) -> vec2<f32> {
-    let spd = 7.0 + w.rain * 6.0 + w.storm * 16.0 + w.snow * 3.0 - w.fog * 5.0;
-    return vec2<f32>(0.93, 0.36) * spd;
+    return u.wx_wind.zw;
+}
+
+// Cloud-field drift: integrated on the CPU so a change of wind speed never makes the sky jump.
+fn cloud_drift() -> vec2<f32> {
+    return u.wx_wind.xy;
 }
 
 // Lightning: x = flash intensity (double-pulse flicker), y = bolt azimuth (radians), z = bolt strike amount
@@ -210,15 +207,16 @@ fn lightning_now() -> f32 {
     if w.storm < 0.5 {
         return 0.0;
     }
-    return lightning(u.env_params.x).x;
+    return lightning(u.env_params.x).x * smoothstep(0.5, 0.95, w.storm);
 }
 
 // ---- Cloud field shared by sky, reflections and ground cloud-shadows ----
 fn cloud_map(p: vec2<f32>, t: f32) -> f32 {
-    let w = wx();
-    let q = (p + wind_vel(w) * t) * 0.00032;
-    let wp = vec2<f32>(noise2d(q * 0.9), noise2d(q * 0.9 + vec2<f32>(7.1, 3.3))) * 0.9;
-    return fbm5(q * 1.7 + wp);
+    // drifts with the wind and slowly evolves: cells build, merge and decay over ~10 minutes
+    let q = (p + cloud_drift()) * 0.00032;
+    let ev = t * 0.0011;
+    let wp = vec2<f32>(noise2d(q * 0.9 + vec2<f32>(ev, 0.0)), noise2d(q * 0.9 + vec2<f32>(7.1, 3.3 - ev))) * 0.9;
+    return fbm5(q * 1.7 + wp + vec2<f32>(ev * 0.4, -ev * 0.25));
 }
 
 fn cloud_thr(cover: f32) -> f32 {
@@ -226,16 +224,13 @@ fn cloud_thr(cover: f32) -> f32 {
 }
 
 fn cloud_slab(w: Wx) -> vec2<f32> {
-    var base = mix(1700.0, 650.0, w.strat);
-    var thick = mix(1800.0, 700.0, w.strat);
-    if w.storm > 0.5 {
-        base = 950.0;
-        thick = 4200.0;
-    }
-    if w.fog > 0.5 {
-        base = 220.0;
-        thick = 520.0;
-    }
+    var base = mix(1500.0, 650.0, w.strat);
+    var thick = mix(1900.0, 700.0, w.strat);
+    // towering cumulonimbus / low fog-stratus blend in continuously
+    base = mix(base, 950.0, w.storm);
+    thick = mix(thick, 4200.0, w.storm);
+    base = mix(base, 220.0, w.fog);
+    thick = mix(thick, 520.0, w.fog);
     return vec2<f32>(base, thick);
 }
 
@@ -270,8 +265,15 @@ fn cloud_density(p: vec3<f32>, t: f32, w: Wx, slab: vec2<f32>, detail: bool) -> 
         return 0.0;
     }
     let thr = cloud_thr(w.cover);
-    let m = cloud_map(p.xz, t);
-    let cov = smoothstep(thr - 0.02, thr + 0.07, m);
+    // Height-varying horizontal displacement (moving with the cloud): every altitude slice gets its own outline, so
+    // towers lean, bulge and tuck in instead of being a 2D shape pushed straight up with vertical combed sides.
+    let drift = cloud_drift();
+    let hp = vec3<f32>(p.x + drift.x, p.y + t * 0.6, p.z + drift.y) * vec3<f32>(0.0019, 0.0032, 0.0019);
+    let dw = vec2<f32>(noise3d(hp), noise3d(hp + vec3<f32>(11.3, 4.7, 8.1))) - 0.5;
+    let dw2 = vec2<f32>(noise3d(hp * 2.7 + 3.3), noise3d(hp * 2.7 + vec3<f32>(5.9, 1.1, 7.4))) - 0.5;
+    let reach = mix(110.0, 380.0, smoothstep(0.0, 0.75, h)) * (1.0 - 0.65 * w.strat);
+    let m = cloud_map(p.xz + dw * reach + dw2 * reach * 0.35, t);
+    let cov = smoothstep(thr - 0.03, thr + 0.10, m);
     if cov <= 0.002 {
         return 0.0;
     }
@@ -288,7 +290,7 @@ fn cloud_density(p: vec3<f32>, t: f32, w: Wx, slab: vec2<f32>, detail: bool) -> 
     if !detail {
         return d * 0.9;
     }
-    let wv = wind_vel(w) * t;
+    let wv = cloud_drift();
     let q = vec3<f32>(p.x + wv.x, p.y * 1.35 + t * 1.2, p.z + wv.y);
     // domain warp so puffs are not axis-aligned
     let wq = q + (vec3<f32>(noise3d(q * 0.0031), noise3d(q * 0.0031 + 5.2), noise3d(q * 0.0031 + 9.7)) - 0.5) * 140.0;
@@ -298,10 +300,13 @@ fn cloud_density(p: vec3<f32>, t: f32, w: Wx, slab: vec2<f32>, detail: bool) -> 
     let b4 = noise3d(wq * 0.07 + vec3<f32>(1.3, 9.2, 5.5));
     let billow = b1 * 0.42 + b2 * 0.30 + b3 * 0.20 + b4 * 0.08;
     // erosion: strongest on the upper / outer shell, gentle in the core and in stratus
-    let er = mix(0.34, 0.86, smoothstep(0.05, 0.85, h / max(topv, 0.2))) * mix(1.0, 0.40, w.strat) * (1.0 - 0.45 * smoothstep(thr + 0.05, thr + 0.35, m));
+    // erosion: strongest on the upper / outer shell and at the cell rim (wispy edges), gentle in the core and in stratus
+    let rim = 1.0 - smoothstep(thr, thr + 0.14, m);
+    let er = (mix(0.34, 0.86, smoothstep(0.05, 0.85, h / max(topv, 0.2))) + rim * 0.30) * mix(1.0, 0.40, w.strat) * (1.0 - 0.45 * smoothstep(thr + 0.05, thr + 0.35, m));
     let thr_d = (1.0 - billow) * er;
     d = clamp((d - thr_d) / max(1.0 - thr_d, 0.05), 0.0, 1.0);
-    return pow(d, 0.7);
+    // steep ramp at the surface: a thin soft skin, then solid cloud
+    return pow(d, mix(0.55, 0.75, w.strat));
 }
 
 fn hg_phase(mu: f32, g: f32) -> f32 {
@@ -346,19 +351,54 @@ fn cloud_march(ro: vec3<f32>, rd: vec3<f32>, sun: vec3<f32>, t: f32, steps: i32,
     let amb_day = mix(vec3<f32>(0.52, 0.68, 1.00), vec3<f32>(0.68, 0.73, 0.82), w.cover * w.strat) * mix(1.0, 0.34, w.dark);
     let amb = mix(amb_day * smoothstep(-0.12, 0.20, sun.y) * 1.05 + vec3<f32>(0.9, 0.5, 0.35) * tw * 0.12, vec3<f32>(0.022, 0.034, 0.078), night);
     let lit = lightning(t);
-    let fl = lit.x * step(0.5, w.storm);
-    let sigma = 0.0075 * (1.0 + 0.7 * w.dark) * (1.0 - 0.40 * w.strat);
+    let fl = lit.x * smoothstep(0.5, 0.95, w.storm);
+    // denser cumulus so the billowed surface reads crisp (cauliflower edges) rather than as soft haze
+    let sigma = 0.0115 * (1.0 + 0.5 * w.dark) * (1.0 - 0.50 * w.strat);
     var col = vec3<f32>(0.0);
     var trans = 1.0;
     var first = -1.0;
-    for (var i = 0; i < steps; i = i + 1) {
-        // quadratic step distribution: fine sampling near the viewer (billow detail), coarse toward the far end
-        let u_a = (f32(i) + jitter) / f32(steps);
-        let ts = t0 + span * u_a * u_a;
-        let dt = span * 2.0 * u_a / f32(steps);
+    // Detailed (sky) march: adaptive. Through clear air it strides 3 fine steps at a time on the cheap shell density;
+    // on a hit it backs up and samples finely (step grows with distance, ~16 m close up to ~170 m far away) until it
+    // has been in clear air again for a while. Fine sampling at the cloud surface is what removes the sliced /
+    // combed look of the old fixed-count march. Reflections keep the cheap quadratic distribution.
+    var tcur = t0;
+    var coarse = detail;
+    var empty = 0;
+    let max_i = select(steps, steps * 3, detail);
+    for (var i = 0; i < max_i; i = i + 1) {
+        var ts = 0.0;
+        var dt = 0.0;
+        if detail {
+            let fine = clamp(tcur * 0.0075, 16.0, 170.0);
+            if coarse {
+                let tc = tcur + fine * 3.0 * jitter;
+                if tc > t1 { break; }
+                if cloud_density(ro + rd * tc, t, w, slab, false) > 0.002 {
+                    coarse = false;
+                    empty = 0;
+                    tcur = max(t0, tc - fine * 3.0);
+                } else {
+                    tcur += fine * 3.0;
+                }
+                continue;
+            }
+            ts = tcur + fine * jitter;
+            dt = fine;
+            tcur += fine;
+            if ts > t1 { break; }
+        } else {
+            let u_a = (f32(i) + jitter) / f32(steps);
+            ts = t0 + span * u_a * u_a;
+            dt = span * 2.0 * u_a / f32(steps);
+        }
         let p = ro + rd * ts;
         let d = cloud_density(p, t, w, slab, detail);
+        if d <= 0.004 {
+            empty += 1;
+            if empty > 6 { coarse = detail; }
+        }
         if d > 0.004 {
+            empty = 0;
             if first < 0.0 { first = ts; }
             let h = clamp((p.y - slab.x) / slab.y, 0.0, 1.0);
             // optical depth toward the sun: four samples out to ~700 m so billows shade each other
@@ -406,7 +446,9 @@ fn cloud_march(ro: vec3<f32>, rd: vec3<f32>, sun: vec3<f32>, t: f32, steps: i32,
     if first < 0.0 {
         return vec4<f32>(0.0);
     }
-    return vec4<f32>(col, 1.0 - trans);
+    // far decks thin out gradually toward the 70 km cut-off instead of ending on a hard line
+    let far_fade = 1.0 - smoothstep(22000.0, 68000.0, t0);
+    return vec4<f32>(col, 1.0 - trans) * far_fade;
 }
 
 fn cloud_shadow_at(wp: vec3<f32>) -> f32 {
@@ -706,7 +748,7 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     let twilight = clamp(1.0 - abs(sun_dir.y) * 3.0, 0.0, 1.0);
     let w = wx();
     let t = u.env_params.x;
-    let fl = select(0.0, lightning(t).x, w.storm > 0.5);
+    let fl = lightning(t).x * smoothstep(0.5, 0.95, w.storm);
 
     var sky = compute_sky_base(dir, sun_dir, night);
 
@@ -775,8 +817,10 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     // Layered volumetric-looking clouds: ray-marched slab (cumulus / stratus / cumulonimbus by weather), lit by the sun
     // with self-shadowing, powder darkening and silver lining; drifts with the wind. Sun and stars sit behind it.
     if dir.y > 0.003 {
-        let jit = interleaved_gradient(in.clip_pos.xy);
-        let cl = cloud_march(vec3<f32>(u.cam_pos.x, max(u.cam_pos.y, 0.0), u.cam_pos.z), dir, sun_dir, t, i32(mix(64.0, 30.0, smoothstep(0.05, 0.4, dir.y))), jit, true);
+        // white-noise start offset: fine-grained grain instead of the structured stripes interleaved-gradient
+        // noise leaves without a temporal resolve
+        let jit = fract(sin(dot(in.clip_pos.xy, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+        let cl = cloud_march(vec3<f32>(u.cam_pos.x, max(u.cam_pos.y, 0.0), u.cam_pos.z), dir, sun_dir, t, 72, jit, true);
         var ccol = cl.rgb;
         var ca2 = cl.a;
         // aerial perspective: distant cloud decks sink into the horizon haze

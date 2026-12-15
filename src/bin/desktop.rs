@@ -106,11 +106,16 @@ impl DesktopApp {
         if smoke_test || (std::env::args().any(|a| a == "--shoot") && std::env::var("DFL_LANDING").is_err()) {
             let hour = std::env::var("DFL_HOUR").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(17.25);
             let icao = std::env::var("DFL_ICAO").unwrap_or_else(|_| "KSFO".to_string());
-            let weather = std::env::var("DFL_WEATHER").ok().and_then(|w| {
+            let parse_wx = |w: String| {
                 use das_fluglotsen::state::story::WeatherType as W;
                 match w.as_str() { "clear" => Some(W::Clear), "cloudy" => Some(W::Cloudy), "rain" => Some(W::Rain), "fog" => Some(W::Fog), "snow" => Some(W::Snow), "storm" => Some(W::Thunderstorm), "shear" => Some(W::WindShear), _ => None }
-            });
+            };
+            let weather = std::env::var("DFL_WEATHER").ok().and_then(parse_wx);
             sim.start_freeform(&icao, Some(hour), weather);
+            // DFL_WX_TO=<weather>: switch right after the start so the blended transition can be inspected (with DFL_FF)
+            if let Some(w) = std::env::var("DFL_WX_TO").ok().and_then(parse_wx) {
+                sim.state.weather = w;
+            }
         }
         let mut ui_state = DesktopUiState::default();
         if let Ok(g) = std::env::var("DFL_GLOBE") {

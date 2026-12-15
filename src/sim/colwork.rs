@@ -19,6 +19,8 @@ pub enum ColTask {
     Balcony,
     /// Supervisor only: stand behind a controller and watch the scope.
     Rounds,
+    /// Two colleagues meet on the open floor in front of the core and talk (hand-over, traffic gossip).
+    Chat,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,7 +97,8 @@ pub fn spot(task: ColTask, who: usize, variant: u32, r: f32) -> Spot {
             Spot { pos: [d[0] * br, d[1] * br], yaw: 196.0, pose: ColPose::Clip, seated: false }
         }
         ColTask::Rack => {
-            let a = if variant % 2 == 0 { 152.0 } else { 172.0 };
+            // south-west racks only: the ones at 152/172 deg sit behind the elevator core, out of sight
+            let a = [218.0, 242.0, 152.0][(variant % 3) as usize];
             let d = dir(a);
             let rr = r * 0.86 - 0.98;
             Spot { pos: [d[0] * rr, d[1] * rr], yaw: a, pose: ColPose::Rack, seated: false }
@@ -111,6 +114,12 @@ pub fn spot(task: ColTask, who: usize, variant: u32, r: f32) -> Spot {
             let d = dir(a);
             let rr = balcony_outer_r(r) - 0.75;
             Spot { pos: [d[0] * rr, d[1] * rr], yaw: a, pose: ColPose::Rail, seated: false }
+        }
+        ColTask::Chat => {
+            // two stations facing each other across a ~1.5 m gap on the open floor between consoles and core
+            let side = if who % 2 == 0 { -1.0 } else { 1.0 };
+            let z = 2.1 * s.max(0.8);
+            Spot { pos: [side * 0.75, z], yaw: if side < 0.0 { 90.0 } else { 270.0 }, pose: ColPose::Gesture, seated: false }
         }
         ColTask::Rounds => {
             let th = bay_deg(variant as usize % 2);
@@ -280,9 +289,9 @@ fn heading_of(dx: f32, dz: f32) -> f32 {
 fn pick_task(i: usize, c: &mut Colleague) -> ColTask {
     let u = lcg(&mut c.rng);
     let table: &[(ColTask, f32)] = match i {
-        0 => &[(ColTask::Printer, 0.30), (ColTask::Coffee, 0.25), (ColTask::Window, 0.20), (ColTask::Rack, 0.15), (ColTask::Balcony, 0.10)],
-        1 => &[(ColTask::Coffee, 0.30), (ColTask::Window, 0.25), (ColTask::Balcony, 0.25), (ColTask::Printer, 0.20)],
-        _ => &[(ColTask::Rounds, 0.40), (ColTask::Rack, 0.20), (ColTask::Balcony, 0.15), (ColTask::Coffee, 0.15), (ColTask::Printer, 0.10)],
+        0 => &[(ColTask::Printer, 0.22), (ColTask::Coffee, 0.20), (ColTask::Window, 0.16), (ColTask::Chat, 0.20), (ColTask::Rack, 0.12), (ColTask::Balcony, 0.10)],
+        1 => &[(ColTask::Coffee, 0.24), (ColTask::Window, 0.20), (ColTask::Balcony, 0.20), (ColTask::Chat, 0.20), (ColTask::Printer, 0.16)],
+        _ => &[(ColTask::Rounds, 0.30), (ColTask::Chat, 0.22), (ColTask::Rack, 0.16), (ColTask::Balcony, 0.12), (ColTask::Coffee, 0.12), (ColTask::Printer, 0.08)],
     };
     let mut acc = 0.0;
     for (t, w) in table {
@@ -297,7 +306,8 @@ fn pick_task(i: usize, c: &mut Colleague) -> ColTask {
 fn dwell_for(task: ColTask, c: &mut Colleague) -> f32 {
     let u = lcg(&mut c.rng);
     match task {
-        ColTask::Console => 28.0 + 32.0 * u,
+        ColTask::Console => 9.0 + 14.0 * u,
+        ColTask::Chat => 14.0 + 10.0 * u,
         ColTask::Coffee => 14.0 + 6.0 * u,
         ColTask::Printer => 9.0 + 5.0 * u,
         ColTask::Rack => 11.0 + 6.0 * u,
@@ -333,6 +343,11 @@ fn begin_task(c: &mut Colleague, i: usize, task: ColTask, r: f32) {
     c.task_left_s = dwell_for(task, c);
 }
 
+/// Like `begin_task(Chat)` but with an explicit station parity (the partner takes the opposite side).
+fn begin_chat(c: &mut Colleague, who: usize, r: f32) {
+    begin_task(c, who, ColTask::Chat, r);
+}
+
 pub fn init_colleague(c: &mut Colleague, i: usize, r: f32) {
     let sp = spot(ColTask::Console, i, 0, r);
     c.local_pos = [sp.pos[0], 0.0, sp.pos[1]];
@@ -348,7 +363,7 @@ pub fn init_colleague(c: &mut Colleague, i: usize, r: f32) {
     c.sit_k = 1.0;
     c.path.clear();
     c.rng = 0x9e37_79b9u32.wrapping_mul(i as u32 + 3);
-    c.task_left_s = 8.0 + 14.0 * lcg(&mut c.rng) + 10.0 * i as f32;
+    c.task_left_s = 3.0 + 6.0 * lcg(&mut c.rng) + 5.0 * i as f32;
 }
 
 /// Advance all colleagues by `dt` seconds.
@@ -356,7 +371,11 @@ pub fn update(tw: &mut TowerSim, dt: f32) {
     let r = tw.cab_r;
     let player = [tw.player_local_pos[0], tw.player_local_pos[2]];
     let others: Vec<[f32; 2]> = tw.colleagues.iter().map(|c| [c.local_pos[0], c.local_pos[2]]).collect();
+    let mut chat_req: Option<(usize, f32)> = None;
     for i in 0..tw.colleagues.len() {
+        if let Some((from, dwell)) = chat_req.take() {
+            pull_partner(tw, from, dwell, r);
+        }
         let c = &mut tw.colleagues[i];
         c.anim_phase += dt;
         c.pose_t += dt;
@@ -440,11 +459,28 @@ pub fn update(tw: &mut TowerSim, dt: f32) {
             if c.task == ColTask::Console {
                 let t = pick_task(i, c);
                 begin_task(c, i, t, r);
+                if t == ColTask::Chat {
+                    chat_req = Some((i, c.task_left_s));
+                }
             } else {
                 begin_task(c, i, ColTask::Console, r);
                 c.task_left_s = dwell_for(ColTask::Console, c);
             }
         }
+    }
+    if let Some((from, dwell)) = chat_req.take() {
+        pull_partner(tw, from, dwell, r);
+    }
+}
+
+/// Pull a seated colleague over to talk to the one (`from`) who just got up for a chat.
+fn pull_partner(tw: &mut TowerSim, from: usize, dwell: f32, r: f32) {
+    let n = tw.colleagues.len();
+    let pj = (0..n).filter(|&j| j != from && tw.colleagues[j].task == ColTask::Console && tw.colleagues[j].arrived).min_by_key(|&j| (j + n - from) % n);
+    if let Some(j) = pj {
+        // opposite station parity so the two face each other
+        begin_chat(&mut tw.colleagues[j], if from % 2 == 0 { 1 } else { 0 }, r);
+        tw.colleagues[j].task_left_s = dwell;
     }
 }
 
@@ -476,6 +512,21 @@ mod tests {
         for i in 0..tw.colleagues.len() {
             assert!(seen[i].len() >= 3, "colleague {i} only did {:?}", seen[i]);
             assert!(walked[i] > 30.0, "colleague {i} barely moved ({} m)", walked[i]);
+        }
+    }
+
+    #[test]
+    fn task_spots_are_standable() {
+        for r in [9.0_f32, 11.0] {
+            for t in [ColTask::Coffee, ColTask::Printer, ColTask::Rack, ColTask::Window, ColTask::Balcony, ColTask::Rounds, ColTask::Chat] {
+                for who in 0..3 {
+                    for v in 0..6 {
+                        let sp = spot(t, who, v, r);
+                        let g = nearest_ok(r, sp.pos);
+                        assert!((g[0] - sp.pos[0]).hypot(g[1] - sp.pos[1]) < 0.6, "{t:?} who {who} v {v} r {r}: spot {:?} is {:?} from free floor", sp.pos, g);
+                    }
+                }
+            }
         }
     }
 

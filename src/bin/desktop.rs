@@ -443,7 +443,7 @@ impl DesktopApp {
                     println!("CCTV_AUTO {} after {:.0}s, {} aircraft", mode, t, self.sim.aircraft.len());
                 }
                 // DFL_LOC=terminal|apron|buggy|buggy_out|elevator|cab puts the world player there (flashlight + radio in hand)
-                if let Ok(loc) = std::env::var("DFL_LOC") { self.sim.debug_place_player(&loc); for b in &self.sim.player.buggies { println!("BUGGY {} pos {:?} hdg {}", b.id, b.pos, b.heading_deg); } if std::env::var("DFL_FLASH").map(|v| v == "0").unwrap_or(false) { self.sim.player.flash_on = false; } }
+                if let Ok(loc) = std::env::var("DFL_LOC") { self.sim.debug_place_player(&loc); println!("PLAYER {:?} yaw {}", self.sim.player.pos, self.sim.player.yaw_deg); for b in &self.sim.player.buggies { println!("BUGGY {} pos {:?} hdg {}", b.id, b.pos, b.heading_deg); } if std::env::var("DFL_FLASH").map(|v| v == "0").unwrap_or(false) { self.sim.player.flash_on = false; } }
                 // DFL_CABPOS="x,z" places the player at cab-local metres (screenshot/debug aid)
                 if let Ok(v) = std::env::var("DFL_CABPOS") { let p: Vec<f32> = v.split(',').filter_map(|t| t.trim().parse().ok()).collect(); if p.len() == 2 { self.sim.tower.player_local_pos[0] = p[0]; self.sim.tower.player_local_pos[2] = p[1]; } }
                 if let Ok(v) = std::env::var("DFL_YAW") { if let Ok(y) = v.parse::<f32>() { self.sim.tower.yaw_deg = y; self.sim.player.yaw_deg = y; } }

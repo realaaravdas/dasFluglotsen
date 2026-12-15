@@ -2263,6 +2263,45 @@ mod tests {
     }
 
     #[test]
+    fn terminal_doors_and_entry_points_are_not_blocked() {
+        let ap = ksfo();
+        let wk = walk::walk_for(ap);
+        let map = crate::render::scene::walkmap::terminal_walk_map(ap);
+        let mut bad = Vec::new();
+        for d in &map.doors {
+            // a body must fit through the opening itself and stand just inside / outside it
+            for k in [-0.6f32, 0.0, 0.6] {
+                let p = [d.pos[0] + d.dir[0] * k, d.pos[1] + d.dir[1] * k];
+                let c = wk.clearance(p, BODY_R, d.floor_y, BODY_H);
+                if c < -0.02 {
+                    // who is in the way?
+                    let who = map.boxes.iter().filter(|b| (b.c[0] - p[0]).abs() < 12.0 && (b.c[1] - p[1]).abs() < 12.0).map(|b| {
+                        let (s, c) = b.yaw_deg.to_radians().sin_cos();
+                        (Shape::Obb { c: b.c, rt: [c, s], fw: [s, -c], half: b.half }.sdf(p).0, b.kind, b.c, b.half)
+                    }).min_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+                    let wl = map.walls.iter().filter(|w| w.y0 < d.floor_y + BODY_H && w.y1 > d.floor_y + 0.3).map(|w| {
+                        let q = walk::closest_on_seg(w.a, w.b, p);
+                        ((p[0] - q[0]).hypot(p[1] - q[1]) - w.thickness * 0.5 - BODY_R, w.a, w.b)
+                    }).min_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+                    bad.push(format!("door {} at {:?} dir {:?} blocked {:.2} m at offset {k}; nearest box {:?}; wall {:?}", d.kind, d.pos, d.dir, c, who, wl));
+                    break;
+                }
+            }
+        }
+        for e in &map.entry_points {
+            let c = wk.clearance([e.pos[0], e.pos[2]], BODY_R, e.pos[1], BODY_H);
+            if c < -0.02 {
+                bad.push(format!("entry {} at {:?} blocked {:.2} m", e.name, e.pos, c));
+            }
+        }
+        println!("{} blocked of {} doors + {} entries", bad.len(), map.doors.len(), map.entry_points.len());
+        for b in bad.iter().take(60) {
+            println!("{b}");
+        }
+        assert!(bad.is_empty(), "{} blocked doorways", bad.len());
+    }
+
+    #[test]
     fn the_ground_exit_of_the_tower_is_open_ground_you_can_walk_away_from() {
         let ap = ksfo();
         let (_, spot) = walk::tower_ground_door(&ap.towers[0]);

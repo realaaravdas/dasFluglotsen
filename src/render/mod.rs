@@ -1370,6 +1370,8 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                 Some(v) if v.len() >= 6 => ([v[0], v[1], v[2]], [v[3], v[4], v[5]]),
                 _ => (cam_pos, look_at),
             };
+            #[cfg(not(target_arch = "wasm32"))]
+            let fov_deg = std::env::var("DFL_FOV").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(fov_deg);
             let aspect = (self.config.width as f32 / self.config.height.max(1) as f32).max(0.1);
             let proj = Mat4::perspective_rh(fov_deg.to_radians(), aspect, 0.25, 18000.0);
             let fwd = (Vec3::from(look_at) - Vec3::from(cam_pos)).normalize_or_zero();

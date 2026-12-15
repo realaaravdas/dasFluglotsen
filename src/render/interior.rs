@@ -1563,6 +1563,18 @@ fn pingpong(w: f32) -> (f32, f32) {
     }
 }
 
+/// Like `pingpong`, but the walker pauses for a beat at either end of the route (checking a phone, looking for a
+/// gate sign) before turning round.  Returns (position -1..1, direction, moving).
+fn pingpong_pause(w: f32, pause: f32) -> (f32, f32, bool) {
+    let w = (w % 1.0 + 1.0) % 1.0;
+    let (leg, dir) = if w < 0.5 { (w * 2.0, 1.0) } else { ((w - 0.5) * 2.0, -1.0) };
+    let k = pause.clamp(0.0, 0.4);
+    let u = ((leg - k) / (1.0 - 2.0 * k)).clamp(0.0, 1.0);
+    let moving = leg > k && leg < 1.0 - k;
+    let x = if dir > 0.0 { -1.0 + 2.0 * u } else { 1.0 - 2.0 * u };
+    (x, dir, moving)
+}
+
 fn concourse(b: &mut SceneBatches, world: &World, cam: Vec3, night: f32, lit: f32, t: f32, left: &mut i32) {
     if cam.y < 1.5 || cam.y > CON_TOP + 6.0 {
         return;
@@ -2005,13 +2017,15 @@ fn prop_draw(e: &mut E, p: &Prop, st: &Style, tier: u8) {
                 return;
             }
             let sp = 0.7 + h01(sd + 3) * 0.5;
-            let (x, dir) = pingpong(e.t * sp * 0.06 + h01(sd + 1));
+            // long route (+-8 m) with a pause at each end, so people clearly come and go
+            let (x, dir, moving) = pingpong_pause(e.t * sp * 0.03 + h01(sd + 1), 0.12);
             let face = if dir > 0.0 { std::f32::consts::FRAC_PI_2 } else { -std::f32::consts::FRAC_PI_2 };
-            let wx = x * 6.5;
-            e.pax(wx, 0.0, 0.0, face, PaxPose::Walk, sd + 7, e.t * 6.0 * sp + h01(sd) * 6.0);
+            let wx = x * 8.0;
+            let pose = if moving { PaxPose::Walk } else if h01(sd + 13) < 0.5 { PaxPose::Phone } else { PaxPose::Stand };
+            e.pax(wx, 0.0, 0.0, face, pose, sd + 7, e.t * 6.0 * sp + h01(sd) * 6.0);
             e.case(wx - dir * 0.5, 0.25, 0.0, sd + 9);
             if h01(sd + 11) < 0.5 {
-                e.pax(wx - dir * 1.1, 0.0, -0.5, face, PaxPose::Walk, sd + 12, e.t * 6.0 * sp + 2.0);
+                e.pax(wx - dir * 1.1, 0.0, -0.5, face, if moving { PaxPose::Walk } else { PaxPose::Stand }, sd + 12, e.t * 6.0 * sp + 2.0);
             }
         }
         K_TALK => {

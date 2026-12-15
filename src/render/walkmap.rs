@@ -381,9 +381,19 @@ fn build(ap: &AirportDef) -> TerminalWalkMap {
         let car = at(0.0, 0.0);
         m.entry_points.push(EntryPoint { name: "tower_elevator_car".into(), pos: [car[0], y0, car[1]], heading_deg: yaw, room: ti as u32 });
     }
+    carve_doorways(&mut m);
     // never spawn inside furniture: nudge each entry point to the nearest free spot of its room
     let boxes = m.boxes.clone();
+    let walls = m.walls.clone();
     let blocked = |q: [f32; 2], y: f32| -> bool {
+        if walls.iter().any(|w| {
+            w.y0 < y + 1.0 && w.y1 > y + 0.1 && {
+                let c = crate::sim::walk::closest_on_seg(w.a, w.b, q);
+                (q[0] - c[0]).hypot(q[1] - c[1]) < 0.45 + w.thickness * 0.5
+            }
+        }) {
+            return true;
+        }
         boxes.iter().any(|b| {
             if !(b.y0 < y + 1.0 && b.y1 > y + 0.1) {
                 return false;
@@ -514,5 +524,79 @@ impl TerminalWalkMap {
     /// entry points whose name starts with `prefix`
     pub fn entries_with<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = &'a EntryPoint> + 'a {
         self.entry_points.iter().filter(move |e| e.name.starts_with(prefix))
+    }
+}
+
+/// Bays that meet at a corner overlap, so a neighbour's furniture or wall can end up right in a doorway.  Keep every
+/// doorway passable: furniture overlapping the threshold zone is dropped and walls crossing the opening are cut out.
+fn carve_doorways(m: &mut TerminalWalkMap) {
+    use crate::sim::walk::Shape;
+    let doors = m.doors.clone();
+    for d in &doors {
+        let across = [-d.dir[1], d.dir[0]];
+        let hw = d.width * 0.5 + 0.35;
+        // local coordinates of a point: (u across the opening, v along the walking direction)
+        let local = |p: [f32; 2]| -> (f32, f32) {
+            let (dx, dz) = (p[0] - d.pos[0], p[1] - d.pos[1]);
+            (dx * across[0] + dz * across[1], dx * d.dir[0] + dz * d.dir[1])
+        };
+        let world = |u: f32, v: f32| -> [f32; 2] { [d.pos[0] + across[0] * u + d.dir[0] * v, d.pos[1] + across[1] * u + d.dir[1] * v] };
+        // furniture in the threshold zone
+        m.boxes.retain(|b| {
+            if (b.c[0] - d.pos[0]).abs() > 12.0 || (b.c[1] - d.pos[1]).abs() > 12.0 || !(b.y0 < d.floor_y + 1.9 && b.y1 > d.floor_y + 0.3) {
+                return true;
+            }
+            let (s, c) = b.yaw_deg.to_radians().sin_cos();
+            let shape = Shape::Obb { c: b.c, rt: [c, s], fw: [s, -c], half: b.half };
+            let mut u = -hw;
+            while u <= hw {
+                let mut v = -1.0;
+                while v <= 1.0 {
+                    if shape.sdf(world(u, v)).0 < 0.0 {
+                        return false;
+                    }
+                    v += 0.25;
+                }
+                u += 0.25;
+            }
+            true
+        });
+        // walls crossing the opening (the door's own wall stubs end at +-width/2, so they are not touched)
+        let ap = d.width * 0.5 - 0.04;
+        let mut out: Vec<WalkWall> = Vec::with_capacity(m.walls.len());
+        for w in m.walls.drain(..) {
+            let (a, b) = (local(w.a), local(w.b));
+            // clip the segment against |u| < ap, |v| < 1.0 (Liang-Barsky)
+            let (mut t0, mut t1) = (0.0f32, 1.0f32);
+            let mut hit = true;
+            for (p, q) in [(-(b.0 - a.0), a.0 + ap), (b.0 - a.0, ap - a.0), (-(b.1 - a.1), a.1 + 1.0), (b.1 - a.1, 1.0 - a.1)] {
+                if p.abs() < 1e-6 {
+                    if q < 0.0 {
+                        hit = false;
+                        break;
+                    }
+                } else {
+                    let r = q / p;
+                    if p < 0.0 {
+                        t0 = t0.max(r);
+                    } else {
+                        t1 = t1.min(r);
+                    }
+                }
+            }
+            if !hit || t0 >= t1 {
+                out.push(w);
+                continue;
+            }
+            let lerp = |t: f32| [w.a[0] + (w.b[0] - w.a[0]) * t, w.a[1] + (w.b[1] - w.a[1]) * t];
+            let len = (w.b[0] - w.a[0]).hypot(w.b[1] - w.a[1]);
+            if t0 * len > 0.05 {
+                out.push(WalkWall { a: w.a, b: lerp(t0), ..w.clone() });
+            }
+            if (1.0 - t1) * len > 0.05 {
+                out.push(WalkWall { a: lerp(t1), b: w.b, ..w.clone() });
+            }
+        }
+        m.walls = out;
     }
 }

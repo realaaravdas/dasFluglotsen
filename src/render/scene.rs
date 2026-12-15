@@ -984,9 +984,49 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
     airlights::push_airfield_lights(batches, sim, night, time_s);
     dress::push_ksfo_dressing(batches, ap, night, crate::render::crew::cam_pos());
     interior::push_ksfo_interiors(batches, ap, night, crate::render::crew::cam_pos(), time_s);
+    if std::env::var("DFL_COLLIDE").is_ok() && ap.icao == "KSFO" {
+        push_walkmap_debug(batches, ap, crate::render::crew::cam_pos());
+    }
 
     // 13. Weather particles (rain streaks, snow flakes, splashes, lightning) are rendered per pixel in shader.wgsl
     // with true depth layering, so no particle geometry is emitted here.
+}
+
+/// DFL_COLLIDE=1: draw the on-foot terminal collision map (boxes = magenta slabs on their top, walls = cyan slabs)
+/// within 70 m of the camera, to spot invisible blockers / missing collision.
+fn push_walkmap_debug(batches: &mut SceneBatches, ap: &AirportDef, cam: Vec3) {
+    let map = walkmap::terminal_walk_map(ap);
+    let near = |p: [f32; 2]| (p[0] - cam.x).abs() < 70.0 && (p[1] - cam.z).abs() < 70.0;
+    for b in &map.boxes {
+        if !near(b.c) {
+            continue;
+        }
+        let col = [1.0, 0.1, 0.9];
+        let h = (b.y1 - b.y0).max(0.05);
+        batches.push(
+            MeshKind::Box,
+            inst(make_transform(Vec3::new(b.c[0], b.y0 + h * 0.5, b.c[1]), b.yaw_deg, 0.0, 0.0, Vec3::new(b.half[0] * 2.0, h, b.half[1] * 2.0)), col, 1.0, col, 0.35, 0.3, 0.0, 0.0, true),
+            false,
+        );
+    }
+    for w in &map.walls {
+        if !near(w.a) && !near(w.b) {
+            continue;
+        }
+        let (dx, dz) = (w.b[0] - w.a[0], w.b[1] - w.a[1]);
+        let l = dx.hypot(dz);
+        if l < 0.05 {
+            continue;
+        }
+        let col = [0.1, 0.9, 1.0];
+        let h = (w.y1 - w.y0).max(0.05);
+        let yaw = dx.atan2(-dz).to_degrees();
+        batches.push(
+            MeshKind::Box,
+            inst(make_transform(Vec3::new((w.a[0] + w.b[0]) * 0.5, w.y0 + h * 0.5, (w.a[1] + w.b[1]) * 0.5), yaw, 0.0, 0.0, Vec3::new(w.thickness.max(0.06), h, l)), col, 1.0, col, 0.35, 0.3, 0.0, 0.0, true),
+            false,
+        );
+    }
 }
 
 fn push_terminal(batches: &mut SceneBatches, term: &crate::data::airports::TerminalDef, night: f32) {
@@ -3746,6 +3786,35 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
     }
 
     push_security_desk(batches, origin, r, time_s, night);
+
+    // DFL_COLLIDE=1: debug overlay of every cab-local cell the player cannot stand on (red) - ghost-collision hunting
+    {
+        use std::sync::OnceLock;
+        static ON: OnceLock<bool> = OnceLock::new();
+        if *ON.get_or_init(|| std::env::var("DFL_COLLIDE").is_ok()) {
+            let rr = crate::sim::tower::balcony_outer_r(r) + 0.5;
+            let n = (rr / 0.2) as i32;
+            for ix in -n..=n {
+                for iz in -n..=n {
+                    let (x, z) = (ix as f32 * 0.2, iz as f32 * 0.2);
+                    if x * x + z * z > rr * rr {
+                        continue;
+                    }
+                    let walk = crate::sim::tower::balcony_walkable(r, x, z);
+                    let blocked = walk && (x * x + z * z).sqrt() <= (r - 1.4).max(3.5) && crate::sim::tower::cab_blocked(r, x, z, &[]);
+                    if walk && !blocked {
+                        continue;
+                    }
+                    let col = if blocked { [1.0, 0.1, 0.1] } else { [0.1, 0.3, 1.0] };
+                    batches.push(
+                        MeshKind::Box,
+                        inst(make_transform(origin + Vec3::new(x, 0.06, z), 0.0, 0.0, 0.0, Vec3::new(0.17, 0.012, 0.17)), col, 1.0, col, 1.2, 0.3, 0.0, 0.0, true),
+                        false,
+                    );
+                }
+            }
+        }
+    }
 
     // --- task chairs (the centre one follows the seated player's swivel) ---
     let center_chair_yaw = if sim.tower.seated_in_chair { sim.tower.yaw_deg + sim.tower.chair_spin_deg } else { 0.0 };

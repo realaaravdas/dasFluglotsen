@@ -22,7 +22,7 @@ pub fn cab_obstacles(r: f32) -> Vec<[f32; 4]> {
     // equipment racks
     for a_deg in [152.0_f32, 172.0, 218.0, 242.0] {
         let a = a_deg.to_radians();
-        v.push([a.sin() * r * 0.86, -a.cos() * r * 0.86, 0.6, 0.6]);
+        v.push([a.sin() * r * 0.86, -a.cos() * r * 0.86, 0.5, 0.5]);
     }
     v
 }
@@ -90,7 +90,9 @@ pub fn cab_blocked(r: f32, x: f32, z: f32, people: &[[f32; 2]]) -> bool {
     }
     // controller consoles hug the glass on the front arc
     let edge_r = (r * 0.84).max(4.4);
-    if z < 1.0 && (x * x + z * z).sqrt() > edge_r - 1.25 && !in_door_corridor(x, z) {
+    // (only where bays actually stand: bearings -98..+70 deg; the glass strip east of the last bay is open floor)
+    let bearing = x.atan2(-z).to_degrees();
+    if z < 1.0 && (x * x + z * z).sqrt() > edge_r - 1.25 && (-98.0..70.0).contains(&bearing) && !in_door_corridor(x, z) {
         return true;
     }
     people.iter().any(|p| (x - p[0]).hypot(z - p[1]) < 0.55 + PR)

@@ -1535,11 +1535,18 @@ fn shade_pavement(wp: vec3<f32>, uv: vec2<f32>, dist: f32, kind: i32, base_in: v
     // ---- cracks, tar-sealed snakes, alligator cracking, patches ----
     var tar = 0.0;
     if dist < 700.0 {
-        let crk = crack_net(p, 10.5, 11.0, 0.022);
-        tar += crk.x * step(0.78, crk.y) * select(0.8, 0.0, conc);
+        // sealed cracks: sparse, thin and mostly linear (real airfield asphalt is largely intact) rather than a polygon mesh
+        let crk = crack_net(p, 19.0, 11.0, 0.013);
+        tar += crk.x * step(0.90, crk.y) * select(0.7, 0.0, conc);
         if dist < 160.0 {
-            let crk2 = crack_net(p, 3.1, 31.0, 0.011);
-            tar += crk2.x * step(0.80, crk2.y) * select(0.8, 0.25, conc);
+            let crk2 = crack_net(p, 4.4, 31.0, 0.007);
+            tar += crk2.x * step(0.93, crk2.y) * select(0.6, 0.2, conc);
+        }
+        // saw-cut transverse joints every 25 m on runways / taxiways, hot-poured sealant lines along the paving lanes
+        if !conc && kind <= 2 && dist < 400.0 {
+            let tj = (uv.y * Lm) / 25.0;
+            let tjd = min(fract(tj), 1.0 - fract(tj)) * 25.0;
+            tar += aaline(tjd, 0.012) * 0.55 * select(0.0, 1.0, uv.y > -50.0) * dfade(0.03);
         }
     }
     // fatigue ("alligator") cracking in worn zones
@@ -1598,8 +1605,8 @@ fn shade_pavement(wp: vec3<f32>, uv: vec2<f32>, dist: f32, kind: i32, base_in: v
         rubber = tr * 0.22 * smoothstep(0.3, 0.7, vfbm(vec2<f32>(across * 1.3, uv.y * 16.0 * 0.12)));
         gloss_add += tr * 0.10;
     }
-    col *= 1.0 - rubber * 0.52;
-    gloss_add += rubber * 0.10;
+    col *= 1.0 - rubber * 0.40;
+    gloss_add += rubber * 0.02;
     wear_dark += rubber;
 
     // ---- oil / hydraulic fluid / fuel stains: blotches with dendritic edges and tiny drip dots (strongest on aprons) ----
@@ -1624,7 +1631,7 @@ fn shade_pavement(wp: vec3<f32>, uv: vec2<f32>, dist: f32, kind: i32, base_in: v
     wear_dark += oil_all * 0.5;
 
     // ---- final surface response ----
-    rough = clamp(rough - gloss_add + (g1 - 0.5) * 0.10 * f1 + (g3 - 0.5) * 0.10 * f3, 0.24, 0.95);
+    rough = clamp(rough - gloss_add * 0.6 + (g1 - 0.5) * 0.10 * f1 + (g3 - 0.5) * 0.10 * f3, 0.56, 0.95);
     // wet: darkening, patchy glossy film, and puddles pooling in dips and along slab joints
     let wdark = select(0.54, 0.68, conc);
     let film_n = vn(p * 0.55 + vec2<f32>(3.0, 3.0)) * 0.55 + vn(p * 3.1) * 0.25 + vn(p * 17.0) * 0.20;
@@ -2138,6 +2145,24 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         metal = clamp(metal * mp.a, 0.0, 1.0);
         let mk = 1.0 - smoothstep(120.0, 700.0, dist);
         n = perturb_normal_d(n, dp1, dp2, mdx, mdy, mp.xy * 2.0 - vec2<f32>(1.0), mk);
+    }
+
+    // Aircraft skin (pmode 64 painted skin with clearcoat, 65 bare/painted structure): airflow-aligned grime streaks, belly and
+    // wing-root soiling, ambient occlusion on the undersides, and a thin clear-coat lobe over the livery paint.
+    if pmode == 64 || pmode == 65 {
+        let upf = clamp(base_n.y * 0.5 + 0.5, 0.0, 1.0);
+        let op = in.obj_pos;
+        let fl = smoothstep(0.50, 0.82, noise3d(op * vec3<f32>(1.7, 1.9, 0.16) + vec3<f32>(3.0, 1.0, 7.0)));
+        let fl2 = noise3d(op * vec3<f32>(5.0, 5.0, 0.6) + vec3<f32>(9.0, 2.0, 4.0));
+        let belly = (1.0 - upf) * (1.0 - upf);
+        let wear = 0.5 * fl * (0.5 + 0.5 * fl2) + 0.42 * belly * (0.6 + 0.4 * fl2);
+        let grime = mix(vec3<f32>(1.0), vec3<f32>(0.62, 0.60, 0.56), clamp(wear, 0.0, 0.65));
+        albedo *= grime * (1.0 - 0.06 * fl2);
+        ao *= mix(0.86, 1.0, upf);
+        if pmode == 64 {
+            g_coat = vec2<f32>(0.62, 0.055);
+            rough = min(rough, 0.34);
+        }
     }
 
     // World-space procedural materials: weathered pavement (pmode 1), land-cover terrain (pmode 2), ocean (pmode 4)

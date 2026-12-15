@@ -206,7 +206,7 @@ pub fn update(sim: &Simulation, time_s: f32) {
             }
 
             // ---- tyre smoke: touchdown burst, then light smoke under heavy braking
-            let landing = ac.phase == FlightPhase::LandingRollout && ac.pos[1] < 1.5 && ac.speed_kts > 40.0;
+            let landing = ac.phase == FlightPhase::LandingRollout && ac.pos[1] < 0.15 && ac.speed_kts > 40.0;
             let forced_tire = mode == Some("tire") && ac.pos[1] < 1.5 && ac.speed_kts > 8.0;
             if landing || forced_tire {
                 let burst = if forced_tire { 1.0 } else { (ac.smoke_timer / 1.2).clamp(0.0, 1.0) };

@@ -1637,7 +1637,8 @@ impl Simulation {
                         }
                         if (ac.cleared_to_land || auto_mode) && fog_ok && !rwy_blocked {
                             ac.phase = FlightPhase::LandingRollout;
-                            ac.pos[1] = 0.0;
+                            // keep the last metre of height: the main wheels settle onto the runway in the rollout (touchdown, not a snap)
+                            ac.pos[1] = ac.pos[1].min(1.2);
                             ac.bank_deg = 0.0;
                             ac.smoke_timer = 2.4;
                         } else {
@@ -1659,15 +1660,23 @@ impl Simulation {
                     }
                 }
                 FlightPhase::LandingRollout => {
-                    ac.smoke_timer = (ac.smoke_timer - dt).max(0.0);
-                    ac.speed_kts = (ac.speed_kts - 34.0 * dt).max(24.0);
+                    // touchdown: sink onto the main wheels at ~1.1 m/s; the tyre-smoke timer only runs once the wheels are down
+                    ac.pos[1] = (ac.pos[1] - 1.1 * dt).max(0.0);
+                    let on_wheels = ac.pos[1] <= 0.02;
+                    if on_wheels {
+                        ac.smoke_timer = (ac.smoke_timer - dt).max(0.0);
+                    }
+                    // reverse thrust + spoilers + max braking down to 80 kt, then autobrake / idle reverse to taxi speed
+                    let decel = if !on_wheels { 2.0 } else if ac.speed_kts > 80.0 { 17.0 } else { 7.0 };
+                    ac.speed_kts = (ac.speed_kts - decel * dt).max(24.0);
                     let speed_mps = ac.speed_kts * 0.5144;
                     ac.heading_deg = lerp_angle_deg(ac.heading_deg, rw.heading_deg, dt * 4.0);
                     let rad = ac.heading_deg.to_radians();
                     ac.pos[0] += rad.sin() * speed_mps * dt;
                     ac.pos[2] -= rad.cos() * speed_mps * dt;
-                    ac.pos[1] = 0.0;
-                    ac.pitch_deg += (0.0 - ac.pitch_deg) * (dt * 2.2).min(1.0); // nose settles onto the nosewheel
+                    // nose stays up on the main wheels for ~2 s after touchdown, then derotates onto the nosewheel
+                    let pitch_tgt = if on_wheels && ac.smoke_timer > 1.0 { 3.5 } else if on_wheels { 0.0 } else { 4.5 };
+                    ac.pitch_deg += (pitch_tgt - ac.pitch_deg) * (dt * if pitch_tgt > 0.0 { 3.0 } else { 1.6 }).min(1.0);
 
                     if ac.speed_kts <= 28.0 || dist2d([ac.pos[0], ac.pos[2]], rw_b) < 280.0 {
                         let start_node = nearest_node_id(ap, [ac.pos[0], ac.pos[2]], None);
@@ -1891,11 +1900,15 @@ impl Simulation {
                 }
                 FlightPhase::TakeoffRoll => {
                     ac.heading_deg = lerp_angle_deg(ac.heading_deg, rw.heading_deg, dt * 4.5);
-                    ac.speed_kts += 24.0 * dt;
+                    // thrust-limited acceleration: brisk at first, easing off as the speed builds (~17 s to rotation speed)
+                    ac.speed_kts += (12.0 - ac.speed_kts * 0.045).max(3.0) * dt;
                     let speed_mps = ac.speed_kts * 0.5144;
                     let rad = ac.heading_deg.to_radians();
                     ac.pos[0] += rad.sin() * speed_mps * dt;
                     ac.pos[2] -= rad.cos() * speed_mps * dt;
+                    // rotation: nose comes up over the last 25 kt before lift-off
+                    let rot_tgt = ((ac.speed_kts - 120.0) / 25.0).clamp(0.0, 1.0) * 12.0;
+                    ac.pitch_deg += (rot_tgt - ac.pitch_deg) * (dt * 2.5).min(1.0);
                     if ac.speed_kts >= 145.0 {
                         ac.phase = FlightPhase::Climbout;
                         ac.gear_down = false;
@@ -1909,7 +1922,9 @@ impl Simulation {
                     let rad = ac.heading_deg.to_radians();
                     ac.pos[0] += rad.sin() * speed_mps * dt;
                     ac.pos[2] -= rad.cos() * speed_mps * dt;
-                    ac.pos[1] += 26.0 * dt;
+                    // climb rate builds from 6 m/s at lift-off to 26 m/s as the aircraft cleans up
+                    ac.pos[1] += (6.0 + ac.pos[1] * 0.9).min(26.0) * dt;
+                    ac.pitch_deg += (12.0 - ac.pitch_deg) * (dt * 1.5).min(1.0);
                     if ac.pos[1] > 1400.0 || dist2d([ac.pos[0], ac.pos[2]], [0.0, 0.0]) > 8500.0 {
                         ac.phase = FlightPhase::Departed;
                     }

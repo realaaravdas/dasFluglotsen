@@ -5183,6 +5183,7 @@ pub(crate) fn push_model(batches: &mut SceneBatches, name: &str, xf: Mat4, liver
     let Some(md) = crate::render::models::get(name) else { return false };
     // distance LOD: far parts switch to a clustered copy of the mesh, sub-pixel surface detail is dropped
     let cam_d = (xf.w_axis.truncate() - crate::render::crew::cam_pos()).length();
+    let is_airliner = (Vec3::from(md.meta.nose) - Vec3::from(md.meta.tail)).length() > 14.0;
     for part in &md.parts {
         let mut pxf = xf;
         if let Some(a) = &part.anim {
@@ -5257,11 +5258,21 @@ pub(crate) fn push_model(batches: &mut SceneBatches, name: &str, xf: Mat4, liver
             crate::render::models::count_skipped(part.tris);
             continue;
         }
+        // airliner skin shading (shader pmode 64 painted / 65 structure): only on aircraft-sized models
+        let skin_mode = if is_airliner && !clear {
+            match part.slot.as_str() {
+                "livery_body" | "livery_tail" | "livery_trim" | "radome" => 64.0,
+                "wing" | "belly" | "nacelle" => 65.0,
+                _ => 0.0,
+            }
+        } else {
+            0.0
+        };
         let item = InstanceRaw {
             model: xf.to_cols_array_2d(),
             base_color_alpha: [base[0], base[1], base[2], if clear { 0.22 } else { 1.0 }],
             emissive_rgb_str: [emissive[0], emissive[1], emissive[2], estr],
-            material_params: [rough, metal, 0.0, 0.0],
+            material_params: [rough, metal, skin_mode, 0.0],
             tex_params: part.tex_params(layer, blend),
         };
         match &part.lod {

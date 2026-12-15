@@ -689,7 +689,43 @@ def build_core():
     # side-face status boards (screen quads drawn by the renderer at x = +-1.95, z = 5.4, y = 1.95)
     for sg in (-1, 1):
         obox(m, "bezel", (sg * (CORE_W / 2 + 0.02), 1.95, 5.4), (0.04, 0.62, 0.96))
-    # stair-core hatch to the roof ladder (round access hatch) on the side block
+    # ---- architectural detail: cornice, bullnose corner guards, shadow-gap panel seams, built-up architrave ----------
+    obox(m, "trim_dark", (0, CORE_H - 0.03, zf - 0.035), (CORE_W + 0.02, 0.06, 0.07), bevel=0.012)       # cornice shadow cove
+    obox(m, "alu", (0, CORE_H - 0.075, zf - 0.04), (CORE_W + 0.04, 0.012, 0.08), bevel=0.004)
+    for sg in (-1, 1):
+        obox(m, "alu", (sg * (xc + 0.012), CORE_H / 2 - 0.02, zf - 0.012), (0.04, CORE_H - 0.1, 0.05), bevel=0.014)  # bullnose guard
+        obox(m, "trim_dark", (sg * (DOOR_HALF + 0.145), 1.3, zf + 0.13), (0.03, 2.5, 0.26), bevel=0.0)             # deep door reveal
+    obox(m, "trim_dark", (0, 2.52, zf + 0.13), (2 * DOOR_HALF + 0.02, 0.03, 0.26), bevel=0.0)
+    for sg in (-1, 1):                                                       # inner steel frame line
+        obox(m, "steel", (sg * (DOOR_HALF - 0.012), 1.27, zf + 0.012), (0.024, 2.54, 0.04), bevel=0.004)
+    obox(m, "steel", (0, 2.545, zf + 0.012), (2 * DOOR_HALF, 0.024, 0.04), bevel=0.004)
+    for x in (-0.64, 0.64):                                                  # seams in the lintel panels
+        obox(m, "trim_dark", (x, 2.93, zf - 0.002), (0.007, 0.70, 0.006), bevel=0.0)
+    for sg in (-1, 1):                                                       # seams on the piers (between boards)
+        obox(m, "trim_dark", (sg * 1.47, 1.42, zf - 0.002), (0.88, 0.007, 0.006), bevel=0.0)
+        obox(m, "trim_dark", (sg * 1.47, 2.45, zf - 0.002), (0.88, 0.007, 0.006), bevel=0.0)
+        obox(m, "trim_dark", (sg * 1.47, 0.115, zf - 0.002), (0.9, 0.012, 0.006), bevel=0.0)                        # shadow gap over skirting
+    # call plate + hall lantern on the left of the door (mirrors the right-hand one)
+    obox(m, "alu", (-1.17, 1.15, zf - 0.04), (0.09, 0.22, 0.05))
+    obox(m, "light_amber", (-1.17, 1.19, zf - 0.07), (0.035, 0.035, 0.01))
+    obox(m, "light_amber", (-1.17, 1.11, zf - 0.07), (0.035, 0.035, 0.01))
+    # ---- side faces (seen when walking round the core): seams, chair rail, cornice, cabinet door, louvres ---------------
+    for sg in (-1, 1):
+        sx = sg * (xc + 0.006)
+        obox(m, "alu", (sx, 0.04, 5.08), (0.012, 0.08, CORE_Z1 - zf - 0.1), bevel=0.003)                              # skirting
+        obox(m, "alu", (sx, 1.06, 5.08), (0.012, 0.03, CORE_Z1 - zf - 0.1), bevel=0.003)                              # chair rail
+        obox(m, "trim_dark", (sx, CORE_H - 0.06, 5.08), (0.014, 0.05, CORE_Z1 - zf - 0.1), bevel=0.0)
+        for z in (4.62, 5.77):
+            obox(m, "trim_dark", (sx, 1.7, z), (0.006, 2.5, 0.006), bevel=0.0)                                       # panel seams
+    sx = xc + 0.008
+    obox(m, "console_kick", (sx, 0.62, 5.38), (0.014, 1.0, 0.72), bevel=0.004)                                         # electrical cabinet door
+    obox(m, "trim_dark", (sx + 0.002, 0.62, 5.38), (0.006, 1.02, 0.74), bevel=0.0)
+    obox(m, "alu", (sx + 0.014, 0.62, 5.12), (0.016, 0.16, 0.022), bevel=0.006)                                        # pull handle
+    obox(m, "strip_yellow", (sx + 0.011, 1.0, 5.55), (0.006, 0.07, 0.15), bevel=0.0)                                   # warning label
+    sx = -(xc + 0.008)
+    for k in range(10):                                                                                                # louvred vent
+        obox(m, "trim_dark", (sx, 0.42 + k * 0.045, 5.38), (0.02, 0.022, 0.62), rz=0.0, bevel=0.003)
+    obox(m, "alu", (sx - 0.004, 0.64, 5.38), (0.008, 0.52, 0.68), bevel=0.003)
     return m
 
 
@@ -782,16 +818,41 @@ def build_pillar():
 def build_podium():
     """Watch-supervisor standing podium. Operator (+Z). Sloped lectern top; the renderer draws the screen quad."""
     m = Model("tower_podium")
-    rbody(m, "console_body", -0.42, 0.42, 0.04, 1.0, -0.27, 0.27, e=10, ch=0.02)
-    obox(m, "console_kick", (0, 0.02, 0.0), (0.8, 0.04, 0.5))
-    obox(m, "wood_walnut", (0, 1.02, 0.0), (0.92, 0.04, 0.6))
-    obox(m, "alu", (0, 0.985, 0.31), (0.92, 0.05, 0.012))
-    obox(m, "wood_walnut", (0, 1.1, -0.03), (0.9, 0.18, 0.04), rx=-30)
-    obox(m, "bezel", (0, 1.19, -0.05), (0.5, 0.35, 0.02), rx=-32)
-    obox(m, "alu", (0, 1.09, 0.19), (0.9, 0.015, 0.06))                        # pen ledge
+    # plinth with recessed toe-kick + LED underglow, tapered body with rounded vertical edges
+    obox(m, "console_kick", (0, 0.045, 0.0), (0.74, 0.09, 0.44), bevel=0.01)
+    obox(m, "light_cyan", (0, 0.012, 0.226), (0.6, 0.006, 0.004), bevel=0.0)
+    rbody(m, "console_body", -0.42, 0.42, 0.09, 1.0, -0.27, 0.27, e=14, ch=0.05)
+    # front (operator side) panelling: framed panel, reveal lines, perforated speaker grille, pull-out drawer
+    obox(m, "wall_panel", (0, 0.62, 0.278), (0.70, 0.62, 0.006), bevel=0.004)
+    for y in (0.31, 0.93):
+        obox(m, "trim_dark", (0, y, 0.279), (0.76, 0.008, 0.008), bevel=0.0)
+    for x in (-0.38, 0.38):
+        obox(m, "trim_dark", (x, 0.62, 0.279), (0.008, 0.62, 0.008), bevel=0.0)
+    obox(m, "steel", (0, 0.43, 0.283), (0.5, 0.11, 0.006), bevel=0.004)                    # drawer front
+    obox(m, "alu", (0, 0.43, 0.292), (0.18, 0.016, 0.014), bevel=0.006)                      # drawer pull
+    for r in range(4):
+        for c in range(9):
+            obox(m, "trim_dark", (-0.2 + c * 0.05, 0.62 + r * 0.045, 0.283), (0.012, 0.012, 0.004), bevel=0.0)   # grille holes
+    # side panels: brushed inlay + vent slots
     for sg in (-1, 1):
-        obox(m, "alu", (sg * 0.46, 1.04, 0.0), (0.012, 0.08, 0.6))
-    obox(m, "wall_panel", (0, 0.55, 0.275), (0.7, 0.7, 0.005))
+        obox(m, "steel", (sg * 0.428, 0.56, 0.0), (0.006, 0.60, 0.34), bevel=0.003)
+        for k in range(5):
+            obox(m, "trim_dark", (sg * 0.432, 0.80 + k * 0.03, 0.0), (0.004, 0.012, 0.24), bevel=0.0)
+    # top: walnut surface with a rounded front nosing, alu edge band, sloped reading desk + screen bezel
+    obox(m, "alu", (0, 1.005, 0.0), (0.94, 0.022, 0.62), bevel=0.008)
+    obox(m, "wood_walnut", (0, 1.03, 0.0), (0.92, 0.04, 0.60), bevel=0.012)
+    obox(m, "alu", (0, 0.985, 0.31), (0.94, 0.05, 0.014), bevel=0.006)
+    obox(m, "wood_walnut", (0, 1.1, -0.03), (0.9, 0.18, 0.04), rx=-30, bevel=0.01)
+    obox(m, "bezel", (0, 1.19, -0.05), (0.5, 0.35, 0.02), rx=-32, bevel=0.008)
+    obox(m, "alu", (0, 1.09, 0.19), (0.9, 0.015, 0.06), bevel=0.006)                        # pen ledge
+    for sg in (-1, 1):
+        obox(m, "alu", (sg * 0.46, 1.04, 0.0), (0.012, 0.08, 0.6), bevel=0.004)
+    # gooseneck reading lamp + cable grommet + pen holder
+    tube(m, "alu", (0.36, 1.05, 0.12), (0.36, 1.30, 0.12), 0.007)
+    tube(m, "alu", (0.36, 1.30, 0.12), (0.30, 1.38, 0.02), 0.006)
+    obox(m, "alu", (0.295, 1.385, 0.0), (0.08, 0.03, 0.08), bevel=0.008)
+    obox(m, "light_panel", (0.295, 1.367, 0.0), (0.06, 0.004, 0.06), bevel=0.0)
+    disc(m, "trim_dark", (-0.34, 1.052, 0.14), 0.022, True, 14) if True else None
     return m
 
 

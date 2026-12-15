@@ -23,7 +23,15 @@ MATS.update({
     "hair_blond": ((0.62, 0.46, 0.22, 1), 0.55, 0.0, (0, 0, 0)),
     "hair_grey": ((0.66, 0.66, 0.68, 1), 0.6, 0.0, (0, 0, 0)),
     "hair_red": ((0.36, 0.12, 0.06, 1), 0.55, 0.0, (0, 0, 0)),
-    "eye_white": ((0.93, 0.93, 0.92, 1), 0.3, 0.0, (0, 0, 0)),
+    "hair_black_u": ((0.020, 0.017, 0.017, 1), 0.7, 0.0, (0, 0, 0)),
+    "hair_brown_u": ((0.11, 0.063, 0.038, 1), 0.7, 0.0, (0, 0, 0)),
+    "hair_blond_u": ((0.43, 0.31, 0.15, 1), 0.7, 0.0, (0, 0, 0)),
+    "hair_grey_u": ((0.46, 0.46, 0.48, 1), 0.7, 0.0, (0, 0, 0)),
+    "hair_red_u": ((0.25, 0.08, 0.04, 1), 0.7, 0.0, (0, 0, 0)),
+    "eye_white": ((0.80, 0.77, 0.74, 1), 0.14, 0.0, (0, 0, 0)),
+    "iris_dark": ((0.03, 0.025, 0.025, 1), 0.2, 0.0, (0, 0, 0)),
+    "pupil": ((0.005, 0.005, 0.006, 1), 0.1, 0.0, (0, 0, 0)),
+    "mouth_dark": ((0.16, 0.055, 0.055, 1), 0.6, 0.0, (0, 0, 0)),
     "iris_brown": ((0.12, 0.07, 0.04, 1), 0.2, 0.0, (0, 0, 0)),
     "iris_blue": ((0.14, 0.26, 0.42, 1), 0.2, 0.0, (0, 0, 0)),
     "lips": ((0.50, 0.24, 0.22, 1), 0.5, 0.0, (0, 0, 0)),
@@ -64,48 +72,9 @@ def limb(m, mat, x, z, prof, seg=10, sc=(1.0, 1.0)):
 # ----------------------------------------------------------------------------------------------------------------
 def head(m, skin, hair, hair_style, iris, headset, glasses, female):
     """Detailed head: skull + jaw, nose, eyes, brows, lips, ears, hair, optional glasses / ATC headset."""
-    # skull (slightly egg-shaped) and a separate chin/jaw volume for a real profile
-    m.revolve(skin, [(1.545, 0.001), (1.553, 0.034), (1.575, 0.056), (1.62, 0.078), (1.69, 0.092), (1.76, 0.09), (1.805, 0.066), (1.83, 0.02), (1.835, 0.001)],
-              "y", (0, 0, -0.004), seg=18, scale=(0.86 if female else 0.90, 1.08))
-    # nose: bridge + tip + nostril wings
-    m.rbox(skin, (0, 1.665, -0.103), (0.024, 0.06, 0.03), 0.01)
-    ball(m, skin, (0, 1.642, -0.113), 0.013, seg=8)
-    for sx in (-1, 1):
-        ball(m, skin, (sx * 0.013, 1.638, -0.106), 0.008, seg=6)
-    # eyes: sockets shade + white + iris, with lids / brows
-    for sx in (-1, 1):
-        m.box("lips", (sx * 0.036, 1.688, -0.090), (0.034, 0.014, 0.01)) if False else None
-        m.rbox("eye_white", (sx * 0.036, 1.688, -0.0915), (0.028, 0.013, 0.008), 0.003)
-        ball(m, iris, (sx * 0.036, 1.688, -0.0975), 0.0062, seg=6)
-        m.box(hair, (sx * 0.037, 1.706, -0.092), (0.040, 0.006, 0.008))                      # brow
-        m.rbox(skin, (sx * 0.037, 1.697, -0.0905), (0.034, 0.006, 0.008), 0.002)            # upper lid
-    # lips + philtrum shading
-    m.rbox("lips", (0, 1.606, -0.0925), (0.040, 0.007, 0.008), 0.002)
-    m.rbox("lips", (0, 1.597, -0.0925), (0.032, 0.006, 0.008), 0.002)
-    # ears
-    for sx in (-1, 1):
-        m.rbox(skin, (sx * 0.081, 1.665, 0.004), (0.012, 0.045, 0.028), 0.006)
-    # neck is part of the torso chain
-    # hair: crown cap starting above the hairline + a back/side mass starting behind the face (never covers the eyes)
-    cx = 0.006 if hair_style == "side" else 0.0
-    if hair_style != "bald":
-        m.revolve(hair, [(1.735, 0.099), (1.765, 0.098), (1.795, 0.089), (1.82, 0.069), (1.838, 0.040), (1.848, 0.001)], "y", (cx, 0, 0.004), seg=16, scale=(0.94, 1.12))
-        m.revolve(hair, [(1.64, 0.001), (1.665, 0.080), (1.72, 0.089), (1.75, 0.084), (1.775, 0.05)], "y", (0, 0, 0.034), seg=16, scale=(1.0, 1.06))
-        for sx in (-1, 1):
-            m.rbox(hair, (sx * 0.0845, 1.72, 0.0), (0.012, 0.075, 0.075), 0.005)     # sideburn / temple
-    if hair_style == "side":
-        m.rbox(hair, (-0.035, 1.768, -0.066), (0.09, 0.012, 0.05), 0.005)
-    elif hair_style == "ponytail":
-        m.cyl(hair, (0, 1.745, 0.115), (0, 1.66, 0.150), 0.028, seg=8)
-        m.cyl(hair, (0, 1.66, 0.150), (0, 1.52, 0.135), 0.024, seg=8)
-        m.cyl(hair, (0, 1.52, 0.135), (0, 1.46, 0.115), 0.013, seg=8)
-        m.cyl("lanyard", (0, 1.752, 0.112), (0, 1.742, 0.118), 0.031, seg=8)       # hair tie
-    elif hair_style == "bun":
-        ball(m, hair, (0, 1.80, 0.105), 0.042, seg=10)
-    elif hair_style == "bald":
-        for sx in (-1, 1):
-            m.rbox(hair, (sx * 0.0845, 1.69, 0.03), (0.012, 0.06, 0.09), 0.005)
-        m.rbox(hair, (0, 1.70, 0.095), (0.12, 0.05, 0.02), 0.008)
+    import headgen
+    seed = sum(map(ord, skin + hair + hair_style + iris)) + (7 if female else 0)
+    headgen.build_head(m, skin, hair, hair_style, iris, female, seed=seed)
     if glasses:
         for sx in (-1, 1):
             m.rbox("lens", (sx * 0.037, 1.688, -0.1015), (0.044, 0.033, 0.003), 0.008)
@@ -178,7 +147,7 @@ def build_person(name, kind, skin="skin_1", hair="hair_brown", hair_style="short
         for k in range(6):
             ball(m, "cuff", (0, 1.38 - k * 0.075, -0.1155 + (0.003 if k > 2 else 0)), 0.0065, seg=5)
         # neck + collar
-        m.cyl(skin, (0, 1.455, 0), (0, 1.56, -0.004), 0.052, seg=10)
+        m.revolve(skin, [(1.42, 0.098), (1.46, 0.072), (1.50, 0.060), (1.55, 0.055), (1.605, 0.053)], "y", (0, 0, 0.004), seg=16, scale=(0.95, 1.0))
         m.revolve("vest", [(1.455, 0.064), (1.485, 0.066), (1.50, 0.058)], "y", (0, 0, 0.004), seg=14)
         for sx in (-1, 1):
             m.prism("vest", [(0.0, 0.0), (0.046, -0.002), (0.012, -0.055)], -0.0, 0.0) if False else None

@@ -7,7 +7,7 @@ use crate::state::story::WeatherType;
 use crate::state::GameMode;
 use egui::{Align, Color32, CornerRadius, FontId, Layout, Pos2, RichText, Stroke, Vec2};
 
-mod cctv;
+pub mod cctv;
 mod computer;
 mod hud;
 mod world;

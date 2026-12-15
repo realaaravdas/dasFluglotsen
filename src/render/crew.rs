@@ -1584,13 +1584,18 @@ pub fn pax(b: &mut SceneBatches, pos: Vec3, hdg: f32, pose: PaxPose, seed: u32, 
         if let Some(md) = models::get("civ") {
             for part in &md.parts {
                 let m = if part.chain.is_empty() { xf } else { xf * chain_xf(&part.chain, &rig.j) };
+                // `tools/people.py` slots: vest = shirt, helm = trousers; skin_N / hair_<colour>[_u] / shoe_leather are re-tinted per
+                // person; everything else (eyes, lips, belt, lanyard, glasses, headset, jeans ...) keeps its authored colour
                 let base = match part.slot.as_str() {
                     "vest" => shirt,
-                    "trousers" => trou,
+                    "helm" | "trousers" => trou,
                     "skin" | "glove" => skin,
                     "hair" => hair,
-                    "boots" => sneaker,
-                    _ => continue,
+                    "boots" | "shoe_leather" => sneaker,
+                    s if s.starts_with("skin_") => skin,
+                    s if s.starts_with("hair_") && s.ends_with("_u") => [hair[0] * 0.45, hair[1] * 0.45, hair[2] * 0.45],
+                    s if s.starts_with("hair_") => hair,
+                    _ => part.base,
                 };
                 b.push_idx(
                     part.kind,
@@ -1598,8 +1603,8 @@ pub fn pax(b: &mut SceneBatches, pos: Vec3, hdg: f32, pose: PaxPose, seed: u32, 
                         model: m.to_cols_array_2d(),
                         base_color_alpha: [base[0], base[1], base[2], 1.0],
                         emissive_rgb_str: [0.0, 0.0, 0.0, 0.0],
-                        material_params: [0.78, 0.0, 0.0, 0.0],
-                        tex_params: [0.0, 1.0, 1.0, 0.0],
+                        material_params: [part.rough, part.metal, 0.0, 0.0],
+                        tex_params: part.tex_params(0, 0.0),
                     },
                     false,
                 );

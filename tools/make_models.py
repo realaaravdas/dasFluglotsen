@@ -428,6 +428,8 @@ class Model:
                     if self.name.startswith(("staff_", "civ")):
                         fam_p = {"vest": "fabric", "helm": "fabric", "trousers": "fabric", "jeans": "fabric", "skin_1": "skin", "skin_2": "skin", "skin_3": "skin",
                                  "skin_4": "skin", "hair_black": "hair", "hair_brown": "hair", "hair_blond": "hair", "hair_grey": "hair", "hair_red": "hair"}
+                        for _h in ("black", "brown", "blond", "grey", "red"):
+                            fam_p["hair_" + _h + "_u"] = "hair"
                         tmap = {k: (v, 1.0) for k, v in fam_p.items()}
                     if base in tmap:
                         fam, sc = tmap[base]

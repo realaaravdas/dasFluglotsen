@@ -170,6 +170,110 @@ mod gpu {
         if s == 1 { -v } else { v }
     }
 
+    /// Number of live CCTV thumbnail textures and their size.
+    pub const THUMB_COUNT: usize = 16;
+    pub const THUMB_W: u32 = 384;
+    pub const THUMB_H: u32 = 216;
+
+    /// Offscreen targets for the CCTV thumbnail wall: a window-sized scratch the scene is rendered into (the post chain
+    /// is sized to the window), box-filtered down into one small texture per camera.
+    struct Thumbs {
+        scratch: wgpu::Texture,
+        #[allow(dead_code)]
+        textures: Vec<wgpu::Texture>,
+        views: Vec<wgpu::TextureView>,
+        pipe: wgpu::RenderPipeline,
+        bgl: wgpu::BindGroupLayout,
+        sampler: wgpu::Sampler,
+    }
+
+    const THUMB_BLIT_WGSL: &str = r#"
+@group(0) @binding(0) var src: texture_2d<f32>;
+@group(0) @binding(1) var smp: sampler;
+struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
+@vertex fn vs(@builtin(vertex_index) i: u32) -> VO {
+    let x = f32((i << 1u) & 2u);
+    let y = f32(i & 2u);
+    var o: VO;
+    o.p = vec4<f32>(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
+    o.uv = vec2<f32>(x, y);
+    return o;
+}
+@fragment fn fs(in: VO) -> @location(0) vec4<f32> {
+    let dst = vec2<f32>(384.0, 216.0);
+    var acc = vec3<f32>(0.0);
+    for (var j = 0; j < 4; j = j + 1) {
+        for (var i = 0; i < 4; i = i + 1) {
+            let o = ((vec2<f32>(f32(i), f32(j)) + 0.5) / 4.0 - 0.5) / dst;
+            acc += textureSampleLevel(src, smp, in.uv + o, 0.0).rgb;
+        }
+    }
+    return vec4<f32>(acc / 16.0, 1.0);
+}
+"#;
+
+    fn make_thumb_tex(device: &wgpu::Device, format: wgpu::TextureFormat, label: &str, w: u32, h: u32) -> wgpu::Texture {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+    }
+
+    fn create_thumbs(device: &wgpu::Device, format: wgpu::TextureFormat, w: u32, h: u32) -> Thumbs {
+        let scratch = make_thumb_tex(device, format, "thumb_scratch", w, h);
+        let textures: Vec<wgpu::Texture> = (0..THUMB_COUNT).map(|_| make_thumb_tex(device, format, "cctv_thumb", THUMB_W, THUMB_H)).collect();
+        let views = textures.iter().map(|t| t.create_view(&wgpu::TextureViewDescriptor::default())).collect();
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("thumb_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            ..Default::default()
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("thumb_blit"), source: wgpu::ShaderSource::Wgsl(THUMB_BLIT_WGSL.into()) });
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("thumb_pl"), bind_group_layouts: &[Some(&bgl)], immediate_size: 0 });
+        let pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("thumb_blit"),
+            layout: Some(&pl),
+            vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs"), buffers: &[], compilation_options: Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs"),
+                targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        Thumbs { scratch, textures, views, pipe, bgl, sampler }
+    }
+
     pub struct Renderer {
         pub backend_name: String,
         quality: QualityProfile,
@@ -188,6 +292,7 @@ mod gpu {
         last_time_s: f32,
         prev_view_proj: Option<Mat4>,
         exp_debug: Option<wgpu::Buffer>,
+        thumbs: Thumbs,
 
         shadow_view: wgpu::TextureView,
         shadow_bg: wgpu::BindGroup,
@@ -1036,6 +1141,7 @@ mod gpu {
             });
 
             let staged_cap = quality.max_instances;
+            let thumbs = create_thumbs(&device, config.format, config.width, config.height);
             Ok(Self {
                 backend_name,
                 quality,
@@ -1053,6 +1159,7 @@ mod gpu {
                 last_time_s: -1.0,
                 prev_view_proj: None,
                 exp_debug: None,
+                thumbs,
                 shadow_view,
                 shadow_bg,
                 shadow_pipeline,
@@ -1200,10 +1307,25 @@ mod gpu {
                 &self.depth_view,
             );
             self.prev_view_proj = None;
+            self.thumbs.scratch = make_thumb_tex(&self.device, self.config.format, "thumb_scratch", w, h);
+        }
+
+        /// Views of the live CCTV thumbnail textures (`THUMB_COUNT` of `THUMB_W`x`THUMB_H`, surface format).
+        pub fn thumb_views(&self) -> &[wgpu::TextureView] {
+            &self.thumbs.views
         }
 
         pub fn render(&mut self, sim: &Simulation, time_s: f32) {
             self.render_with_overlay(sim, time_s, |_, _, _, _, _, _, _| {});
+        }
+
+        /// Render the scene from the simulation's current camera (the caller has pointed `sim.tower.cctv_pose` at camera
+        /// `idx`) into CCTV thumbnail texture `idx` instead of the window. Leaves all temporal state untouched.
+        pub fn render_thumbnail(&mut self, sim: &Simulation, time_s: f32, idx: usize) {
+            if idx >= THUMB_COUNT {
+                return;
+            }
+            self.render_impl(sim, time_s, |_, _, _, _, _, _, _| {}, Some(idx));
         }
 
         pub fn render_with_overlay<F>(&mut self, sim: &Simulation, time_s: f32, overlay_fn: F)
@@ -1218,6 +1340,22 @@ mod gpu {
                 u32,
             ),
         {
+            self.render_impl(sim, time_s, overlay_fn, None);
+        }
+
+        fn render_impl<F>(&mut self, sim: &Simulation, time_s: f32, overlay_fn: F, thumb: Option<usize>)
+        where
+            F: FnOnce(
+                &wgpu::Device,
+                &wgpu::Queue,
+                &mut wgpu::CommandEncoder,
+                &wgpu::TextureView,
+                wgpu::TextureFormat,
+                u32,
+                u32,
+            ),
+        {
+            let saved_temporal = (self.prev_view_proj, self.last_time_s, self.exp_idx);
             let ap = sim.current_airport();
             self.ensure_geo(ap.icao, ap.elevation_ft);
             let (cam_pos, look_at, fov_deg, roll_deg) = if sim.state.mode == GameMode::Landing {
@@ -1480,18 +1618,23 @@ mod gpu {
                     self.queue.write_buffer(ib, 0, bytemuck::cast_slice(&lit));
                 }
             }
-            let frame = match self.surface.get_current_texture() {
-                wgpu::CurrentSurfaceTexture::Success(f)
-                | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
-                wgpu::CurrentSurfaceTexture::Outdated => {
-                    self.surface.configure(&self.device, &self.config);
-                    return;
+            let frame_opt = if thumb.is_some() {
+                None
+            } else {
+                match self.surface.get_current_texture() {
+                    wgpu::CurrentSurfaceTexture::Success(f)
+                    | wgpu::CurrentSurfaceTexture::Suboptimal(f) => Some(f),
+                    wgpu::CurrentSurfaceTexture::Outdated => {
+                        self.surface.configure(&self.device, &self.config);
+                        return;
+                    }
+                    _ => return,
                 }
-                _ => return,
             };
-            let view = frame
-                .texture
-                .create_view(&wgpu::TextureViewDescriptor::default());
+            let view = match &frame_opt {
+                Some(f) => f.texture.create_view(&wgpu::TextureViewDescriptor::default()),
+                None => self.thumbs.scratch.create_view(&wgpu::TextureViewDescriptor::default()),
+            };
             let mut encoder = self
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -1685,7 +1828,7 @@ mod gpu {
             run_post_pass("final", &pipes.final_pass, (&pt.final_bg, &view), None);
 
             #[cfg(not(target_arch = "wasm32"))]
-            if std::env::var("DFL_CAPTURE").is_ok() {
+            if std::env::var("DFL_CAPTURE").is_ok() && thumb.is_none() {
                 let want: u32 = std::env::var("DFL_CAPTURE_FRAME").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
                 if self.capture_frames + 1 == want {
                     let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -1706,6 +1849,43 @@ mod gpu {
                 }
             }
 
+            if let Some(idx) = thumb {
+                // box-filter the scratch render down into the camera's thumbnail texture
+                let src = self.thumbs.scratch.create_view(&wgpu::TextureViewDescriptor::default());
+                let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("thumb_bg"),
+                    layout: &self.thumbs.bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&src) },
+                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.thumbs.sampler) },
+                    ],
+                });
+                {
+                    let mut bp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("thumb_blit"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &self.thumbs.views[idx],
+                            resolve_target: None,
+                            ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                            depth_slice: None,
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    bp.set_pipeline(&self.thumbs.pipe);
+                    bp.set_bind_group(0, &bg, &[]);
+                    bp.draw(0..3, 0..1);
+                }
+                self.queue.submit(Some(encoder.finish()));
+                // the thumbnail frame must be invisible to the main view's temporal effects (motion blur, eye adaptation)
+                self.prev_view_proj = saved_temporal.0;
+                self.last_time_s = saved_temporal.1;
+                self.exp_idx = saved_temporal.2;
+                return;
+            }
+
             overlay_fn(
                 &self.device,
                 &self.queue,
@@ -1716,7 +1896,9 @@ mod gpu {
                 self.config.height,
             );
 
-            self.submit_and_present(encoder, frame);
+            if let Some(frame) = frame_opt {
+                self.submit_and_present(encoder, frame);
+            }
         }
 
         fn submit_and_present(&mut self, mut encoder: wgpu::CommandEncoder, frame: wgpu::SurfaceTexture) {
@@ -1992,4 +2174,4 @@ mod gpu {
     }
 }
 
-pub use gpu::{QualityProfile, Renderer};
+pub use gpu::{QualityProfile, Renderer, THUMB_COUNT, THUMB_H, THUMB_W};

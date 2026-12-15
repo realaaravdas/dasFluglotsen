@@ -399,6 +399,16 @@ impl DesktopApp {
                 .collect();
             renderer.render_globe(&self.ui_state.globe, &pins, elapsed, overlay);
         } else {
+            if self.sim.tower.cctv_open {
+                if let Some((j, pose, seed, indoor)) = das_fluglotsen::desktop_ui::cctv::next_thumb(&mut self.ui_state.cctv, &self.sim.aircraft, elapsed) {
+                    let saved = (self.sim.tower.cctv_pose, self.sim.tower.cctv_seed, self.sim.tower.cctv_indoor);
+                    self.sim.tower.cctv_pose = Some(pose);
+                    self.sim.tower.cctv_seed = seed;
+                    self.sim.tower.cctv_indoor = indoor;
+                    renderer.render_thumbnail(&self.sim, elapsed, j);
+                    (self.sim.tower.cctv_pose, self.sim.tower.cctv_seed, self.sim.tower.cctv_indoor) = saved;
+                }
+            }
             renderer.render_with_overlay(&self.sim, elapsed, overlay);
         }
 
@@ -600,6 +610,13 @@ impl ApplicationHandler for DesktopApp {
                 ..Default::default()
             },
         );
+        let mut egui_renderer = egui_renderer;
+        // live CCTV thumbnails: the renderer owns the textures, egui just samples them
+        self.ui_state.cctv.thumb_ids = renderer
+            .thumb_views()
+            .iter()
+            .map(|v| egui_renderer.register_native_texture(renderer.device(), v, wgpu::FilterMode::Linear))
+            .collect();
         apply_theme(&self.egui_ctx);
 
         self.window = Some(window);

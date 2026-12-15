@@ -21,6 +21,37 @@ pub struct CctvUi {
     switch_t: f32,
     last_sel: usize,
     was_open: bool,
+    /// egui ids of the renderer's live thumbnail textures (registered once at start-up by the desktop binary)
+    pub thumb_ids: Vec<egui::TextureId>,
+    /// which thumbnails have been rendered at least once (an unrendered texture is blank)
+    pub thumb_ready: [bool; 16],
+    thumb_cursor: usize,
+    thumb_tick: u32,
+}
+
+/// Decide whether this frame should also render one camera into its thumbnail texture (thumbnail-wall layout only,
+/// round-robin over the cameras that currently have a signal). Returns `(channel, pose, seed, indoor)` for the renderer.
+pub fn next_thumb(st: &mut CctvUi, aircraft: &[Aircraft], t: f32) -> Option<(usize, ([f32; 3], [f32; 3], f32), f32, bool)> {
+    let n = st.cams.len();
+    if n == 0 || st.layout != 1 || st.thumb_ids.is_empty() {
+        return None;
+    }
+    st.thumb_tick = st.thumb_tick.wrapping_add(1);
+    let every: u32 = std::env::var("DFL_THUMB_EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(3).max(1);
+    if st.thumb_tick % every != 0 {
+        return None;
+    }
+    for _ in 0..n {
+        let j = st.thumb_cursor % n;
+        st.thumb_cursor = st.thumb_cursor.wrapping_add(1);
+        if j < st.thumb_ids.len() {
+            if let Some(p) = cctv::pose(&st.cams[j], aircraft, t) {
+                st.thumb_ready[j] = true;
+                return Some((j, p, hash2(j as u32, 7), st.cams[j].kind == CamKind::Interior));
+            }
+        }
+    }
+    None
 }
 
 fn kind_color(k: CamKind) -> Color32 {
@@ -178,7 +209,8 @@ pub fn draw(ctx: &egui::Context, sim: &mut Simulation, st: &mut super::DesktopUi
                                         let (r, resp) = u.allocate_exact_size(vec2(tw, th), Sense::click());
                                         let cam = &ui.cams[j];
                                         let live = cctv::pose(cam, &sim.aircraft, t).is_some();
-                                        paint_tile(u.painter(), r, cam, j, live, j == ui.sel, t, resp.hovered());
+                                        let thumb = if live && ui.thumb_ready.get(j).copied().unwrap_or(false) { ui.thumb_ids.get(j).copied() } else { None };
+                                        paint_tile(u.painter(), r, cam, j, live, j == ui.sel, t, resp.hovered(), thumb);
                                         if resp.clicked() {
                                             clicked = Some(j);
                                         }
@@ -317,13 +349,20 @@ pub fn draw(ctx: &egui::Context, sim: &mut Simulation, st: &mut super::DesktopUi
     }
 }
 
-fn paint_tile(p: &egui::Painter, r: Rect, cam: &CctvCam, idx: usize, live: bool, sel: bool, t: f32, hover: bool) {
+fn paint_tile(p: &egui::Painter, r: Rect, cam: &CctvCam, idx: usize, live: bool, sel: bool, t: f32, hover: bool, thumb: Option<egui::TextureId>) {
     let kc = kind_color(cam.kind);
     let base = if live { Color32::from_rgba_unmultiplied(kc.r() / 6, kc.g() / 6, kc.b() / 6, 235) } else { Color32::from_rgb(14, 14, 16) };
     p.rect_filled(r, CornerRadius::same(2), base);
-    // animated "feed" bars
+    if let Some(id) = thumb {
+        // live (round-robin refreshed) rendering of the camera, already through the CCTV post filter
+        p.image(id, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        let chip = |rr: Rect| p.rect_filled(rr, CornerRadius::same(2), Color32::from_black_alpha(140));
+        chip(Rect::from_min_size(r.left_top() + vec2(3.0, 3.0), vec2(24.0, 18.0)));
+        chip(Rect::from_min_max(pos2(r.left() + 3.0, r.bottom() - 30.0), pos2(r.right() - 3.0, r.bottom() - 3.0)));
+    }
+    // animated "feed" bars (placeholder until the first live frame arrives)
     let frame = (t * 10.0) as u32;
-    let rows = 9;
+    let rows = if thumb.is_some() { 0 } else { 9 };
     for i in 0..rows {
         let y = r.top() + r.height() * (i as f32 / rows as f32);
         let a = hash2(idx as u32 * 31 + i, if live { frame / 3 } else { frame });

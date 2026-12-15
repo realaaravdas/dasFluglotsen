@@ -26,14 +26,14 @@ MATS.update({
     "wall_panel": ((0.46, 0.49, 0.53, 1), 0.55, 0.15, (0, 0, 0)),
     "trim_dark": ((0.09, 0.10, 0.12, 1), 0.5, 0.4, (0, 0, 0)),
     "mullion": ((0.13, 0.14, 0.16, 1), 0.4, 0.6, (0, 0, 0)),
-    "ceil_tile": ((0.16, 0.17, 0.19, 1), 0.95, 0.0, (0, 0, 0)),
+    "ceil_tile": ((0.80, 0.81, 0.80, 1), 0.95, 0.0, (0, 0, 0)),
     "ceil_grid": ((0.62, 0.64, 0.66, 1), 0.5, 0.4, (0, 0, 0)),
     "light_panel": ((0.95, 0.97, 1.0, 1), 0.3, 0.0, (0.85, 0.92, 1.0)),
     "light_warm": ((1.0, 0.9, 0.7, 1), 0.3, 0.0, (1.0, 0.82, 0.55)),
     "light_cyan": ((0.2, 0.85, 1.0, 1), 0.3, 0.0, (0.2, 0.8, 1.0)),
     "light_blue": ((0.3, 0.5, 1.0, 1), 0.3, 0.0, (0.2, 0.4, 1.0)),
-    "console_top": ((0.13, 0.14, 0.16, 1), 0.38, 0.1, (0, 0, 0)),
-    "console_body": ((0.34, 0.37, 0.42, 1), 0.6, 0.2, (0, 0, 0)),
+    "console_top": ((0.21, 0.225, 0.255, 1), 0.22, 0.1, (0, 0, 0)),
+    "console_body": ((0.50, 0.53, 0.57, 1), 0.55, 0.2, (0, 0, 0)),
     "console_kick": ((0.025, 0.025, 0.03, 1), 0.8, 0.0, (0, 0, 0)),
     "monitor_shell": ((0.20, 0.21, 0.24, 1), 0.45, 0.5, (0, 0, 0)),
     "bezel": ((0.015, 0.015, 0.02, 1), 0.3, 0.3, (0, 0, 0)),
@@ -77,22 +77,88 @@ def rot_mat(rx=0.0, ry=0.0, rz=0.0):
     return Ry @ Rx @ Rz
 
 
-def obox(m, mat, c, s, rx=0.0, ry=0.0, rz=0.0):
-    """Oriented box centred at c, size s=(x,y,z); engine-style rotation (pitch, yaw, roll in degrees)."""
+BEVEL = 0.0065      # default edge radius (m) of boxes: catches a highlight like a real moulded / folded edge
+
+
+def obox(m, mat, c, s, rx=0.0, ry=0.0, rz=0.0, bevel=None):
+    """Oriented box centred at c, size s=(x,y,z); engine-style rotation (pitch, yaw, roll in degrees).
+    Edges are rounded by `bevel` metres (default BEVEL, automatically limited by the box size; 0 = sharp): each edge becomes a
+    strip whose vertex normals swing from one face normal to the other, each corner a triangle, so edges shade as soft radii."""
     R = rot_mat(rx, ry, rz)
-    hx, hy, hz = s[0] / 2, s[1] / 2, s[2] / 2
+    h = np.array([s[0] / 2, s[1] / 2, s[2] / 2], float)
     c = np.asarray(c, float)
-    faces = [
-        ((-hx, -hy, hz), (hx, -hy, hz), (hx, hy, hz), (-hx, hy, hz), (0, 0, 1)),
-        ((hx, -hy, -hz), (-hx, -hy, -hz), (-hx, hy, -hz), (hx, hy, -hz), (0, 0, -1)),
-        ((hx, -hy, hz), (hx, -hy, -hz), (hx, hy, -hz), (hx, hy, hz), (1, 0, 0)),
-        ((-hx, -hy, -hz), (-hx, -hy, hz), (-hx, hy, hz), (-hx, hy, -hz), (-1, 0, 0)),
-        ((-hx, hy, hz), (hx, hy, hz), (hx, hy, -hz), (-hx, hy, -hz), (0, 1, 0)),
-        ((-hx, -hy, -hz), (hx, -hy, -hz), (hx, -hy, hz), (-hx, -hy, hz), (0, -1, 0)),
-    ]
-    for a, b, d, e, n in faces:
-        P = [c + R @ np.array(p) for p in (a, b, d, e)]
-        m.add_tris(mat, P, [R @ np.array(n)] * 4, [(0, 0), (1, 0), (1, 1), (0, 1)], [0, 1, 2, 0, 2, 3])
+    b = BEVEL if bevel is None else bevel
+    b = min(b, 0.22 * 2 * float(h.min()))
+    if 2 * float(h.min()) < 0.014:
+        b = 0.0
+    uv4 = [(0, 0), (1, 0), (1, 1), (0, 1)]
+    if b <= 1e-5:
+        hx, hy, hz = h
+        faces = [
+            ((-hx, -hy, hz), (hx, -hy, hz), (hx, hy, hz), (-hx, hy, hz), (0, 0, 1)),
+            ((hx, -hy, -hz), (-hx, -hy, -hz), (-hx, hy, -hz), (hx, hy, -hz), (0, 0, -1)),
+            ((hx, -hy, hz), (hx, -hy, -hz), (hx, hy, -hz), (hx, hy, hz), (1, 0, 0)),
+            ((-hx, -hy, -hz), (-hx, -hy, hz), (-hx, hy, hz), (-hx, hy, -hz), (-1, 0, 0)),
+            ((-hx, hy, hz), (hx, hy, hz), (hx, hy, -hz), (-hx, hy, -hz), (0, 1, 0)),
+            ((-hx, -hy, -hz), (hx, -hy, -hz), (hx, -hy, hz), (-hx, -hy, hz), (0, -1, 0)),
+        ]
+        for a, bb, d, e, n in faces:
+            P = [c + R @ np.array(p) for p in (a, bb, d, e)]
+            m.add_tris(mat, P, [R @ np.array(n)] * 4, uv4, [0, 1, 2, 0, 2, 3])
+        return
+    E = np.eye(3)
+
+    def W(v):
+        return c + R @ np.asarray(v, float)
+
+    def Nw(v):
+        return R @ np.asarray(v, float)
+
+    # flat faces, shrunk by b along both tangential axes
+    for ax in range(3):
+        t1, t2 = [k for k in range(3) if k != ax][:2]
+        for sg in (-1, 1):
+            pts = []
+            for (u1, u2) in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                v = np.zeros(3)
+                v[ax] = sg * h[ax]
+                v[t1] = u1 * (h[t1] - b)
+                v[t2] = u2 * (h[t2] - b)
+                pts.append(W(v))
+            nrm = Nw(E[ax] * sg)
+            m.add_tris(mat, pts, [nrm] * 4, uv4, [0, 1, 2, 0, 2, 3])
+    # edge strips between neighbouring faces
+    for a1 in range(3):
+        for a2 in range(a1 + 1, 3):
+            a3 = 3 - a1 - a2
+            for s1 in (-1, 1):
+                for s2 in (-1, 1):
+                    pts, nrms = [], []
+                    for (face, t) in ((1, -1), (1, 1), (2, 1), (2, -1)):
+                        v = np.zeros(3)
+                        if face == 1:
+                            v[a1] = s1 * h[a1]
+                            v[a2] = s2 * (h[a2] - b)
+                            nrms.append(Nw(E[a1] * s1))
+                        else:
+                            v[a1] = s1 * (h[a1] - b)
+                            v[a2] = s2 * h[a2]
+                            nrms.append(Nw(E[a2] * s2))
+                        v[a3] = t * (h[a3] - b)
+                        pts.append(W(v))
+                    m.add_tris(mat, pts, nrms, uv4, [0, 1, 2, 0, 2, 3])
+    # corner triangles
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            for sz in (-1, 1):
+                sgn = (sx, sy, sz)
+                pts, nrms = [], []
+                for ax in range(3):
+                    v = np.array([sgn[k] * (h[k] - b) for k in range(3)], float)
+                    v[ax] = sgn[ax] * h[ax]
+                    pts.append(W(v))
+                    nrms.append(Nw(E[ax] * sgn[ax]))
+                m.add_tris(mat, pts, nrms, [(0, 0), (1, 0), (0, 1)], [0, 1, 2])
 
 
 def disc(m, mat, c, r, y_up=True, seg=16, h=0.0):
@@ -222,12 +288,16 @@ def build_floor():
     annulus(m, "floor_dark", 0.006, RF - 0.30, RF, seg=72)
     annulus(m, "alu", 0.009, RF - 0.31, RF - 0.28, seg=72)
     ring_surface(m, "alu", [(0.0, RF - 0.28), (0.009, RF - 0.28)], seg=72)
-    # cable-trench gratings in front of the console horseshoe (arc segments with bars)
+    # cable-trench gratings in front of the console horseshoe: recessed channel, alu frame rails, grating bars across it
     for a in range(-90, 91, 29):
-        for th in np.linspace(a - 12, a + 12, 9):
+        a0, a1 = a - 12.0, a + 12.0
+        annulus(m, "floor_dark", 0.0075, E0 - 0.86, E0 - 0.70, seg=12, a0=a0, a1=a1)
+        for rr in (E0 - 0.875, E0 - 0.685):
+            annulus(m, "alu", 0.0105, rr - 0.012, rr + 0.012, seg=12, a0=a0, a1=a1)
+        for th in np.linspace(a0, a1, 25):
             t = math.radians(th)
-            c = (math.sin(t) * (E0 - 0.78), 0.011, -math.cos(t) * (E0 - 0.78))
-            obox(m, "trim_dark", c, (0.01, 0.006, 0.18), ry=-th)
+            c = (math.sin(t) * (E0 - 0.78), 0.0090, -math.cos(t) * (E0 - 0.78))
+            obox(m, "alu", c, (0.006, 0.004, 0.17), ry=-th, bevel=0.0)
     return m
 
 
@@ -364,6 +434,21 @@ def bay_base(m, full=True):
     sector_solid(m, "console_kick", E0 - 0.44, E0 - 0.40, a0, a1, 0.0, 0.12, n=10)
     sector_solid(m, "console_body", r_out - 0.04, r_out, a0, a1, 0.0, TOP_Y, n=10)
     sector_solid(m, "light_cyan", E0 - 0.472, E0 - 0.468, a0 + 0.3, a1 - 0.3, 0.115, 0.125, n=10)
+    # modesty-panel detailing: shadow-gap reveals between the access panels, brushed rubbing rail, vent slots, finger pulls, screws
+    for th in (-9.7, -3.2, 3.2, 9.7):
+        sector_solid(m, "console_kick", E0 - 0.4735, E0 - 0.468, th - 0.06, th + 0.06, 0.13, TOP_Y - 0.05, n=2)
+    sector_solid(m, "alu", E0 - 0.4755, E0 - 0.468, a0 + 0.2, a1 - 0.2, 0.395, 0.425, n=10)
+    for th in (-6.5, 0.0, 6.5):
+        for q in range(7):
+            ang = th - 1.4 + q * 0.47
+            c = np.array(pmap_bay(E0 - 0.472, ang))
+            obox(m, "console_kick", (c[0], 0.19 + 0.0, c[1]), (0.012, 0.08, 0.004), ry=-ang, bevel=0.0)
+        c = np.array(pmap_bay(E0 - 0.476, th))
+        obox(m, "alu", (c[0], 0.56, c[1]), (0.16, 0.022, 0.012), ry=-th)
+        for dy in (0.27, 0.62):
+            for dth in (-2.0, 2.0):
+                cc = np.array(pmap_bay(E0 - 0.472, th + dth))
+                m.cyl("steel", (cc[0], dy, cc[1]), (cc[0], dy, cc[1] - 0.006), 0.006, seg=6) if False else None
     # bay dividers (flush with the neighbouring bay) with alu edge
     for th, sg in ((a0, -1), (a1, 1)):
         a = math.radians(th)

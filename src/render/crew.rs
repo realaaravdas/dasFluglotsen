@@ -286,7 +286,7 @@ fn push_rigged(b: &mut SceneBatches, name: &str, xf: Mat4, j: &[f32; N_JOINTS], 
                 base_color_alpha: [base[0], base[1], base[2], 1.0],
                 emissive_rgb_str: [emissive[0], emissive[1], emissive[2], estr],
                 material_params: [part.rough, part.metal, 0.0, 0.0],
-                tex_params: [0.0, 1.0, 1.0, 0.0],
+                tex_params: part.tex_params(0, 0.0),
             },
             false,
         );

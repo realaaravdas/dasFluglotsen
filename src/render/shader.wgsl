@@ -1157,6 +1157,39 @@ fn tuft_height(p: vec2<f32>) -> f32 {
     return noise2d(p * 2.3) * 0.5 + noise2d(p * 7.1) * 0.32 + noise2d(p * 19.0) * 0.18;
 }
 
+// One grass shell stack: marches the view ray down through `nsh` height layers over a hashed blade-cell lattice.
+// Returns (colour, ambient occlusion).
+fn grass_shell(p_in: vec2<f32>, gv_in: vec3<f32>, sc: f32, sh: f32, nsh: i32, col: vec3<f32>, wdt0: f32, ang: f32) -> vec4<f32> {
+    let p = rot2(p_in, ang);
+    let gv = vec3<f32>(rot2(gv_in.xz, ang), gv_in.y).xzy;
+    var hit = false;
+    var shade = 0.0;
+    var tint = 0.0;
+    for (var k = 0; k < nsh; k = k + 1) {
+        let t = 1.0 - (f32(k) + 0.5) / f32(nsh);
+        let pk = p + gv.xz * (t * sh / max(gv.y, 0.12));
+        let cell = floor(pk * sc);
+        let hh = 0.35 + 0.65 * vh(cell);
+        let jit = (hash22(cell + vec2<f32>(5.0, 9.0)) - vec2<f32>(0.5)) * 0.85;
+        let lp = fract(pk * sc) - vec2<f32>(0.5) - jit;
+        let wdt = wdt0 * (1.12 - t / hh);
+        if hh > t && length(lp) < wdt {
+            hit = true;
+            shade = clamp(t / hh, 0.0, 1.0);
+            tint = vh(cell + vec2<f32>(17.0, 3.0));
+            break;
+        }
+    }
+    if !hit {
+        return vec4<f32>(col * 0.28, 0.55);
+    }
+    let warm = smoothstep(0.55, 1.0, tint);
+    let cool = smoothstep(0.35, 0.0, tint);
+    let tipc = mix(mix(vec3<f32>(1.0), vec3<f32>(1.25, 1.15, 0.70), warm), vec3<f32>(0.80, 1.06, 0.92), cool);
+    let c = col * mix(0.48, 1.36, shade * shade) * mix(vec3<f32>(1.0), tipc, shade);
+    return vec4<f32>(c, mix(0.70, 1.0, shade));
+}
+
 fn shade_ground(wp: vec3<f32>, dist: f32, base: vec3<f32>, n_in: vec3<f32>, wet: f32, lc: vec4<f32>, lc_ok: bool) -> GroundOut {
     var o: GroundOut;
     let p = wp.xz;
@@ -1313,7 +1346,7 @@ fn shade_ground(wp: vec3<f32>, dist: f32, base: vec3<f32>, n_in: vec3<f32>, wet:
     let ls_ = sin(lean);
     let bq = vec2<f32>(p.x * lc_ - p.y * ls_, p.x * ls_ + p.y * lc_);
     let blade = vn(bq * vec2<f32>(70.0, 13.0)) * 0.40 + vn(bq * vec2<f32>(26.0, 6.0) + vec2<f32>(3.0, 1.0)) * 0.35 + vn(p * 5.3 + vec2<f32>(7.0, 2.0)) * 0.25;
-    col *= mix(1.0, 0.58 + 0.85 * blade, 0.80 * fb1 * veg_ok);
+    col *= mix(1.0, 0.58 + 0.85 * blade, 0.80 * fb1 * veg_ok * (1.0 - 0.7 * (1.0 - smoothstep(6.0, 16.0, dist))));
     col *= mix(1.0, 0.80 + 0.40 * vn(p * 2.2), 0.8 * fb2 * veg_ok);
     // tuft clumps and patches at 0.5-8 m keep the mid-distance sward from going smooth
     let tuft_m = vn(p * 0.9 + vec2<f32>(4.0, 2.0)) * 0.55 + vn(p * 0.31 + vec2<f32>(1.0, 9.0)) * 0.45;
@@ -1327,6 +1360,28 @@ fn shade_ground(wp: vec3<f32>, dist: f32, base: vec3<f32>, n_in: vec3<f32>, wet:
     col = mix(col, vec3<f32>(0.46, 0.38, 0.24), step(0.965, sp) * fmask * 0.55 * fb1 * veg_ok);
     col = mix(col, vec3<f32>(0.62, 0.60, 0.30), step(sp, 0.025) * fmask * 0.6 * fb1 * veg_ok);
     g_veg = veg_ok * 0.85;
+
+    // Shell-textured blades: the sward is ray-marched through height shells so single blades occlude each other and parallax
+    // with the view (dark roots, pale straw / blue-green tips, soil between the stems).  Two scales: a coarse tuft layer
+    // (5 cm cells, out to ~30 m) and a fine blade layer (1.4 cm cells, out to ~12 m).
+    let gv = normalize(u.cam_pos.xyz - wp);
+    let shell_ok = veg_ok * smoothstep(0.08, 0.30, gv.y) * select(1.0, 0.0, is_snow);
+    // sward height varies by region: mown airfield turf vs longer unmown verges
+    let sward = 0.65 + 0.7 * smoothstep(0.35, 0.8, vfbm(p * 0.045 + vec2<f32>(21.0, 4.0)));
+    if shell_ok > 0.01 && dist < 34.0 {
+        let fc = shell_ok * (1.0 - smoothstep(14.0, 34.0, dist)) * dfade(0.06) * 0.85;
+        if fc > 0.01 {
+            let r = grass_shell(p, gv, 18.0, 0.13 * sward, 6, col, 0.44, 0.52);
+            col = mix(col, r.rgb, fc);
+            ao *= mix(1.0, r.a, fc);
+        }
+        let ff = shell_ok * (1.0 - smoothstep(6.0, 13.0, dist)) * dfade(0.014) * 0.92;
+        if ff > 0.01 {
+            let r = grass_shell(p, gv, 70.0, 0.075 * sward, select(6, 10, dist < 3.5), col, 0.34, 1.07);
+            col = mix(col, r.rgb * 1.06, ff);
+            ao *= mix(1.0, r.a, ff);
+        }
+    }
 
     // Normal from analytic-finite-difference relief (grass tufts, furrows, canopy bumps)
     let e = 0.35;
@@ -1722,6 +1777,127 @@ fn interior_room(wp: vec3<f32>, uvc: vec2<f32>, V: vec3<f32>, T: vec3<f32>, B: v
     return col * gain * depthfade;
 }
 
+
+// ---- Tower cab interior lighting -------------------------------------------------------------------------------------
+// The cab is lit by 36 recessed LED troffers (rings of 6 / 12 / 18 at 2.0 / 4.2 / 6.4 m in the model's reference units),
+// daylight pours in through the glass ring, the console monitors add cool bounce.  Per fragment only the three nearest
+// troffers of each ring are evaluated (angular indexing), with soft "area light" falloff / roughness widening.
+struct CabLit {
+    diff: vec3<f32>,
+    spec: vec3<f32>,
+}
+
+fn cab_troffers(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, rough: f32, f0: vec3<f32>, cab_c: vec2<f32>, floor_y: f32, s: f32, night: f32) -> CabLit {
+    var out: CabLit;
+    out.diff = vec3<f32>(0.0);
+    out.spec = vec3<f32>(0.0);
+    let q = p.xz - cab_c;
+    let th = atan2(q.x, -q.y);
+    let TAU = 6.2831853;
+    let ly = floor_y + 3.338;
+    // LED troffer colour (4000 K) - a little brighter by night when it is the only source
+    let lcol = vec3<f32>(1.0, 0.955, 0.86) * mix(9.0, 11.0, night);
+    var ring_rho = array<f32, 3>(2.0, 4.2, 6.4);
+    var ring_cnt = array<f32, 3>(6.0, 12.0, 18.0);
+    var ring_off = array<f32, 3>(0.0, 0.13, 0.0);
+    for (var r = 0; r < 3; r = r + 1) {
+        let cnt = ring_cnt[r];
+        let k0 = round(th / TAU * cnt - ring_off[r]);
+        for (var dk = -1; dk <= 1; dk = dk + 1) {
+            let a = TAU * (k0 + f32(dk) + ring_off[r]) / cnt;
+            let lp = vec3<f32>(cab_c.x + sin(a) * ring_rho[r] * s, ly, cab_c.y - cos(a) * ring_rho[r] * s);
+            let lv = lp - p;
+            let d2 = dot(lv, lv);
+            let d = sqrt(d2);
+            let L = lv / max(d, 0.001);
+            let ndl = dot(n, L);
+            let wrapped = clamp((ndl + 0.45) / 1.45, 0.0, 1.0);
+            // luminous panel faces down: dim at grazing angles
+            let emit = 0.30 + 0.70 * clamp(-L.y, 0.0, 1.0);
+            let att = emit / (d2 + 0.8);
+            out.diff += lcol * att * wrapped;
+            // area-light highlight: widen the lobe with the panel's apparent size
+            let rr = clamp(rough + 0.34 / max(d, 0.7), 0.06, 1.0);
+            let H = normalize(L + v);
+            let ndv = max(dot(n, v), 0.001);
+            out.spec += lcol * att * ggx_spec(max(dot(n, H), 0.0), ndv, max(ndl, 0.001), rr, f0) * max(ndl, 0.0) * 1.6 * (1.0 - 0.75 * smoothstep(0.55, 0.95, rough));
+        }
+    }
+    return out;
+}
+
+
+// Analytic radiance of the cab seen from inside: LED troffers on the acoustic ceiling, the sky through the glass ring (with
+// mullions), knee wall, header, dark carpet.  Used for reflections on metal / gloss surfaces and on the glass itself.
+fn cab_env(p: vec3<f32>, d: vec3<f32>, cab_c: vec2<f32>, floor_y: f32, s: f32, night: f32, sky: vec3<f32>, rough: f32) -> vec3<f32> {
+    let TAU = 6.2831853;
+    let rw = 8.7 * s;
+    let dxz = d.xz;
+    let pxz = p.xz - cab_c;
+    // distance along the ray to the glass cylinder (solve |pxz + t dxz| = rw)
+    let a = dot(dxz, dxz);
+    var t_wall = 1.0e9;
+    if a > 1.0e-6 {
+        let b = dot(pxz, dxz);
+        let c = dot(pxz, pxz) - rw * rw;
+        let disc = b * b - a * c;
+        if disc > 0.0 {
+            t_wall = (-b + sqrt(disc)) / a;
+        }
+    }
+    let ceil_y = floor_y + 3.34;
+    var col = vec3<f32>(0.0);
+    let soft = clamp(rough * 0.9 + 0.012, 0.012, 0.7);
+    var t_ceil = 1.0e9;
+    if d.y > 0.01 {
+        t_ceil = (ceil_y - p.y) / d.y;
+    }
+    var t_floor = 1.0e9;
+    if d.y < -0.01 {
+        t_floor = (floor_y - p.y) / d.y;
+    }
+    let tmin = min(t_wall, min(t_ceil, t_floor));
+    let hit = p + d * tmin;
+    let hq = hit.xz - cab_c;
+    let lamp = vec3<f32>(1.0, 0.955, 0.86) * mix(3.4, 4.4, night);
+    if tmin == t_ceil {
+        // acoustic tile lit by the panels (brighter near them), with the grid lines
+        var base = vec3<f32>(0.30, 0.305, 0.30) * mix(1.0, 1.3, night);
+        let th = atan2(hq.x, -hq.y);
+        let r = length(hq) / s;
+        var emit = 0.0;
+        var halo = 0.0;
+        for (var ri = 0; ri < 3; ri = ri + 1) {
+            let rho = select(select(2.0, 4.2, ri == 1), 6.4, ri == 2);
+            let cnt = select(select(6.0, 12.0, ri == 1), 18.0, ri == 2);
+            let off = select(0.0, 0.13, ri == 1);
+            let k = round(th / TAU * cnt - off);
+            let da = th - TAU * (k + off) / cnt;
+            let dar = atan2(sin(da), cos(da));
+            let tang = abs(dar) * rho;
+            let rad = abs(r - rho);
+            emit = max(emit, (1.0 - smoothstep(0.30 - soft * 0.3, 0.30 + soft * 0.3 + 0.01, tang)) * (1.0 - smoothstep(0.60 - soft * 0.3, 0.60 + soft * 0.3 + 0.01, rad)));
+            halo = max(halo, exp(-(tang * tang + rad * rad * 0.35) * 0.9));
+        }
+        col = mix(base * (1.0 + 1.4 * halo), lamp, emit);
+    } else if tmin == t_wall {
+        let hy = hit.y - floor_y;
+        let ang = atan2(hq.x, -hq.y);
+        let mull = abs(fract(ang / TAU * 20.0 + 0.5) - 0.5) * 2.0;
+        if hy > 0.85 && hy < 3.15 {
+            let mk = smoothstep(0.035 + soft * 0.1, 0.07 + soft * 0.1, mull);
+            col = mix(vec3<f32>(0.02), sky, mk);
+        } else if hy <= 0.85 {
+            col = vec3<f32>(0.10, 0.108, 0.12) * mix(1.0, 1.4, night);
+        } else {
+            col = vec3<f32>(0.02, 0.022, 0.026);
+        }
+    } else {
+        col = vec3<f32>(0.075, 0.08, 0.09) * mix(1.0, 1.5, night);
+    }
+    return col;
+}
+
 @fragment
 fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     let base_n = normalize(in.world_normal);
@@ -1884,7 +2060,13 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
 
     // Layer 8 crisp glowing STARS+ ATC monitor screen inside tower cab
     if layer_idx == 8 && tex_blend > 0.2 {
-        emissive += tex_sample.rgb * (0.85 + tex_sample.a * 1.05);
+        // LCD sub-structure: the pixel grid shows up when the screen is close enough to resolve it (1280x720 panel)
+        let pxf = fract(in.uv * vec2<f32>(1280.0, 720.0));
+        let gridm = smoothstep(0.0, 0.16, pxf.x) * smoothstep(0.0, 0.16, pxf.y);
+        let fp = max(length(duv1 * vec2<f32>(1280.0, 720.0)), length(duv2 * vec2<f32>(1280.0, 720.0)));
+        let gk = 1.0 - smoothstep(0.55, 1.5, fp);
+        let rgbm = vec3<f32>(1.0) + gk * 0.10 * vec3<f32>(cos(pxf.x * 6.2831 + 0.0), cos(pxf.x * 6.2831 - 2.094), cos(pxf.x * 6.2831 + 2.094));
+        emissive += tex_sample.rgb * (0.85 + tex_sample.a * 1.05) * mix(1.0, 0.84 + 0.16 * gridm, gk) * rgbm;
         rough = 0.05;
     }
 
@@ -2464,6 +2646,17 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     if pmode == 8 {
         let rel = in.world_pos.xz - u.cab_light_pos.xz;
         let uvg = vec2<f32>(atan2(rel.x, -rel.y) * length(rel), in.world_pos.y);
+        // dust film, cleaning-cloth swirls and a few smudges on the panes: roughens the reflection, adds veiling glare
+        if dist < 40.0 {
+            let dn = vfbm(uvg * vec2<f32>(0.9, 0.7) + vec2<f32>(3.0, 7.0));
+            let sw = vfbm(uvg * vec2<f32>(3.2, 2.4) + vec2<f32>(11.0, 2.0));
+            let dust = smoothstep(0.50, 0.92, dn) * 0.55 + smoothstep(0.62, 0.9, sw) * 0.35;
+            let edge_d = 1.0 - smoothstep(0.0, 0.5, min(in.world_pos.y - (u.cab_params.z + 0.85), (u.cab_params.z + 3.15) - in.world_pos.y));
+            let dk = clamp(dust + edge_d * 0.25, 0.0, 1.0) * dfade(0.06);
+            rough = mix(rough, 0.34, dk * 0.7);
+            emissive += compute_sky_base(normalize(vec3<f32>(-v.x * 0.2, 0.4, -v.z * 0.2)), l, u.env_params.y) * dk * 0.045;
+            out_alpha = max(out_alpha, dk * 0.05);
+        }
         let rain_i = (wxv.rain + wxv.storm) * wxv.precip + wxv.fog * 0.25;
         if rain_i > 0.01 {
             let gd = glass_drops(uvg, u.env_params.x, rain_i);
@@ -2561,6 +2754,8 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     let cloud_sh = select(cloud_shadow_at(in.world_pos), 1.0, is_inside_cab || unlit > 0.5);
 
     var lit_color = albedo;
+    var glass_rad = vec3<f32>(0.0);
+    var glass_fa = 0.0;
     if unlit < 0.5 {
         // Energy-conserving Cook-Torrance PBR + Dual-Lobe Clearcoat + Horizon-Mapped Sky/Earth IBL
         // vegetation: wrapped diffuse so leaf / blade surfaces never go flat black on the shaded side
@@ -2571,7 +2766,23 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         let amb_atmo = compute_sky_base(normalize(vec3<f32>(n.x, max(n.y, 0.0) * 0.8 + 0.35, n.z)), l, u.env_params.y);
         let sky_hemi = mix(u.ambient_color.rgb * vec3<f32>(0.88, 1.02, 1.28), amb_atmo * 0.50, 0.55);
         let ground_bounce = u.ambient_color.rgb * vec3<f32>(0.42, 0.38, 0.34);
-        let ambient = mix(ground_bounce, sky_hemi, hemi) * total_ao;
+        // --- control-tower cab interior: directional daylight, bounce fill, troffer array (see cab_troffers)
+        let cab_c = u.cab_light_pos.xz + vec2<f32>(0.0, 1.8);
+        let cab_s = u.cab_params.y / 7.56;
+        let rel_c = in.world_pos.xz - cab_c;
+        let rdist = length(rel_c);
+        let interior = is_inside_cab && rdist < 8.62 * cab_s && cab_h < 3.42 && pmode != 8 && glass_amt < 0.1;
+        var sky_vis = 1.0;
+        var int_fill = vec3<f32>(0.0);
+        if interior {
+            let rdir = rel_c / max(rdist, 0.01);
+            let face = dot(n.xz, rdir);
+            let vis_wall = mix(0.30, 1.0, smoothstep(-0.3, 0.9, face));
+            let vis_horiz = mix(0.20, 0.80, smoothstep(0.30, 0.98, rdist / (8.62 * cab_s)));
+            sky_vis = mix(vis_wall, vis_horiz, clamp(abs(n.y), 0.0, 1.0));
+            int_fill = vec3<f32>(0.060, 0.061, 0.066) * mix(1.0, 1.35, u.env_params.y);
+        }
+        let ambient = (mix(ground_bounce, sky_hemi, hemi) * sky_vis + int_fill) * total_ao;
 
         let ndoth = max(dot(n, h), 0.0);
         let ndotv = max(dot(n, v), 0.001);
@@ -2601,7 +2812,23 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         let sun_refl_pow = mix(220.0, 14.0, rough);
         let sun_refl = u.sun_color.rgb * pow(max(dot(refl_dir, l), 0.0), sun_refl_pow) * mix(1.25, 0.05, rough) * (1.0 - 0.45 * g_water);
         let env_vis = mix(pow(1.0 - rough, 1.75), pow(1.0 - rough, 0.9), g_water) * mix(0.38, 1.0, shadow * 0.5 + 0.5);
-        let ibl_spec = (env_refl + sun_refl) * fresnel * env_vis * total_ao * (0.64 + metal * 0.78) * (1.0 + glass_amt * 3.6) * (1.0 + g_puddle * 1.5) * (1.0 + g_water * 0.9);
+        var ibl_spec = (env_refl + sun_refl) * fresnel * env_vis * total_ao * (0.64 + metal * 0.78) * (1.0 + glass_amt * 3.6) * (1.0 + g_puddle * 1.5) * (1.0 + g_water * 0.9);
+        let glass_env = pmode == 8 && u.cab_params.x > 0.5;
+        if interior || glass_env {
+            // mirror directions inside the cab hit the lit ceiling / panels, the glass ring or the walls
+            let ce = cab_env(in.world_pos, refl_dir, cab_c, cab_floor_y, cab_s, u.env_params.y, sky_refl, rough);
+            let sun_k = select(sky_vis * sky_vis, 0.0, glass_env);
+            let env_vis_i = select(pow(1.0 - rough, 1.4), mix(0.55, 1.0, 1.0 - rough), glass_env);
+            ibl_spec = (ce + sun_refl * sun_k) * fresnel * env_vis_i * total_ao * (0.64 + metal * 0.78) * select(1.0, 1.0 + glass_amt * 1.5, glass_env);
+            if glass_env {
+                // the pane reflects a fraction of the lit room and transmits the rest: handled through coverage so the reflection
+                // is visible against a dark night sky as well as a bright day one
+                let fg = 0.04 + 0.96 * pow(1.0 - abs(dot(n, v)), 5.0);
+                glass_rad = ce * env_vis_i;
+                glass_fa = clamp(fg * 1.15, 0.0, 0.8);
+                ibl_spec = vec3<f32>(0.0);
+            }
+        }
 
         // 3-Layer Control Tower Cab Architectural Lighting (Warm Ceiling Specular + Cyan Console Bounce + Amber Perimeter Floor Wash)
         var cab_diff = vec3<f32>(0.0);
@@ -2615,8 +2842,9 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
             let cl_h = normalize(cl_dir + v);
             let cl_spec_brdf = ggx_spec(max(dot(n, cl_h), 0.0), ndotv, max(cl_ndotl, 0.001), rough, f0);
             let warm_ceil = vec3<f32>(1.35, 1.06, 0.74) * att * total_ao;
-            cab_diff += warm_ceil * (cl_ndotl * 0.75 + 0.25) * 0.85;
-            cab_spec += warm_ceil * cl_spec_brdf * cl_ndotl * 0.90;
+            let warm_k = select(1.0, 0.18, interior);
+            cab_diff += warm_ceil * (cl_ndotl * 0.75 + 0.25) * 0.85 * warm_k;
+            cab_spec += warm_ceil * cl_spec_brdf * cl_ndotl * 0.90 * warm_k;
 
             // Layer B: Cool Cyan STARS+ Console Bounce illuminating front desks & floor
             let console_pos = u.cab_light_pos.xyz + vec3<f32>(0.0, -1.75, -2.1);
@@ -2633,6 +2861,12 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
             // Layer C: Warm Amber Under-Sill Perimeter Wash near floor
             let low_wash = smoothstep(1.2, 0.0, max(cab_h, 0.0)) * att * total_ao;
             cab_diff += vec3<f32>(1.1, 0.68, 0.30) * low_wash * 0.22;
+        }
+
+        if interior {
+            let tl = cab_troffers(in.world_pos, n, v, rough, f0, cab_c, cab_floor_y, cab_s, u.env_params.y);
+            cab_diff += tl.diff * total_ao;
+            cab_spec += tl.spec * total_ao;
         }
 
         // handheld flashlight: warm-white spot with a soft cone edge and distance falloff
@@ -2665,6 +2899,11 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     }
 
     lit_color += emissive;
+    if glass_fa > 0.0 {
+        let a0 = out_alpha;
+        out_alpha = a0 + glass_fa - a0 * glass_fa;
+        lit_color = (lit_color * a0 + glass_rad * glass_fa) / max(out_alpha, 0.001);
+    }
     let flash = lightning_now();
     if flash > 0.001 && unlit < 0.5 && !in_cab_early {
         lit_color += albedo * vec3<f32>(0.60, 0.66, 1.0) * flash * 2.2 * (0.45 + 0.55 * base_n.y) * ao

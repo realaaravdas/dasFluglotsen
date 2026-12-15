@@ -201,7 +201,30 @@ fn fs_ssao(in: PostOut) -> @location(0) vec4<f32> {
         let fall = 1.0 - clamp(len / ao_r, 0.0, 1.0);
         occ += max(dot(n, v) / len - 0.2, 0.0) * fall * fall * 2.0;
     }
-    let ao = clamp(1.0 - occ * 1.5 / f32(n_ao), 0.0, 1.0);
+    var ao = clamp(1.0 - occ * 1.5 / f32(n_ao), 0.0, 1.0);
+    // ---- contact occlusion (R = 0.3 m): grounds small objects, cable runs, keys, tile edges, seams ----
+    if zc < 60.0 {
+        let ao_r2 = 0.30;
+        let ruv2 = clamp(ao_r2 * pp.cam_fwd.w / zc * 0.5, 2.0 * pp.screen.w, 70.0 * pp.screen.w);
+        var occ2 = 0.0;
+        let n2 = 10;
+        for (var i = 0; i < n2; i = i + 1) {
+            let t = (f32(i) + 0.5) / f32(n2);
+            let a = rot * 1.3 + f32(i) * 2.399963;
+            let r = ruv2 * (0.10 + 0.90 * t);
+            let suv = uv + vec2<f32>(cos(a) / aspect, sin(a)) * r;
+            if suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0 { continue; }
+            let zq = dl_uv(suv);
+            if is_sky_z(zq) { continue; }
+            let q = world_from(suv, zq);
+            let v = q - pc;
+            let len = max(length(v), 1e-3);
+            let fall = 1.0 - clamp(len / ao_r2, 0.0, 1.0);
+            occ2 += max(dot(n, v) / len - 0.12, 0.0) * fall * fall * 2.2;
+        }
+        let ao2 = clamp(1.0 - occ2 * 1.7 / f32(n2), 0.0, 1.0);
+        ao = ao * mix(1.0, ao2, 1.0 - smoothstep(25.0, 60.0, zc));
+    }
 
     // ---- one-bounce diffuse GI (R = 5 m): gather lit radiance from nearby screen surfaces ----
     var gi = vec3<f32>(0.0);

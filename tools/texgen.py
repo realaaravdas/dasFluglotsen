@@ -17,7 +17,10 @@ from PIL import Image, ImageDraw, ImageFont, ImageFile
 ImageFile.MAXBLOCK = 1 << 27   # big optimised JPEGs need a large encoder block
 
 F = np.float32
-TILE_M = {"alu_panel": 2.4, "steel_rust": 0.8, "rubber": 0.5, "paint_veh": 1.2, "paint_air": 3.2, "tyre": 0.0}
+TILE_M = {"alu_panel": 2.4, "steel_rust": 0.8, "rubber": 0.5, "paint_veh": 1.2, "paint_air": 3.2, "tyre": 0.0,
+          # interior families (tower cab): ~0.5-2 mm per texel
+          "carpet": 0.5, "ceiling": 0.6, "laminate": 0.5, "paint_wall": 1.0, "brushed": 0.4, "plastic": 0.3,
+          "fabric": 0.25, "wood": 0.8, "granite": 0.4, "skin": 0.2, "hair": 0.1}
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -293,6 +296,231 @@ def tyre(n=512, seed=41, name="AERO RADIAL  TUBELESS  32PR  MAX 225 MPH  NITROGE
 
 
 # ----------------------------------------------------------------------------------------------------------------------
+# interior families (control-tower cab): roughness is written as 0.8 * multiplier (the engine multiplies the material's roughness)
+# ----------------------------------------------------------------------------------------------------------------------
+def _hairlines(n, seed, count, lmin, lmax, vmin=60, vmax=220, width=1):
+    rng = np.random.default_rng(seed)
+    im = Image.new("L", (n, n), 0)
+    d = ImageDraw.Draw(im)
+    for _ in range(count):
+        x, y = rng.integers(0, n, 2)
+        a = rng.uniform(0, math.pi)
+        l = rng.uniform(lmin, lmax)
+        v = int(rng.uniform(vmin, vmax))
+        for ox in (-n, 0, n):
+            for oy in (-n, 0, n):
+                d.line([(x + ox, y + oy), (x + ox + l * math.cos(a), y + oy + l * math.sin(a))], fill=v, width=width)
+    return np.asarray(im, F) / 255.0
+
+
+def carpet(n=512, seed=61):
+    """Commercial loop-pile carpet tile (0.5 m repeat, ~1 mm/texel): individual yarn loops, tonal clumping, traffic flattening, flecks."""
+    mpp = TILE_M["carpet"] / n
+    loop = tile_noise(n, 0.15, seed)                              # per-texel yarn
+    loop2 = blur(loop, 1)
+    clump = tile_noise(n, 1.5, seed + 1)
+    clump2 = tile_noise(n, 0.9, seed + 2)
+    wear = sstep(tile_noise(n, 1.9, seed + 3), 0.45, 0.85)
+    fleck = _speckle((n, n), seed + 4, 0.012, 0.5)
+    fleck2 = _speckle((n, n), seed + 5, 0.010, 0.5)
+    stain = sstep(tile_noise(n, 2.1, seed + 6), 0.72, 0.92) * 0.10
+    col = 0.93 + (loop2 - 0.5) * 0.30 + (clump - 0.5) * 0.14 + (clump2 - 0.5) * 0.05 + fleck * 0.12 - fleck2 * 0.16 - wear * 0.06 - stain
+    rough = 0.8 * (1.0 + (loop - 0.5) * 0.10 - wear * 0.10)
+    hm = ((loop2 - 0.5) * 0.0011 + (loop - 0.5) * 0.0004 + (clump - 0.5) * 0.0016) * (1.0 - wear * 0.55)
+    nm = normal_from_height_phys(hm, mpp, mpp, 0.9)
+    return _pack(col, rough, np.ones((n, n), F), nm)
+
+
+def ceiling(n=512, seed=71):
+    """Mineral-fibre acoustic ceiling tile, one 0.6 m tile per repeat: fine grain, wormy fissures, pin-holes, tegular reveal edge."""
+    mpp = TILE_M["ceiling"] / n
+    grain = tile_noise(n, 0.7, seed)
+    low = tile_noise(n, 1.6, seed + 1)
+    rid = 1.0 - np.abs(2 * tile_noise(n, 1.8, seed + 2) - 1.0)           # ridged noise -> worm-like crack lines
+    fiss = sstep(rid, 0.955, 0.995) * sstep(tile_noise(n, 1.0, seed + 3), 0.35, 0.65)
+    rid2 = 1.0 - np.abs(2 * tile_noise(n, 1.3, seed + 4) - 1.0)
+    fiss2 = sstep(rid2, 0.975, 0.998) * 0.7
+    holes = _speckle((n, n), seed + 5, 0.0030, 1.4)
+    holes = sstep(blur(holes, 1), 0.18, 0.55)
+    x = (np.arange(n, dtype=F) + 0.5)
+    ex = np.minimum(x, n - x)
+    edge = np.minimum(ex[None, :], ex[:, None])
+    reveal = 1.0 - sstep(edge, 3.0, 9.0)                                 # darker, recessed 8 mm rim
+    lip = np.exp(-((edge - 9.0) / 1.6) ** 2)
+    col = 0.965 + (grain - 0.5) * 0.07 + (low - 0.5) * 0.05 - fiss * 0.20 - fiss2 * 0.12 - holes * 0.38 - reveal * 0.22 - lip * 0.03
+    rough = 0.8 * (1.02 + (grain - 0.5) * 0.06)
+    hm = (grain - 0.5) * 0.00045 - fiss * 0.0006 - fiss2 * 0.0004 - holes * 0.0011 - reveal * 0.0030
+    nm = normal_from_height_phys(hm, mpp, mpp, 1.0)
+    return _pack(col, rough, np.ones((n, n), F), nm)
+
+
+def laminate(n=512, seed=81):
+    """High-pressure laminate / powder-coat on console tops and bodies (0.5 m repeat): orange peel, hairline scratches, finger smudges."""
+    mpp = TILE_M["laminate"] / n
+    peel = tile_noise(n, 0.85, seed)
+    fine = tile_noise(n, 0.3, seed + 1)
+    smudge = sstep(tile_noise(n, 1.9, seed + 2), 0.45, 0.9)
+    smudge2 = sstep(tile_noise(n, 1.4, seed + 3), 0.55, 0.95)
+    sc = _hairlines(n, seed + 4, 90, 18, 140, 40, 200)
+    sc2 = _hairlines(n, seed + 5, 40, 40, 200, 30, 120)
+    dust = _speckle((n, n), seed + 6, 0.0006, 0.8)
+    col = 0.975 + (peel - 0.5) * 0.025 - smudge * 0.025 + dust * 0.06 + sc * 0.055 + sc2 * 0.03 - smudge2 * 0.012
+    rough = 0.8 * (1.0 - smudge * 0.22 - smudge2 * 0.1 + sc * 0.28 + (peel - 0.5) * 0.10)
+    hm = (peel - 0.5) * 0.00014 + (fine - 0.5) * 0.00004 - sc * 0.00006
+    nm = normal_from_height_phys(hm, mpp, mpp, 1.4)
+    return _pack(col, rough, np.ones((n, n), F), nm)
+
+
+def paint_wall(n=512, seed=91):
+    """Roller-applied matt wall paint on plaster board (1 m repeat, 2 mm/texel): stipple, roller lap marks, faint stains and scuffs."""
+    mpp = TILE_M["paint_wall"] / n
+    stip = tile_noise(n, 0.55, seed)
+    stip2 = tile_noise(n, 0.95, seed + 1)
+    low = tile_noise(n, 1.9, seed + 2)
+    roll = np.repeat(smooth_resize(tile_noise(8, 0.8, seed + 3, w=64), n, 1), n, 1)[:, :n]  # faint vertical roller bands
+    roll = smooth_resize(tile_noise(4, 0.8, seed + 3, w=24), n, n)
+    scuff = _hairlines(n, seed + 4, 26, 10, 60, 30, 110, 2)
+    scuff = blur(scuff, 1)
+    stain = sstep(tile_noise(n, 2.0, seed + 5), 0.6, 0.95)
+    col = 0.975 + (stip2 - 0.5) * 0.035 + (low - 0.5) * 0.04 + (roll - 0.5) * 0.025 - scuff * 0.07 - stain * 0.05
+    rough = 0.8 * (1.02 + (stip - 0.5) * 0.10 + scuff * 0.15)
+    hm = (stip - 0.5) * 0.00060 + (stip2 - 0.5) * 0.00045 + (roll - 0.5) * 0.0003
+    nm = normal_from_height_phys(hm, mpp, mpp, 1.2)
+    return _pack(col, rough, np.ones((n, n), F), nm)
+
+
+def brushed(n=512, seed=101):
+    """Satin / brushed anodised aluminium and powder-coated steel (0.4 m repeat): long brush grain along u, hairline scratches, fingerprints."""
+    mpp = TILE_M["brushed"] / n
+    strands = smooth_resize(tile_noise(n, 0.35, seed, w=10), n, n)          # long streaks along x
+    fine = tile_noise(n, 0.3, seed + 1)
+    brush = strands * 0.6 + fine * 0.4
+    sc = _hairlines(n, seed + 2, 70, 30, 200, 40, 200)
+    sc = np.maximum(sc * 0.0, sc)
+    finger = sstep(tile_noise(n, 1.9, seed + 3), 0.5, 0.9)
+    dust = _speckle((n, n), seed + 4, 0.0005, 0.8)
+    col = 0.95 + (brush - 0.5) * 0.10 + sc * 0.07 - finger * 0.04 + dust * 0.05
+    rough = 0.8 * (1.0 + (brush - 0.5) * 0.30 + finger * 0.20 - sc * 0.10)
+    metal = 1.0 - finger * 0.05 - dust * 0.2
+    hm = (brush - 0.5) * 0.00014 - sc * 0.00010
+    nm = normal_from_height_phys(hm, mpp, mpp, 1.5)
+    return _pack(col, rough, metal, nm)
+
+
+def plastic(n=512, seed=111):
+    """Moulded ABS / polycarbonate (0.3 m repeat, 0.6 mm/texel): VDI grain, mould flow marks, finger oil, dust."""
+    mpp = TILE_M["plastic"] / n
+    grain = tile_noise(n, 0.30, seed)
+    grain2 = blur(grain, 1)
+    flow = tile_noise(n, 1.7, seed + 1)
+    oil = sstep(tile_noise(n, 1.8, seed + 2), 0.5, 0.9)
+    dust = _speckle((n, n), seed + 3, 0.0009, 0.9)
+    wear = _hairlines(n, seed + 4, 30, 10, 90, 40, 160)
+    col = 0.97 + (flow - 0.5) * 0.05 + (grain - 0.5) * 0.05 + dust * 0.08 + wear * 0.05
+    rough = 0.8 * (1.0 + (grain - 0.5) * 0.14 - oil * 0.22 + wear * 0.15)
+    hm = (grain2 - 0.5) * 0.00032 + (grain - 0.5) * 0.00012 + (flow - 0.5) * 0.00012
+    nm = normal_from_height_phys(hm, mpp, mpp, 1.3)
+    return _pack(col, rough, np.ones((n, n), F), nm)
+
+
+def fabric(n=512, seed=121):
+    """Woven upholstery / mesh fabric (0.25 m repeat, 0.5 mm/texel): 2.0 mm twill threads, fibre fuzz, pilling, wear."""
+    mpp = TILE_M["fabric"] / n
+    pitch = 4.0
+    y, x = np.mgrid[0:n, 0:n].astype(F)
+    u = (x / pitch) % 1.0
+    v = (y / pitch) % 1.0
+    iu = np.floor(x / pitch).astype(int)
+    iv = np.floor(y / pitch).astype(int)
+    over = (((iu + iv) // 1) % 4 < 2)                                      # 2/2 twill-like over-under
+    warp = np.sin(np.pi * u) ** 0.8 * (0.55 + 0.45 * np.sin(np.pi * v))
+    weft = np.sin(np.pi * v) ** 0.8 * (0.55 + 0.45 * np.sin(np.pi * u))
+    hgt = np.where(over, warp, weft)
+    fuzz = tile_noise(n, 0.25, seed)
+    thr = np.random.default_rng(seed).uniform(-1, 1, (n // 4 + 2, n // 4 + 2)).astype(F)
+    tone = thr[iv % thr.shape[0], iu % thr.shape[1]] * 0.05
+    low = tile_noise(n, 1.7, seed + 1)
+    pill = _speckle((n, n), seed + 2, 0.0006, 1.0)
+    # soft creases / folds (elongated ridged noise): clothing is never flat
+    fold = 1.0 - np.abs(2 * smooth_resize(tile_noise(n, 1.6, seed + 3, w=n // 3), n, n) - 1.0)
+    fold = sstep(fold, 0.78, 0.98)
+    col = 0.90 + hgt * 0.14 + tone + (fuzz - 0.5) * 0.06 + (low - 0.5) * 0.06 + pill * 0.06 - fold * 0.07
+    rough = 0.8 * (1.04 + (fuzz - 0.5) * 0.06)
+    hm = hgt * 0.00055 + (fuzz - 0.5) * 0.00015 + fold * 0.0016
+    nm = normal_from_height_phys(hm, mpp, mpp, 1.6)
+    return _pack(col, rough, np.ones((n, n), F), nm)
+
+
+def wood(n=512, seed=131):
+    """Walnut veneer (0.8 m repeat): flat-sawn cathedral grain along u, open pores, tonal bands, satin lacquer wear."""
+    mpp = TILE_M["wood"] / n
+    warp = tile_noise(n, 1.8, seed)
+    warp2 = tile_noise(n, 1.2, seed + 1)
+    yy = (np.arange(n, dtype=F)[:, None] / n) + 0.0 * warp
+    ring = 0.5 + 0.5 * np.sin(2 * math.pi * (yy * 34.0 + warp * 1.5 + warp2 * 0.5))
+    ring = smear(ring, 0.0001 + 2.0, axis=1) * 0 + ring                     # (grain runs along x already: rows vary)
+    pores = smooth_resize(tile_noise(n, 0.4, seed + 2, w=n // 8), n, n)
+    pores = sstep(pores, 0.62, 0.82) * (0.6 + 0.4 * ring)
+    band = tile_noise(n, 1.8, seed + 3)
+    col_g = 0.86 + ring * 0.11 + (band - 0.5) * 0.12 - pores * 0.16
+    col = np.stack([col_g * 1.04, col_g * 0.97, col_g * 0.88], -1)
+    rough = 0.8 * (1.0 + pores * 0.35 - ring * 0.08)
+    hm = -pores * 0.0004 + (ring - 0.5) * 0.00018
+    nm = normal_from_height_phys(hm, mpp, mpp, 1.1)
+    return _pack(col, rough, np.ones((n, n), F), nm)
+
+
+def granite(n=512, seed=141):
+    """Polished dark granite (0.4 m repeat): mica / feldspar flecks, faint veining, micro-pits."""
+    mpp = TILE_M["granite"] / n
+    low = tile_noise(n, 1.6, seed)
+    fleck = _speckle((n, n), seed + 1, 0.020, 0.8)
+    fleck2 = _speckle((n, n), seed + 2, 0.015, 0.7)
+    vein = sstep(1.0 - np.abs(2 * tile_noise(n, 1.8, seed + 3) - 1.0), 0.93, 0.99)
+    pit = _speckle((n, n), seed + 4, 0.0007, 0.9)
+    col = 0.92 + (low - 0.5) * 0.18 + fleck * 0.55 - fleck2 * 0.12 + vein * 0.10 - pit * 0.15
+    rough = 0.8 * (1.0 + pit * 0.6 + (low - 0.5) * 0.15)
+    hm = -pit * 0.0003 + (fleck - 0.5) * 0.00004
+    nm = normal_from_height_phys(hm, mpp, mpp, 0.8)
+    return _pack(col, rough, np.ones((n, n), F), nm)
+
+
+def skin(n=512, seed=151):
+    """Human skin (0.2 m repeat, 0.4 mm/texel): pores, fine creases, faint redness / freckle mottling, oily sheen variation."""
+    mpp = TILE_M["skin"] / n
+    low = tile_noise(n, 1.8, seed)
+    mid = tile_noise(n, 1.0, seed + 1)
+    fine = tile_noise(n, 0.35, seed + 2)
+    pores = _speckle((n, n), seed + 3, 0.0042, 1.5)
+    pores = sstep(blur(pores, 1), 0.15, 0.6)
+    crease = 1.0 - np.abs(2 * tile_noise(n, 1.5, seed + 4) - 1.0)
+    crease = sstep(crease, 0.93, 0.99) * 0.8
+    freck = sstep(_speckle((n, n), seed + 5, 0.0012, 2.4), 0.2, 0.8) * sstep(tile_noise(n, 1.6, seed + 6), 0.5, 0.9)
+    red = sstep(low, 0.45, 0.85)
+    gcol = 0.97 + (mid - 0.5) * 0.05 - pores * 0.10 - crease * 0.06 - freck * 0.10
+    col = np.stack([gcol + red * 0.025, gcol - red * 0.03 - freck * 0.02, gcol - red * 0.045 - freck * 0.04], -1)
+    rough = 0.8 * (1.0 + (fine - 0.5) * 0.18 + pores * 0.28 - (1 - red) * 0.08)
+    hm = -pores * 0.00016 - crease * 0.00012 + (fine - 0.5) * 0.00004 + (mid - 0.5) * 0.00010
+    nm = normal_from_height_phys(hm, mpp, mpp, 1.4)
+    return _pack(col, rough, np.ones((n, n), F), nm)
+
+
+def hair(n=512, seed=161):
+    """Hair (0.1 m repeat, 0.2 mm/texel): fine strands along u with colour / gloss variation."""
+    mpp = TILE_M["hair"] / n
+    strand = smooth_resize(tile_noise(n, 0.2, seed, w=96), n, n)
+    str2 = smooth_resize(tile_noise(n, 0.3, seed + 1, w=24), n, n)
+    low = tile_noise(n, 1.4, seed + 2)
+    clump = smooth_resize(tile_noise(n, 0.5, seed + 7, w=14), n, n)         # ~7 mm wide locks of hair along u
+    clump2 = smooth_resize(tile_noise(n, 0.6, seed + 8, w=34), n, n)
+    col = 0.80 + (strand - 0.5) * 0.40 + (str2 - 0.5) * 0.22 + (low - 0.5) * 0.18 + (clump - 0.5) * 0.30 + (clump2 - 0.5) * 0.14
+    rough = 0.8 * (1.0 + (strand - 0.5) * 0.35 + (low - 0.5) * 0.10 - (clump - 0.5) * 0.30)
+    hm = (strand - 0.5) * 0.00012 + (clump - 0.5) * 0.0010 + (clump2 - 0.5) * 0.0004
+    nm = normal_from_height_phys(hm, mpp, mpp, 1.8)
+    return _pack(col, rough, np.ones((n, n), F), nm)
+
+
+# ----------------------------------------------------------------------------------------------------------------------
 # per-aircraft fuselage map
 # ----------------------------------------------------------------------------------------------------------------------
 def fuselage(L, D=3.8, w=2048, h=1024, seed=51, win_y=0.30, doors=(), wing_t=0.40, cargo=False, pitch=None):
@@ -404,7 +632,9 @@ def fuselage(L, D=3.8, w=2048, h=1024, seed=51, win_y=0.30, doors=(), wing_t=0.4
     return _pack(np.stack([colr, colg, colb], -1), rough, metal, nm)
 
 
-SETS = {"alu_panel": alu_panel, "paint_air": paint_air, "paint_veh": paint_veh, "steel_rust": steel_rust, "rubber": rubber, "tyre": tyre}
+SETS = {"alu_panel": alu_panel, "paint_air": paint_air, "paint_veh": paint_veh, "steel_rust": steel_rust, "rubber": rubber, "tyre": tyre,
+        "carpet": carpet, "ceiling": ceiling, "laminate": laminate, "paint_wall": paint_wall, "brushed": brushed, "plastic": plastic,
+        "fabric": fabric, "wood": wood, "granite": granite, "skin": skin, "hair": hair}
 _cache = {}
 
 

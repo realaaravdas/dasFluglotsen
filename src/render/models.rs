@@ -157,7 +157,7 @@ pub struct ModelTexLib {
 pub const TILE_RES: u32 = 512;
 pub const FUS_W: u32 = 2048;
 pub const FUS_H: u32 = 1024;
-pub const MAX_TILE_LAYERS: usize = 12;
+pub const MAX_TILE_LAYERS: usize = 24;
 pub const MAX_FUS_LAYERS: usize = 16;
 
 static LIB: OnceLock<ModelLib> = OnceLock::new();
@@ -251,6 +251,18 @@ fn tile_metres(key: &str) -> f32 {
         "paint_veh" => 1.2,
         "paint_air" => 3.2,
         "tyre" => 0.0,
+        // control-tower interior families (tools/texgen.py TILE_M)
+        "carpet" => 0.5,
+        "ceiling" => 0.6,
+        "laminate" => 0.5,
+        "paint_wall" => 1.0,
+        "brushed" => 0.4,
+        "plastic" => 0.3,
+        "fabric" => 0.25,
+        "wood" => 0.8,
+        "granite" => 0.4,
+        "skin" => 0.2,
+        "hair" => 0.1,
         _ => 1.0,
     }
 }

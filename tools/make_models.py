@@ -350,6 +350,19 @@ class Model:
         "paint_car_a": ("paint_veh", 1.0), "paint_car_b": ("paint_veh", 1.0), "paint_car_c": ("paint_veh", 1.0), "paint_car_d": ("paint_veh", 1.0),
         "paint_car_e": ("paint_veh", 1.0), "paint_car_f": ("paint_veh", 1.0),
     }
+    # control-tower cab: interior material -> interior texture family (overrides the aircraft / vehicle mapping above for tower_* models)
+    TEXMAP_TOWER = {
+        "carpet_a": ("carpet", 1.0), "carpet_b": ("carpet", 1.0), "carpet_c": ("carpet", 1.0), "carpet_d": ("carpet", 1.0),
+        "carpet_e": ("carpet", 1.0), "carpet_worn": ("carpet", 1.0), "floor_dark": ("rubber", 1.0),
+        "wall_paint": ("paint_wall", 1.0), "cream": ("paint_wall", 1.0), "wall_panel": ("laminate", 1.0),
+        "ceil_tile": ("ceiling", 1.0), "ceil_grid": ("brushed", 1.0),
+        "console_top": ("laminate", 1.0), "console_body": ("laminate", 1.0), "console_kick": ("plastic", 1.0),
+        "trim_dark": ("brushed", 1.0), "mullion": ("brushed", 1.0), "alu": ("brushed", 1.0), "steel": ("brushed", 1.0),
+        "rack_plate": ("brushed", 1.0), "rack_body": ("plastic", 1.0), "monitor_shell": ("plastic", 1.0),
+        "bezel": ("plastic", 1.0), "keyboard": ("plastic", 1.0), "keycap": ("plastic", 1.0), "chair_plastic": ("plastic", 1.0),
+        "chair_mesh": ("fabric", 1.0), "chair_seat": ("fabric", 1.0),
+        "wood_walnut": ("wood", 1.0), "granite": ("granite", 1.0),
+    }
     PAINT_AIR_MATS = ("livery_tail", "livery_trim", "radome", "spinner_white")
     FUSELAGE_MATS = ("livery_body",)   # keep the engine's UVs (t, theta/2pi); fuselage atlas embedded when meta has len
 
@@ -411,10 +424,15 @@ class Model:
                        "emissiveFactor": list(em)}
                 if use_tex:
                     ts = None
-                    if base in self.TEXMAP:
-                        fam, sc = self.TEXMAP[base]
+                    tmap = self.TEXMAP_TOWER if self.name.startswith("tower_") else self.TEXMAP
+                    if self.name.startswith(("staff_", "civ")):
+                        fam_p = {"vest": "fabric", "helm": "fabric", "trousers": "fabric", "jeans": "fabric", "skin_1": "skin", "skin_2": "skin", "skin_3": "skin",
+                                 "skin_4": "skin", "hair_black": "hair", "hair_brown": "hair", "hair_blond": "hair", "hair_grey": "hair", "hair_red": "hair"}
+                        tmap = {k: (v, 1.0) for k, v in fam_p.items()}
+                    if base in tmap:
+                        fam, sc = tmap[base]
                         ts = tex_set(fam)
-                        UV = self._triplanar(P, N, {"alu_panel": 1.6, "steel_rust": 0.8, "rubber": 0.5, "paint_veh": 1.2}[fam] / sc)
+                        UV = self._triplanar(P, N, {"alu_panel": 1.6, "steel_rust": 0.8, "rubber": 0.5, "paint_veh": 1.2}.get(fam, 1.0) / sc)
                     elif base == "tyre":
                         ts = tex_set("tyre")
                     elif base in self.FUSELAGE_MATS and is_air:

@@ -1411,6 +1411,12 @@ impl Simulation {
             };
         }
         self.tower.tick(ap, &mut self.state.current_tower_idx, dt);
+        // cab / balcony footsteps go out through the player foley queue
+        let (on_grating, n) = std::mem::take(&mut self.tower.steps_due);
+        if n > 0 && !self.player.is_away() && !self.tower.drone.active {
+            let surface = if on_grating { walk::Surface::Metal } else { walk::Surface::Carpet };
+            self.player.push_audio(player::AudioEvent::Footstep { surface, vol: if on_grating { 0.7 } else { 0.5 }, sprint: false });
+        }
         self.step_drone(dt);
         if self.tower.cutscene != CutsceneKind::None {
             let meta = self.tower.cutscene_meta(ap, self.state.current_tower_idx);
@@ -2601,6 +2607,31 @@ mod tests {
         let edge_r = (r * 0.84).max(4.4);
         assert!(x > edge_r + 0.5, "never reached the balcony: x={x} z={z} edge={edge_r}");
         assert!(tower::balcony_walkable(r, x, z));
+    }
+
+    #[test]
+    fn player_glides_round_the_balcony_along_the_railing() {
+        let mut sim = Simulation::new();
+        sim.start_freeform("KSFO", Some(14.0), Some(WeatherType::Clear));
+        sim.tower.cutscene = tower::CutsceneKind::None;
+        let r = sim.current_airport().towers[0].cab_radius_m;
+        let mid = (tower::balcony_glass_r(r) + 0.6 + tower::balcony_outer_r(r) - 0.4) * 0.5;
+        let b = tower::BALCONY_DOOR_DEG.to_radians();
+        sim.tower.player_local_pos = [b.sin() * mid, 1.68, -b.cos() * mid];
+        // walk diagonally into the railing: the step should keep its tangential part and carry us round the ring
+        sim.tower.yaw_deg = tower::BALCONY_DOOR_DEG + 45.0;
+        let mut steps = 0;
+        for _ in 0..150 {
+            sim.tower.move_player(1.0, 0.0, 0.0, 0.0, r, 0.02);
+            sim.tick(0.0);
+            steps += sim.player.audio_events.drain(..).filter(|e| matches!(e, player::AudioEvent::Footstep { surface: walk::Surface::Metal, .. })).count();
+        }
+        let (x, z) = (sim.tower.player_local_pos[0], sim.tower.player_local_pos[2]);
+        assert!(tower::balcony_walkable(r, x, z));
+        let moved_deg = (x.atan2(-z).to_degrees() - tower::BALCONY_DOOR_DEG).rem_euclid(360.0);
+        assert!(moved_deg > 15.0 && moved_deg < 180.0, "stuck at the railing: moved {moved_deg} deg round the ring");
+        assert!((x * x + z * z).sqrt() > tower::balcony_outer_r(r) - 0.6, "should be riding the railing");
+        assert!(steps >= 4, "footsteps on the grating: {steps}");
     }
 
     #[test]

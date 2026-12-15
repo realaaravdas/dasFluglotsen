@@ -285,6 +285,43 @@ fn heading_of(dx: f32, dz: f32) -> f32 {
     dx.atan2(-dz).to_degrees()
 }
 
+/// Signed smallest difference a - b in degrees (-180..180).
+fn ang_diff(a: f32, b: f32) -> f32 {
+    (a - b + 540.0).rem_euclid(360.0) - 180.0
+}
+
+fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The point `dist` metres further along the route from `pos` (through waypoints `path[i..]`).
+fn lookahead(path: &[[f32; 2]], i: usize, pos: [f32; 2], dist: f32) -> [f32; 2] {
+    let mut left = dist;
+    let mut a = pos;
+    for &b in &path[i..] {
+        let l = (b[0] - a[0]).hypot(b[1] - a[1]);
+        if l >= left {
+            let t = left / l.max(1e-6);
+            return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        }
+        left -= l;
+        a = b;
+    }
+    a
+}
+
+/// Remaining route length from `pos` through `path[i..]`.
+fn route_left(path: &[[f32; 2]], i: usize, pos: [f32; 2]) -> f32 {
+    let mut a = pos;
+    let mut sum = 0.0;
+    for &b in &path[i..] {
+        sum += (b[0] - a[0]).hypot(b[1] - a[1]);
+        a = b;
+    }
+    sum
+}
+
 /// Pick the next excursion for colleague `i` (never the one it is already on).
 fn pick_task(i: usize, c: &mut Colleague) -> ColTask {
     let u = lcg(&mut c.rng);
@@ -383,50 +420,95 @@ pub fn update(tw: &mut TowerSim, dt: f32) {
         c.sit_k += (target_sit - c.sit_k).clamp(-dt * 1.8, dt * 1.8);
         if !c.arrived {
             // ---- walking along the planned route ----
-            let Some(&wp) = c.path.get(c.path_i) else {
+            // People accelerate from a standstill, turn on the spot before setting off if they face away, steer in
+            // arcs toward a point a little further along the route (rounded corners), slow for sharp turns and brake
+            // into their spot; stride length grows with speed. Head glances toward the next turn or someone close.
+            if c.path_i >= c.path.len() {
                 c.arrived = true;
+                c.speed = 0.0;
                 c.pose = c.spot_pose;
                 c.pose_t = 0.0;
                 continue;
-            };
+            }
             // leave the chair first: only start moving once mostly standing
             if c.sit_k > 0.35 {
                 continue;
             }
-            let (px, pz) = (c.local_pos[0], c.local_pos[2]);
-            let (dx, dz) = (wp[0] - px, wp[1] - pz);
+            let pos = [c.local_pos[0], c.local_pos[2]];
+            // the rounded line must stay clear of furniture and the glass (tight through the balcony door)
+            let mut carrot = lookahead(&c.path, c.path_i, pos, 0.55);
+            if !segment_ok(r, pos, carrot) {
+                carrot = lookahead(&c.path, c.path_i, pos, 0.25);
+                if !segment_ok(r, pos, carrot) {
+                    carrot = c.path[c.path_i];
+                }
+            }
+            let (dx, dz) = (carrot[0] - pos[0], carrot[1] - pos[1]);
             let d = dx.hypot(dz);
-            let step = WALK_SPEED * dt * if i == 2 { 0.9 } else { 1.0 };
-            // yield to people in the way (the player included): slow down instead of walking through them
+            let remain = route_left(&c.path, c.path_i, pos);
+            let want = if d > 1e-3 { heading_of(dx, dz) } else { c.yaw_deg };
+            let err = ang_diff(want, c.yaw_deg).abs();
+            let pace = WALK_SPEED * [1.0, 1.08, 0.92][i % 3];
+            let mut v_t = if c.speed < 0.25 && err > 75.0 { 0.0 } else { pace * (1.0 - 0.55 * smooth(25.0, 100.0, err)) };
+            // brake into the spot: v² = 2·a·s with a ≈ 1.3 m/s²
+            v_t = v_t.min((2.0 * 1.3 * remain).sqrt().max(0.15));
+            // yield to people in the way (the player included): slow and veer, never walk through them
             let mut slow: f32 = 1.0;
-            if d > 0.01 {
+            let mut veer = [0.0f32, 0.0];
+            if d > 1e-3 {
                 let (ux, uz) = (dx / d, dz / d);
                 for (j, o) in others.iter().enumerate().map(|(j, o)| (j, *o)).chain(std::iter::once((usize::MAX, player))) {
                     if j == i {
                         continue;
                     }
-                    let (ox, oz) = (o[0] - px, o[1] - pz);
+                    let (ox, oz) = (o[0] - pos[0], o[1] - pos[1]);
                     let ahead = ox * ux + oz * uz;
-                    let side = (ox * uz - oz * ux).abs();
-                    if ahead > 0.0 && ahead < 0.9 && side < 0.5 {
-                        slow = slow.min(((ahead - 0.45) / 0.45).clamp(0.0, 1.0));
-                        // sidestep a little so two people never deadlock face to face
-                        c.local_pos[0] += -uz * 0.35 * dt * if j > i { 1.0 } else { -1.0 };
-                        c.local_pos[2] += ux * 0.35 * dt * if j > i { 1.0 } else { -1.0 };
+                    let side = ox * uz - oz * ux;
+                    if ahead > 0.0 && ahead < 1.2 && side.abs() < 0.6 {
+                        slow = slow.min(((ahead - 0.45) / 0.6).clamp(0.0, 1.0));
+                        // step aside, away from the other person (or a fixed side when dead ahead) so nobody deadlocks
+                        let s_dir = if side.abs() > 0.05 { -side.signum() } else if j > i { 1.0 } else { -1.0 };
+                        veer = [veer[0] - uz * 0.35 * s_dir, veer[1] + ux * 0.35 * s_dir];
                     }
                 }
             }
-            let mv = (step * slow).min(d);
-            if d > 0.02 {
-                c.local_pos[0] += dx / d * mv;
-                c.local_pos[2] += dz / d * mv;
-                c.yaw_deg = turn_toward(c.yaw_deg, heading_of(dx, dz), 300.0 * dt);
-                c.walk_phase += mv * std::f32::consts::TAU / 1.35;
+            v_t *= slow;
+            let acc = if v_t > c.speed { 1.5 } else { 2.6 };
+            c.speed += (v_t - c.speed).clamp(-acc * dt, acc * dt);
+            c.yaw_deg = turn_toward(c.yaw_deg, want, if c.speed < 0.3 { 260.0 } else { 190.0 } * dt);
+            let mv = (c.speed * dt).min(d);
+            if d > 1e-3 {
+                let nx = pos[0] + dx / d * mv + veer[0] * dt;
+                let nz = pos[1] + dz / d * mv + veer[1] * dt;
+                // the veer must not push anyone into furniture
+                if cell_ok(r, nx, nz) || !cell_ok(r, pos[0], pos[1]) {
+                    c.local_pos[0] = nx;
+                    c.local_pos[2] = nz;
+                } else {
+                    c.local_pos[0] += dx / d * mv;
+                    c.local_pos[2] += dz / d * mv;
+                }
             }
-            if d <= 0.06 || (mv >= d && d < 0.15) {
+            // stride: one gait cycle (two steps) is 0.95 m at a shuffle, ~1.45 m at full pace
+            c.walk_phase += mv * std::f32::consts::TAU / (0.95 + 0.42 * c.speed);
+            if c.speed < 0.12 && err > 6.0 {
+                // turning on the spot: small shuffling steps
+                c.walk_phase += dt * 3.2;
+            }
+            // head: look into the coming turn
+            let next_turn = c.path.get(c.path_i + 1).map(|n| heading_of(n[0] - pos[0], n[1] - pos[1])).unwrap_or(want);
+            let g_t = (ang_diff(next_turn, c.yaw_deg).to_radians() * 0.5).clamp(-0.6, 0.6);
+            c.glance += (g_t - c.glance) * (dt * 4.0).min(1.0);
+            // advance through waypoints (the last one must actually be reached)
+            let last = c.path_i + 1 >= c.path.len();
+            let wp = c.path[c.path_i];
+            let dw = (wp[0] - c.local_pos[0]).hypot(wp[1] - c.local_pos[2]);
+            let early = !last && dw < 0.35 && segment_ok(r, [c.local_pos[0], c.local_pos[2]], c.path[c.path_i + 1]);
+            if early || dw < 0.06 {
                 c.path_i += 1;
                 if c.path_i >= c.path.len() {
                     c.arrived = true;
+                    c.speed = 0.0;
                     c.pose = c.spot_pose;
                     c.pose_t = 0.0;
                 }
@@ -447,7 +529,14 @@ pub fn update(tw: &mut TowerSim, dt: f32) {
             continue;
         }
         // ---- arrived: face the work and count down ----
+        c.speed = 0.0;
         c.yaw_deg = turn_toward(c.yaw_deg, c.spot_yaw, 220.0 * dt);
+        // glance at the player walking past (people notice someone within a couple of metres)
+        let (qx, qz) = (player[0] - c.local_pos[0], player[1] - c.local_pos[2]);
+        let qd = qx.hypot(qz);
+        let rel = ang_diff(heading_of(qx, qz), c.yaw_deg);
+        let g_t = if qd < 2.2 && qd > 0.3 && rel.abs() < 110.0 { (rel.to_radians() * 0.7).clamp(-0.75, 0.75) } else { 0.0 };
+        c.glance += (g_t - c.glance) * (dt * 3.0).min(1.0);
         let at_sp = [c.spot_pos[0], c.spot_pos[1]];
         // settle exactly on the spot (seat / station)
         let (ex, ez) = (at_sp[0] - c.local_pos[0], at_sp[1] - c.local_pos[2]);

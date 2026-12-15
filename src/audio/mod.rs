@@ -404,6 +404,10 @@ pub fn build_ambience(sim: &crate::sim::Simulation, l: &spatial::Listener, slots
         WeatherType::WindShear => p.wind = (p.wind + 0.25).min(1.0),
         _ => {}
     }
+    // out on the tower balcony (~65 m up, no shelter) the wind roars harder than at ground level
+    if l.outdoors && !sim.player.is_away() && !sim.tower.drone.active {
+        p.wind = (p.wind * 1.35 + 0.22).min(1.0);
+    }
     p.muffle = if l.outdoors { 0.0 } else { 1.0 };
     p.gain = settings.ambience_gain();
     p

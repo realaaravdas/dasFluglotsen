@@ -35,6 +35,7 @@ pub(crate) const TEX_HOUSE_ROOF: u32 = 9;
 pub(crate) const TEX_TERRAZZO: u32 = 18;
 pub(crate) const TEX_PLASTER: u32 = 19;
 pub(crate) const TEX_ACOUSTIC: u32 = 20;
+pub(crate) const TEX_GRATING: u32 = 21;
 
 pub struct SceneBatches {
     pub opaque: Vec<Vec<InstanceRaw>>,
@@ -3161,23 +3162,30 @@ fn push_tower_balcony(batches: &mut SceneBatches, tw: &crate::data::airports::To
         let (sa, ca) = (ang.sin(), -ang.cos());
         let yaw = ang.to_degrees() + 90.0;
         let seg = std::f32::consts::TAU / n as f32;
-        // grating floor (perforated steel look through the pavement-style metal material)
+        // galvanised bar-grating deck panels (30 x 100 mm mesh texture, 0.6 m per repeat), bolted down on two radial joists
+        let arc = mid_r * seg * 1.06;
         batches.push(
             MeshKind::Box,
             inst_tex(
-                make_transform(o + Vec3::new(sa * mid_r, floor_y, ca * mid_r), yaw, 0.0, 0.0, Vec3::new(wdt, 0.07, mid_r * seg * 1.06)),
-                steel,
+                make_transform(o + Vec3::new(sa * mid_r, floor_y, ca * mid_r), yaw, 0.0, 0.0, Vec3::new(wdt, 0.07, arc)),
+                [0.92, 0.93, 0.95],
                 1.0,
                 [0.0; 3],
                 0.0,
-                0.55,
-                0.75,
+                0.5,
+                0.85,
                 0.0,
                 false,
-                TEX_ENAMEL,
-                [3.0, 1.0],
-                0.35,
+                TEX_GRATING,
+                [wdt / 0.6, arc / 0.6],
+                1.0,
             ),
+            false,
+        );
+        // panel seam: a flat bar between neighbouring grating panels
+        batches.push(
+            MeshKind::Box,
+            inst(make_transform(o + Vec3::new((ang + seg * 0.5).sin() * mid_r, floor_y + 0.037, -(ang + seg * 0.5).cos() * mid_r), (ang + seg * 0.5).to_degrees() + 90.0, 0.0, 0.0, Vec3::new(wdt, 0.006, 0.03)), [0.42, 0.44, 0.46], 1.0, [0.0; 3], 0.0, 0.45, 0.85, 0.0, false),
             false,
         );
         // toe plate
@@ -3382,10 +3390,12 @@ fn push_tower_structure(batches: &mut SceneBatches, tw: &crate::data::airports::
         );
         for k in 0..12 {
             let ang = (k as f32 * 30.0 + 15.0).to_radians();
-            let mr = tw.cab_radius_m * 1.0 + (br - tw.cab_radius_m) * 0.5;
+            // radial outrigger under the deck: from inside the cab skirt to just short of the edge beam (it used to poke out past the railing)
+            let (r0, r1) = (tw.cab_radius_m * 0.8, br - 0.15);
+            let mr = (r0 + r1) * 0.5;
             batches.push(
                 MeshKind::Box,
-                inst(make_transform(Vec3::new(tw.pos[0] + ang.sin() * mr, tw.cab_height_m - 1.0, tw.pos[2] - ang.cos() * mr), ang.to_degrees() + 90.0, 0.0, 0.0, Vec3::new(br - tw.cab_radius_m * 0.8, 0.12, 0.12)), [0.2, 0.22, 0.26], 1.0, [0.0; 3], 0.0, 0.5, 0.6, 0.0, false),
+                inst(make_transform(Vec3::new(tw.pos[0] + ang.sin() * mr, tw.cab_height_m - 0.62, tw.pos[2] - ang.cos() * mr), ang.to_degrees() + 90.0, 0.0, 0.0, Vec3::new(r1 - r0, 0.2, 0.14)), [0.2, 0.22, 0.26], 1.0, [0.0; 3], 0.0, 0.5, 0.6, 0.0, false),
                 false,
             );
         }
@@ -3671,7 +3681,7 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         }
     }
 
-    // --- exterior catwalk (unchanged) ---
+    // --- deck slab under the cab floor and balcony grating ---
     let segs = 10;
     // Exterior Perimeter Catwalk Steel Deck & Stanchion Guardrail around the Tower Cab
     let cat_r = r * 1.18;
@@ -3693,45 +3703,9 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         ),
         false,
     );
-    for i in 0..segs {
-        let p_ang = ((i as f32 + 0.5) / segs as f32) * std::f32::consts::TAU;
-        let px = p_ang.sin() * (cat_r * 0.98);
-        let pz = -p_ang.cos() * (cat_r * 0.98);
-        batches.push(
-            MeshKind::Cylinder,
-            inst(
-                make_transform(origin + Vec3::new(px, 0.34, pz), 0.0, 0.0, 0.0, Vec3::new(0.055, 0.72, 0.055)),
-                [0.64, 0.68, 0.74],
-                1.0,
-                [0.0, 0.0, 0.0],
-                0.0,
-                0.30,
-                0.85,
-                0.0,
-                false,
-            ),
-            false,
-        );
-        let r_ang = (i as f32 / segs as f32) * std::f32::consts::TAU;
-        let rx_p = r_ang.sin() * (cat_r * 0.98);
-        let rz_p = -r_ang.cos() * (cat_r * 0.98);
-        let seg_w = (cat_r * 0.98) * 2.0 * (std::f32::consts::PI / segs as f32).sin();
-        batches.push(
-            MeshKind::Box,
-            inst(
-                make_transform(origin + Vec3::new(rx_p, 0.68, rz_p), r_ang.to_degrees(), 0.0, 0.0, Vec3::new(seg_w, 0.04, 0.05)),
-                [0.72, 0.76, 0.82],
-                1.0,
-                [0.0, 0.0, 0.0],
-                0.0,
-                0.28,
-                0.85,
-                0.0,
-                false,
-            ),
-            false,
-        );
-    }
+    // (the old decagon guard rail that used to stand here cut straight chords across the balcony walkway; the real
+    // railing is drawn with the grating in `push_tower_balcony`)
+    let _ = segs;
 
     // --- console bays: horseshoe of workstations from -87 to +87 degrees; each position gets its own sign / kit ---
     const TOP_Y: f32 = 0.745;

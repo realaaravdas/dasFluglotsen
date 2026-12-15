@@ -853,6 +853,38 @@ impl<'a> E<'a> {
             cx += 6.0 * px;
         }
     }
+    /// A continuous pedestrian stream along the bay axis at local depth `lane_z`. Positions come from a coordinate
+    /// shared by every bay of a straight concourse run, so walkers carry on into the next bay instead of looping; each
+    /// person keeps a fixed slot in the stream (spacing jitter, some gaps), sways a little and gets a stride phase from
+    /// the distance walked.
+    fn stream(&mut self, lane_z: f32, fy: f32, lane: u32, dirn: f32, speed: f32, gap: f32) {
+        let axis_key = ((self.f.t.x.atan2(self.f.t.z) * 50.0).round() as i32) as u32;
+        let lane_seed = hash(axis_key.wrapping_mul(97).wrapping_add(lane * 7919));
+        let g0 = self.f.p.dot(self.f.t);
+        let half = self.len * 0.5;
+        let shift = dirn * speed * self.t;
+        let (lo, hi) = (g0 - half, g0 + half);
+        let n0 = ((lo - shift) / gap).floor() as i64 - 1;
+        let n1 = ((hi - shift) / gap).ceil() as i64 + 1;
+        let face = if dirn > 0.0 { std::f32::consts::FRAC_PI_2 } else { -std::f32::consts::FRAC_PI_2 };
+        for n in n0..=n1 {
+            let hn = hash(lane_seed ^ (n as u32).wrapping_mul(2654435761));
+            if hn % 4 == 0 {
+                continue; // a gap in the flow
+            }
+            let s = n as f32 * gap + shift + (h01(hn) - 0.5) * gap * 0.45;
+            if s < lo || s >= hi {
+                continue;
+            }
+            let x = s - g0;
+            let z = lane_z + (h01(hn + 1) - 0.5) * 0.9 + 0.06 * (self.t * 0.9 + n as f32).sin();
+            let phase = (s - n as f32 * gap) * dirn * std::f32::consts::TAU / 1.18 + h01(hn + 2) * 6.0;
+            self.pax(x, fy, z, face, PaxPose::Walk, hn, phase);
+            if hn & 1 == 0 {
+                self.case(x - dirn * 0.45, z + 0.2, fy, hn + 5);
+            }
+        }
+    }
     fn pax(&mut self, x: f32, y: f32, z: f32, face: f32, pose: PaxPose, sd: u32, phase: f32) {
         let pos = self.f.at(x, y, z);
         let dir = (self.f.o * face.cos() + self.f.t * face.sin()).normalize_or_zero();
@@ -1096,16 +1128,10 @@ fn air_bay(e: &mut E, st: &Style, tier: u8, gate: Option<&str>) {
         let pose = if h01(id) < 0.4 { PaxPose::Phone } else { PaxPose::Stand };
         e.pax(-2.2 + h01(id + 9) * 4.4, fy, 5.95, 0.0, pose, id, 0.0);
     }
-    if tier == 0 && hash(sd + 80) % 3 != 0 {
-        // walker with a roller bag, looping along the aisle
-        let speed = 0.9 + h01(sd + 81) * 0.4;
-        let dirn = if hash(sd + 82) & 1 == 0 { 1.0 } else { -1.0 };
-        let span = e.len - 1.0;
-        let u = ((e.t * speed * 0.17 + h01(sd + 83)) % 1.0 + 1.0) % 1.0;
-        let wx = (u - 0.5) * span * dirn;
-        let face = if dirn > 0.0 { std::f32::consts::FRAC_PI_2 } else { -std::f32::consts::FRAC_PI_2 };
-        e.pax(wx, fy, 2.35, face, PaxPose::Walk, sd + 84, e.t * 6.0 * speed + h01(sd) * 6.0);
-        e.case(wx - dirn * 0.45, 2.55, fy, sd + 85);
+    if tier == 0 {
+        // travellers with roller bags walking the aisle: a continuous stream from bay to bay (nobody loops inside
+        // one bay and pops back to its start)
+        e.stream(2.35, fy, 1, 1.0, 1.12, 9.5);
     }
     // plants, bins, vending
     let plant = sd % 3 == 1;
@@ -1263,14 +1289,9 @@ fn land_bay(e: &mut E, st: &Style, tier: u8) {
         e.bx(0.0, fy + 0.012, 5.6, 2.2, 0.025, 1.6, dim(st.accent, 0.8), 0.9);
     }
     // walkers between the rails and the glass
-    if tier == 0 && hash(sd + 90) % 3 != 0 {
-        let dirn = if hash(sd + 91) & 1 == 0 { 1.0f32 } else { -1.0 };
-        let speed = 1.0 + h01(sd + 92) * 0.4;
-        let u = ((e.t * speed * 0.15 + h01(sd + 93)) % 1.0 + 1.0) % 1.0;
-        let wx = (u - 0.5) * (e.len - 1.0) * dirn;
-        let face = if dirn > 0.0 { std::f32::consts::FRAC_PI_2 } else { -std::f32::consts::FRAC_PI_2 };
-        e.pax(wx, fy, 6.45, face, PaxPose::Walk, sd + 94, e.t * 6.0 * speed + h01(sd + 95) * 6.0);
-        e.case(wx - dirn * 0.45, 6.6, fy, sd + 96);
+    if tier == 0 {
+        // the opposite flow between the rails and the glass, a little brisker
+        e.stream(6.45, fy, 2, -1.0, 1.32, 12.0);
     }
     // luggage cart
     if sd % 3 == 0 {

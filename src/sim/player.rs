@@ -32,7 +32,41 @@ const BUGGY_WB: f32 = 1.9;
 const BUGGY_R: f32 = 0.82;
 const BUGGY_EYE: f32 = 1.28;
 pub const BUGGY_MAX_REVERSE: f32 = 2.5;
-pub const ELEVATOR_RIDE_S: f32 = 6.0;
+/// Longest possible elevator ride (cab <-> ground at a tall tower), for tests and timeouts.
+pub const ELEVATOR_RIDE_S: f32 = 14.0;
+/// Elevator car motion: acceleration (m/s²) and top speed (m/s), a fast high-rise lift.
+pub const ELEV_ACCEL: f32 = 3.2;
+pub const ELEV_VMAX: f32 = 13.0;
+/// Doors closing / opening, and stepping into / out of the car at the cab level.
+pub const ELEV_DOOR_S: f32 = 1.1;
+pub const ELEV_STEP_S: f32 = 0.8;
+
+/// Travel time of a trapezoidal (or, for a short hop, triangular) speed profile over `dist` metres.
+pub fn elevator_travel_s(dist: f32) -> f32 {
+    let t_acc = ELEV_VMAX / ELEV_ACCEL;
+    let d_acc = 0.5 * ELEV_ACCEL * t_acc * t_acc;
+    if dist < 2.0 * d_acc {
+        2.0 * (dist / ELEV_ACCEL).sqrt()
+    } else {
+        2.0 * t_acc + (dist - 2.0 * d_acc) / ELEV_VMAX
+    }
+}
+
+/// Distance covered, speed and acceleration `tau` seconds into a trip of `dist` metres.
+pub fn elevator_profile(dist: f32, tau: f32) -> (f32, f32, f32) {
+    let total = elevator_travel_s(dist);
+    let tau = tau.clamp(0.0, total);
+    let vpk = (ELEV_VMAX).min((ELEV_ACCEL * dist).sqrt());
+    let t_acc = vpk / ELEV_ACCEL;
+    if tau < t_acc {
+        (0.5 * ELEV_ACCEL * tau * tau, ELEV_ACCEL * tau, ELEV_ACCEL)
+    } else if tau > total - t_acc {
+        let r = total - tau;
+        (dist - 0.5 * ELEV_ACCEL * r * r, ELEV_ACCEL * r, -ELEV_ACCEL)
+    } else {
+        (0.5 * ELEV_ACCEL * t_acc * t_acc + vpk * (tau - t_acc), vpk, 0.0)
+    }
+}
 const FLASH_RUNTIME_S: f32 = 720.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,6 +216,18 @@ pub struct Ride {
     pub t: f32,
     pub from: Level,
     pub to: Level,
+    /// Whole ride length (step in, doors, travel, doors, step out), set when a floor is chosen.
+    pub dur: f32,
+    /// Car floor centre and the direction its doors face (heading degrees), current floor height, signed speed.
+    pub car: [f32; 3],
+    pub car_yaw: f32,
+    pub y: f32,
+    pub v: f32,
+    /// 0 closed .. 1 open.
+    pub door: f32,
+    /// Where the eye was when the ride started (cab level), to step into the car.
+    pub start_eye: [f32; 3],
+    pub start_yaw: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -995,6 +1041,22 @@ pub fn level_spot(ap: &AirportDef, tower_idx: usize, level: Level) -> Option<([f
     }
 }
 
+/// Elevator car floor centre and door heading at `level`: behind the cab's lift doors (the core on the back wall,
+/// doors facing north), at the terminal lobby car, or inside the tower base for the ground lobby.
+pub fn elevator_car(ap: &AirportDef, tower_idx: usize, level: Level) -> ([f32; 3], f32) {
+    let tw = &ap.towers[tower_idx % ap.towers.len()];
+    let s = tw.cab_radius_m / 9.0;
+    let shaft = [tw.pos[0], tw.pos[2] + 4.2 * s + 0.95];
+    match level {
+        Level::Cab => ([shaft[0], tw.cab_height_m, shaft[1]], 0.0),
+        Level::Terminal => match level_spot(ap, tower_idx, Level::Terminal) {
+            Some((p, h)) => (p, h),
+            None => ([shaft[0], 3.4, shaft[1]], 0.0),
+        },
+        Level::Ground => ([shaft[0], 0.0, shaft[1]], 0.0),
+    }
+}
+
 fn terminal_talk_points(ap: &AirportDef) -> &'static [[f32; 2]] {
     static PTS: std::sync::OnceLock<Vec<[f32; 2]>> = std::sync::OnceLock::new();
     PTS.get_or_init(|| {
@@ -1228,7 +1290,7 @@ impl Simulation {
             return;
         }
         self.tower.computer_open = false;
-        self.player.ride = Some(Ride { phase: RidePhase::Menu, t: 0.0, from, to: from });
+        self.player.ride = Some(Ride { phase: RidePhase::Menu, t: 0.0, from, to: from, dur: 0.0, car: [0.0; 3], car_yaw: 0.0, y: 0.0, v: 0.0, door: 1.0, start_eye: [0.0; 3], start_yaw: 0.0 });
         self.player.location = PlayerLocation::Elevator;
         self.player.input = PlayerInput::default();
         self.player.vel = [0.0; 2];
@@ -1263,8 +1325,20 @@ impl Simulation {
         r.phase = RidePhase::Moving;
         r.to = to;
         r.t = 0.0;
+        let (c0, _) = elevator_car(ap, tidx, r.from);
+        let (c1, _) = elevator_car(ap, tidx, to);
+        let pre = if r.from == Level::Cab { ELEV_STEP_S } else { 0.35 };
+        let post = if to == Level::Cab { ELEV_STEP_S } else { 0.0 };
+        r.dur = pre + ELEV_DOOR_S + elevator_travel_s((c1[1] - c0[1]).abs()) + ELEV_DOOR_S + post;
+        r.y = c0[1];
+        if r.from == Level::Cab {
+            let tw = &ap.towers[tidx % ap.towers.len()];
+            let lp = self.tower.player_local_pos;
+            r.start_eye = [tw.pos[0] + lp[0], tw.cab_height_m + 1.68, tw.pos[2] + lp[2]];
+            r.start_yaw = self.tower.yaw_deg;
+        }
         self.player.ride = Some(r);
-        self.player.fade = 1.0;
+        self.player.fade = if r.from == Level::Cab { 0.0 } else { 1.0 };
         let pw = &mut self.player;
         pw.push_note("Tower Elevator", "LIFT", CaptionCategory::System, format!("Doors closing - going to: {}.", to.label()), 3.0);
         if r.from == Level::Cab && !self.relief.active {
@@ -1914,32 +1988,99 @@ impl Simulation {
                 }
             }
             RidePhase::Moving => {
+                // Timeline: step in (cab) / fade in -> doors close -> accelerate, cruise, brake -> doors open ->
+                // step out (cab). The car really sits at each level's lift door, so at the cab and the terminal
+                // lobby the doors open onto the actual room; only the ground lobby (not modelled) fades.
                 ride.t += dt;
-                let y_of = |l: Level| match l {
-                    Level::Cab => tw.cab_height_m,
-                    Level::Terminal => 3.4,
-                    Level::Ground => 0.0,
+                let (c0, yaw0) = elevator_car(ap, tidx, ride.from);
+                let (c1, yaw1) = elevator_car(ap, tidx, ride.to);
+                let pre = if ride.from == Level::Cab { ELEV_STEP_S } else { 0.35 };
+                let post = if ride.to == Level::Cab { ELEV_STEP_S } else { 0.0 };
+                let dist = (c1[1] - c0[1]).abs();
+                let travel = elevator_travel_s(dist);
+                let t_close = pre;
+                let t_move = t_close + ELEV_DOOR_S;
+                let t_open = t_move + travel;
+                let t_out = t_open + ELEV_DOOR_S;
+                if ride.dur <= 0.0 {
+                    ride.dur = t_out + post;
+                }
+                let tau = ride.t - t_move;
+                let (sd, sv, sa) = elevator_profile(dist, tau);
+                let dir = if c1[1] >= c0[1] { 1.0 } else { -1.0 };
+                ride.y = c0[1] + dir * sd;
+                ride.v = if tau > 0.0 && tau < travel { dir * sv } else { 0.0 };
+                let accel = if tau > 0.0 && tau < travel { dir * sa } else { 0.0 };
+                // the car is at the origin's door until the doors have shut, at the destination's after (the swap
+                // happens invisibly in the closed car)
+                let at_dest = ride.t >= t_move + travel * 0.5;
+                let (cx, cyaw) = if at_dest { (c1, yaw1) } else { (c0, yaw0) };
+                ride.car = [cx[0], ride.y, cx[2]];
+                ride.car_yaw = cyaw;
+                let sm = |x: f32| {
+                    let x = x.clamp(0.0, 1.0);
+                    x * x * (3.0 - 2.0 * x)
                 };
-                let u = ((ride.t - 0.9) / 4.3).clamp(0.0, 1.0);
-                let e = u * u * u * (u * (u * 6.0 - 15.0) + 10.0);
-                let y = y_of(ride.from) + (y_of(ride.to) - y_of(ride.from)) * e;
-                // the cabin: fade in from black at the start, shake while moving, fade out at the end
-                let moving = (ride.t > 0.9 && ride.t < 5.2) as i32 as f32;
-                let shake = 0.0045 * moving * ((ride.t * 37.0).sin() + (ride.t * 23.0).cos() * 0.6);
-                let eye = [tw.pos[0] + 0.0, y + 1.62 + shake, tw.pos[2] + 0.0];
-                let yaw = 0.0f32;
-                self.player.cam = WorldCam { pos: eye, look: [eye[0] + yaw.sin() * 10.0, eye[1] - 0.15, eye[2] - 10.0], fov: 66.0, roll: 0.0 };
+                ride.door = if ride.t < t_close {
+                    1.0
+                } else if ride.t < t_move {
+                    1.0 - sm((ride.t - t_close) / ELEV_DOOR_S)
+                } else if ride.t < t_open {
+                    0.0
+                } else {
+                    sm((ride.t - t_open) / ELEV_DOOR_S)
+                };
+                if (ride.from == Level::Cab && !at_dest) || (ride.to == Level::Cab && at_dest) {
+                    self.tower.elevator_door_open = ride.door;
+                }
+                // eye: standing a little back from the doors, facing them; a dip when the car accelerates upward
+                let yr = ride.car_yaw.to_radians();
+                let (fx, fz) = (yr.sin(), -yr.cos());
+                let car_eye = [ride.car[0] - fx * 0.25, ride.y + 1.64 - accel * 0.010, ride.car[2] - fz * 0.25];
+                let hum = if ride.v.abs() > 0.1 { 0.0016 * (ride.v.abs() / ELEV_VMAX) * ((ride.t * 41.0).sin() + 0.6 * (ride.t * 27.0).cos()) } else { 0.0 };
+                let (mut eye, mut yaw) = (car_eye, ride.car_yaw);
+                if ride.from == Level::Cab && ride.t < pre {
+                    // step back into the car, turning to face the doors
+                    let k = sm(ride.t / pre);
+                    let s0 = ride.start_eye;
+                    eye = [s0[0] + (car_eye[0] - s0[0]) * k, s0[1] + (car_eye[1] - s0[1]) * k, s0[2] + (car_eye[2] - s0[2]) * k];
+                    let dy = ((ride.car_yaw - ride.start_yaw + 540.0).rem_euclid(360.0)) - 180.0;
+                    yaw = ride.start_yaw + dy * k;
+                }
+                if ride.to == Level::Cab && ride.t > t_out {
+                    // step out to where the cab view starts
+                    let tw = &ap.towers[tidx % ap.towers.len()];
+                    let s = tw.cab_radius_m / 9.0;
+                    let k = sm((ride.t - t_out) / post.max(0.01));
+                    let out = [tw.pos[0], tw.cab_height_m + 1.68, tw.pos[2] + 2.9 * s];
+                    eye = [car_eye[0] + (out[0] - car_eye[0]) * k, car_eye[1] + (out[1] - car_eye[1]) * k, car_eye[2] + (out[2] - car_eye[2]) * k];
+                }
+                eye[1] += hum;
+                let pr = (-4.0f32).to_radians();
+                let yr = yaw.to_radians();
+                self.player.cam = WorldCam { pos: eye, look: [eye[0] + yr.sin() * pr.cos() * 10.0, eye[1] + pr.sin() * 10.0, eye[2] - yr.cos() * pr.cos() * 10.0], fov: 66.0, roll: 0.0 };
                 self.set_world_cam();
-                self.player.fade = if ride.t < 0.45 { 1.0 - ride.t / 0.45 } else if ride.t > ELEVATOR_RIDE_S - 0.55 { ((ride.t - (ELEVATOR_RIDE_S - 0.55)) / 0.55).clamp(0.0, 1.0) } else { 0.0 };
-                if !self.player.elev_ding && ride.t > ELEVATOR_RIDE_S - 1.0 {
+                // fades only where the view would otherwise cut: arriving from a walk-in (terminal / ground) and
+                // arriving at the ground lobby, which has no modelled interior
+                self.player.fade = if ride.from != Level::Cab && ride.t < 0.35 {
+                    1.0 - ride.t / 0.35
+                } else if ride.to == Level::Ground && ride.t > t_open {
+                    ((ride.t - t_open) / (ELEV_DOOR_S * 0.8)).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                if !self.player.elev_ding && ride.t > t_open - 0.3 {
                     self.player.elev_ding = true;
                     self.player.push_audio(AudioEvent::ElevatorDing);
                 }
-                if ride.t >= ELEVATOR_RIDE_S {
+                if ride.t >= ride.dur {
                     self.player.elev_ding = false;
                     let to = ride.to;
                     self.player.ride = None;
                     self.arrive_at(to);
+                    if to == Level::Cab {
+                        self.tower.elevator_door_open = 1.0;
+                    }
                     return;
                 }
             }
@@ -2570,6 +2711,36 @@ mod tests {
         assert_eq!(hit.map(|x| x.0), Some(HitKind::Stopped));
         assert!(ac.speed_kts < 0.5, "aircraft braked to a stop");
         assert!(ac.pos[0] < 30.0);
+    }
+
+    #[test]
+    fn elevator_moves_like_a_lift_with_doors() {
+        let mut sim = Simulation::new();
+        sim.tower.cutscene = super::super::tower::CutsceneKind::None;
+        sim.state.mode = GameMode::Freeform;
+        sim.open_elevator_menu(Level::Cab);
+        sim.elevator_choose(Level::Ground).unwrap();
+        let dur = sim.player.ride.unwrap().dur;
+        assert!(dur > 6.0 && dur < ELEVATOR_RIDE_S, "cab -> ground takes {dur} s");
+        let (mut last_y, mut max_v, mut moved_with_doors_open) = (f32::MAX, 0.0f32, false);
+        let mut saw_closed = false;
+        for _ in 0..(dur * 60.0) as usize - 2 {
+            sim.tick(1.0 / 60.0);
+            let Some(r) = sim.player.ride else { break };
+            if r.door < 0.01 {
+                saw_closed = true;
+            }
+            if r.v.abs() > 0.05 && r.door > 0.01 {
+                moved_with_doors_open = true;
+            }
+            assert!(r.y <= last_y + 1e-3, "going down must never go up");
+            last_y = r.y;
+            max_v = max_v.max(r.v.abs());
+        }
+        assert!(saw_closed && !moved_with_doors_open);
+        assert!(max_v > 5.0 && max_v <= ELEV_VMAX + 0.01, "top speed {max_v}");
+        // a short hop is quick
+        assert!(elevator_travel_s(3.4) < 2.2);
     }
 
     #[test]

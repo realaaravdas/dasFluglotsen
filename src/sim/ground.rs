@@ -103,6 +103,11 @@ pub struct GroundPerson {
     pub owner: u32,
     pub carrying: bool,
     pub slot: u8,
+    /// Current walking speed (m/s) and a pause at the end of a leg (people stop, look around, then move on).
+    #[serde(default)]
+    pub speed: f32,
+    #[serde(default)]
+    pub pause_s: f32,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -212,6 +217,8 @@ impl GroundOps {
                     owner,
                     carrying: false,
                     slot: k as u8,
+                    speed: 0.0,
+                    pause_s: 0.0,
                 });
                 pid += 1;
             }
@@ -231,6 +238,8 @@ impl GroundOps {
                 owner: i as u32 + 1,
                 carrying: false,
                 slot: 0,
+                speed: 0.0,
+                pause_s: 0.0,
             });
             pid += 1;
 
@@ -248,6 +257,8 @@ impl GroundOps {
                         owner: 0,
                         carrying: false,
                         slot: 0,
+                        speed: 0.0,
+                        pause_s: 0.0,
                     });
                     pid += 1;
                 }
@@ -276,6 +287,8 @@ impl GroundOps {
                     owner: 0,
                     carrying: false,
                     slot: 0,
+                    speed: 0.0,
+                    pause_s: 0.0,
                 });
                 pid += 1;
             }
@@ -696,7 +709,7 @@ impl GroundOps {
                 PersonRole::Passenger => {
                     p.active = remote_busy;
                     if p.active {
-                        step_person(p, 2.2, dt, rng);
+                        step_person(p, 1.35, dt, rng);
                     }
                 }
                 PersonRole::RampMarshal => {
@@ -713,6 +726,7 @@ impl GroundOps {
                     let speed = if danger { 6.5 } else if p.role == PersonRole::ParkJogger { 3.2 } else { 1.1 };
                     if danger {
                         p.target = [p.pos[0], if p.pos[2] >= 0.0 { 420.0 } else { -420.0 }];
+                        p.pause_s = 0.0;
                     }
                     step_person(p, speed, dt, rng);
                     if dist2d([p.pos[0], p.pos[2]], p.target) < 8.0 {
@@ -744,22 +758,41 @@ fn drive_vehicle_towards(v: &mut GroundVehicle, max_speed: f32, dt: f32) {
     v.pos[2] -= rad.cos() * spd * dt;
 }
 
-fn step_person<R: Rng>(p: &mut GroundPerson, speed: f32, dt: f32, rng: &mut R) {
+fn step_person<R: Rng>(p: &mut GroundPerson, max_speed: f32, dt: f32, rng: &mut R) {
+    // pause at the end of a leg: slow to a stop, look around, then pick the next spot
+    if p.pause_s > 0.0 {
+        p.pause_s -= dt;
+        p.speed = (p.speed - 2.0 * dt).max(0.0);
+        let rad = p.heading_deg.to_radians();
+        p.pos[0] += rad.sin() * p.speed * dt;
+        p.pos[2] -= rad.cos() * p.speed * dt;
+        p.walk_phase += p.speed * dt * std::f32::consts::TAU / (2.0 * (0.95 + 0.42 * p.speed));
+        return;
+    }
     let cur = [p.pos[0], p.pos[2]];
     let d = dist2d(cur, p.target);
-    if d < 2.0 {
-        p.target = [
-            p.target[0] + rng.gen_range(-24.0..24.0),
-            p.target[1] + rng.gen_range(-24.0..24.0),
-        ];
+    if d < 1.2 {
+        p.target = [p.target[0] + rng.gen_range(-12.0..12.0), p.target[1] + rng.gen_range(-12.0..12.0)];
+        if max_speed < 2.5 {
+            p.pause_s = rng.gen_range(1.5..5.0);
+        }
         return;
     }
     let desired = heading_to(cur, p.target);
-    p.heading_deg = lerp_angle_deg(p.heading_deg, desired, dt * 5.0);
+    let err = ((desired - p.heading_deg + 540.0).rem_euclid(360.0) - 180.0).abs();
+    // turn at a human rate (faster when nearly standing), slow down for a sharp turn, ease into the stop
+    let turn = if p.speed < 0.4 { 260.0 } else { 160.0 } * dt;
+    let dh = ((desired - p.heading_deg + 540.0).rem_euclid(360.0) - 180.0).clamp(-turn, turn);
+    p.heading_deg = (p.heading_deg + dh).rem_euclid(360.0);
+    let turn_k = 1.0 - 0.6 * ((err - 30.0) / 90.0).clamp(0.0, 1.0);
+    let target_v = (max_speed * turn_k).min((2.0 * 1.2 * d).sqrt());
+    let acc = if target_v > p.speed { 1.3 } else { 2.2 };
+    p.speed += (target_v - p.speed).clamp(-acc * dt, acc * dt);
     let rad = p.heading_deg.to_radians();
-    p.pos[0] += rad.sin() * speed * dt;
-    p.pos[2] -= rad.cos() * speed * dt;
-    p.walk_phase += dt * speed * 2.8;
+    p.pos[0] += rad.sin() * p.speed * dt;
+    p.pos[2] -= rad.cos() * p.speed * dt;
+    // the renderer animates with `Rig::walk(walk_phase * 2)`: one gait cycle per 0.95 + 0.42·v metres
+    p.walk_phase += p.speed * dt * std::f32::consts::TAU / (2.0 * (0.95 + 0.42 * p.speed));
 }
 
 // ---------------------------------------------------------------------------------------------------------------

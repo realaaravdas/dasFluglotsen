@@ -1958,7 +1958,7 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
     let l = normalize(u.sun_dir.xyz);
     let h = normalize(l + v);
 
-    let layer_idx = clamp(i32(in.tex_params.x + 0.5), 0, 20);
+    let layer_idx = clamp(i32(in.tex_params.x + 0.5), 0, 21);
     // negative tex_params.y marks an authored-model part: its GLB texture id is -(y + 1), z = metres per object-space repeat
     let is_mt = in.tex_params.y < -0.5;
     let tiled_uv = select(in.uv * in.tex_params.yz, in.uv, is_mt);

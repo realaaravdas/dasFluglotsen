@@ -134,36 +134,66 @@ fn push_items(b: &mut SceneBatches, sim: &Simulation, time_s: f32, night: f32) {
 
 fn push_elevator_shell(b: &mut SceneBatches, sim: &Simulation, night: f32, time_s: f32) {
     let _ = night;
-    let c = sim.player.cam.pos;
+    let Some(r) = sim.player.ride else { return };
     let (w, d, h) = (1.9f32, 1.7f32, 2.55f32);
-    let floor_y = c[1] - 1.62;
-    let o = Vec3::new(c[0], floor_y, c[2]);
+    let o = Vec3::from(r.car);
+    let yaw = r.car_yaw;
+    let (sn, cs) = yaw.to_radians().sin_cos();
+    // car-local (x right, y up, z toward the back wall; the doors are at -z) to world
+    let at = |x: f32, y: f32, z: f32| o + Vec3::new(x * cs - z * sn, y, x * sn + z * cs);
+    let bx = |b: &mut SceneBatches, c: Vec3, size: Vec3, rgb: [f32; 3], emi: f32, rough: f32, metal: f32, unlit: bool| {
+        b.push(MeshKind::Box, inst(make_transform(c, yaw, 0.0, 0.0, size), rgb, 1.0, rgb, emi, rough, metal, 0.0, unlit), false);
+    };
     let steel = [0.50, 0.52, 0.55];
     let t = 0.08;
-    // floor, ceiling
-    slab(b, o + Vec3::new(0.0, -t * 0.5, 0.0), Vec3::new(w + 0.3, t, d + 0.3), [0.16, 0.17, 0.18], 0.1, 0.4, 0.1, false);
-    slab(b, o + Vec3::new(0.0, h + t * 0.5, 0.0), Vec3::new(w + 0.3, t, d + 0.3), [0.7, 0.7, 0.72], 0.2, 0.5, 0.1, false);
-    // ceiling light panel
-    lamp_box(b, o + Vec3::new(0.0, h - 0.005, 0.0), Vec3::new(w * 0.7, 0.01, d * 0.6), [1.0, 0.95, 0.85], 1.8);
-    // side and back walls (slabs seen from inside)
-    slab(b, o + Vec3::new(-w * 0.5 - t * 0.5, h * 0.5, 0.0), Vec3::new(t, h, d + 0.2), steel, 0.35, 0.3, 0.8, false);
-    slab(b, o + Vec3::new(w * 0.5 + t * 0.5, h * 0.5, 0.0), Vec3::new(t, h, d + 0.2), steel, 0.35, 0.3, 0.8, false);
-    slab(b, o + Vec3::new(0.0, h * 0.5, d * 0.5 + t * 0.5), Vec3::new(w + 0.2, h, t), steel, 0.35, 0.3, 0.8, false);
-    // front (north) doors: two panels with a thin centre gap
+    // the ceiling panel lights the car: no sun or sky reaches inside a closed steel box, so the surfaces carry the
+    // lamp's bounce as a faint self-illumination (stronger nearer the lamp: ceiling, then walls, then floor)
+    let lit = 0.16 + 0.10 * (1.0 - r.door);
+    bx(b, at(0.0, -t * 0.5, 0.0), Vec3::new(w + 0.3, t, d + 0.3), [0.16, 0.17, 0.18], lit * 0.6, 0.4, 0.1, false);
+    bx(b, at(0.0, h + t * 0.5, 0.0), Vec3::new(w + 0.3, t, d + 0.3), [0.7, 0.7, 0.72], lit * 1.4, 0.5, 0.1, false);
+    lamp_box(b, at(0.0, h - 0.005, 0.0), Vec3::new(w * 0.7, 0.01, d * 0.6), [1.0, 0.95, 0.85], 1.8);
+    // side and back walls
+    bx(b, at(-w * 0.5 - t * 0.5, h * 0.5, 0.0), Vec3::new(t, h, d + 0.2), steel, lit, 0.3, 0.8, false);
+    bx(b, at(w * 0.5 + t * 0.5, h * 0.5, 0.0), Vec3::new(t, h, d + 0.2), steel, lit, 0.3, 0.8, false);
+    bx(b, at(0.0, h * 0.5, d * 0.5 + t * 0.5), Vec3::new(w + 0.2, h, t), steel, lit, 0.3, 0.8, false);
+    // front: jambs and a header around the door opening, then the two sliding panels (at the cab level the cab's own
+    // lift doors are the ones you see, animated from the same value)
+    let open_w = w - 0.5;
     for sg in [-1.0f32, 1.0] {
-        let zoff = if sg > 0.0 { 0.012 } else { 0.0 };
-        slab(b, o + Vec3::new(sg * (w * 0.25 - 0.01), h * 0.5, -d * 0.5 - t * 0.5 + zoff), Vec3::new(w * 0.5 + 0.02, h, t), [0.62, 0.64, 0.67], 0.4, 0.25, 0.85, false);
+        bx(b, at(sg * (open_w * 0.5 + 0.13), h * 0.5, -d * 0.5 - t * 0.5), Vec3::new(0.26, h, t), steel, lit, 0.3, 0.8, false);
     }
-    // handrails and a mirror-dark band
+    bx(b, at(0.0, h - 0.15, -d * 0.5 - t * 0.5), Vec3::new(w, 0.3, t), steel, 0.0, 0.3, 0.8, false);
+    let tw_cab_y = {
+        let ap = sim.current_airport();
+        ap.towers[sim.state.current_tower_idx % ap.towers.len()].cab_height_m
+    };
+    let at_cab = (r.y - tw_cab_y).abs() < 0.5;
+    if !at_cab {
+        for sg in [-1.0f32, 1.0] {
+            // each panel slides into its side pocket
+            let x = sg * (open_w * 0.25 + r.door * open_w * 0.5);
+            bx(b, at(x, (h - 0.3) * 0.5, -d * 0.5 - t * 0.5 + 0.02), Vec3::new(open_w * 0.5 + 0.01, h - 0.3, 0.035), [0.36, 0.37, 0.38], lit, 0.42, 0.55, false);
+            // rubber meeting edge on the leading side of each leaf
+            bx(b, at(x - sg * open_w * 0.25, (h - 0.3) * 0.5, -d * 0.5 - t * 0.5 + 0.022), Vec3::new(0.016, h - 0.3, 0.046), [0.03, 0.03, 0.03], 0.0, 0.8, 0.0, false);
+        }
+        // floor sill (the leaves run in its groove)
+        bx(b, at(0.0, 0.006, -d * 0.5 - t * 0.5), Vec3::new(open_w + 0.1, 0.012, 0.12), [0.55, 0.56, 0.57], 0.0, 0.35, 0.9, false);
+    }
+    // handrails and a mirror-dark band on the back wall
     for sg in [-1.0f32, 1.0] {
-        slab(b, o + Vec3::new(sg * (w * 0.5 - 0.05), 0.95, 0.0), Vec3::new(0.04, 0.04, d - 0.3), [0.75, 0.75, 0.78], 0.3, 0.2, 0.9, false);
+        bx(b, at(sg * (w * 0.5 - 0.05), 0.95, 0.0), Vec3::new(0.04, 0.04, d - 0.3), [0.75, 0.75, 0.78], 0.0, 0.2, 0.9, false);
     }
-    slab(b, o + Vec3::new(0.0, 1.2, d * 0.5 - 0.005), Vec3::new(w - 0.1, 0.9, 0.012), [0.06, 0.07, 0.08], 0.0, 0.1, 0.9, false);
-    // call-panel with a pulsing floor indicator strip
-    slab(b, o + Vec3::new(w * 0.5 - 0.03, 1.25, -0.5), Vec3::new(0.02, 0.5, 0.2), [0.1, 0.1, 0.11], 0.0, 0.4, 0.5, false);
-    let pulse = 0.6 + 0.4 * (time_s * 3.0).sin();
-    lamp_box(b, o + Vec3::new(w * 0.5 - 0.045, 1.4, -0.5), Vec3::new(0.01, 0.12, 0.08), [1.0, 0.55, 0.12], 1.4 * pulse);
-    lamp_box(b, o + Vec3::new(0.0, h - 0.35, -d * 0.5 + 0.02), Vec3::new(0.3, 0.1, 0.01), [1.0, 0.6, 0.15], 1.6);
+    bx(b, at(0.0, 1.2, d * 0.5 - 0.005), Vec3::new(w - 0.1, 0.9, 0.012), [0.06, 0.07, 0.08], 0.0, 0.1, 0.9, false);
+    // car operating panel beside the doors, the lit button of the destination, and a direction arrow above the doors
+    bx(b, at(w * 0.5 - 0.03, 1.25, -0.5), Vec3::new(0.02, 0.5, 0.2), [0.1, 0.1, 0.11], 0.0, 0.4, 0.5, false);
+    let pulse = 0.75 + 0.25 * (time_s * 3.0).sin();
+    lamp_box(b, at(w * 0.5 - 0.045, 1.4, -0.5), Vec3::new(0.01, 0.05, 0.05), [1.0, 0.55, 0.12], 1.6 * pulse);
+    let moving = r.v.abs() > 0.05;
+    let arrow_y = if r.v > 0.0 { 0.04 } else { -0.04 };
+    lamp_box(b, at(0.0, h - 0.40, -d * 0.5 + 0.02), Vec3::new(0.34, 0.12, 0.01), [0.05, 0.05, 0.05], 0.0);
+    if moving {
+        lamp_box(b, at(-0.10, h - 0.40 + arrow_y * 0.5, -d * 0.5 + 0.015), Vec3::new(0.05, 0.05, 0.01), [1.0, 0.6, 0.15], 2.2);
+    }
 }
 
 /// Hand-held gear in first person: flashlight (with a lit lens) when it is on or held, otherwise nothing.

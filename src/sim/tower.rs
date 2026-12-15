@@ -63,6 +63,37 @@ pub fn balcony_walkable(cab_radius: f32, x: f32, z: f32) -> bool {
     r <= balcony_outer_r(cab_radius) - 0.40
 }
 
+/// Slide a blocked step from (px,pz) to (nx,nz) outside the room: on the balcony ring clamp the radius between the
+/// glazing threshold and the railing standoff (keeping the tangential motion), in the door corridor clamp the sideways
+/// offset to the opening.  The result still has to pass `balcony_walkable`.
+pub fn balcony_glide(cab_radius: f32, px: f32, pz: f32, nx: f32, nz: f32) -> (f32, f32) {
+    let glass = balcony_glass_r(cab_radius);
+    let ring_in = glass + 0.60 + 1e-3;
+    let ring_out = balcony_outer_r(cab_radius) - 0.40 - 1e-3;
+    let r = (nx * nx + nz * nz).sqrt().max(1e-4);
+    let d = BALCONY_DOOR_DEG.to_radians();
+    let (dx, dz) = (d.sin(), -d.cos());
+    let p_along = px * dx + pz * dz;
+    let p_across = px * dz - pz * dx;
+    let in_corridor = p_along > 0.0 && p_across.abs() < BALCONY_DOOR_HALF_W && (px * px + pz * pz).sqrt() <= glass + 0.60;
+    if r > ring_out {
+        return (nx / r * ring_out, nz / r * ring_out);
+    }
+    if in_corridor || r <= ring_in {
+        // keep inside the opening: project the sideways offset back between the jambs
+        let along = nx * dx + nz * dz;
+        let across = (nx * dz - nz * dx).clamp(-(BALCONY_DOOR_HALF_W - 1e-3), BALCONY_DOOR_HALF_W - 1e-3);
+        let (cx, cz) = (dx * along + dz * across, dz * along - dx * across);
+        if balcony_walkable(cab_radius, cx, cz) {
+            return (cx, cz);
+        }
+        if !in_corridor {
+            return (nx / r * ring_in, nz / r * ring_in);
+        }
+    }
+    (nx, nz)
+}
+
 fn in_door_corridor(x: f32, z: f32) -> bool {
     let d = BALCONY_DOOR_DEG.to_radians();
     let (dx, dz) = (d.sin(), -d.cos());
@@ -276,6 +307,12 @@ pub struct Colleague {
     pub pose_t: f32,
     pub wait_s: f32,
     pub rng: u32,
+    /// Current walking speed (m/s): people accelerate, slow for turns and brake into their spot.
+    #[serde(default)]
+    pub speed: f32,
+    /// Head turn (radians, + = left) the renderer applies: glance along the route / at someone passing close.
+    #[serde(default)]
+    pub glance: f32,
 }
 
 impl Colleague {
@@ -304,6 +341,8 @@ impl Colleague {
             spot_seated: false,
             sit_k: 0.0,
             walk_phase: 0.0,
+            speed: 0.0,
+            glance: 0.0,
             pose_t: 0.0,
             wait_s: 0.0,
             rng: 1,
@@ -375,6 +414,10 @@ pub struct TowerSim {
     pub pitch_deg: f32,
     pub seated_in_chair: bool,
     pub chair_spin_deg: f32,
+    /// Distance walked in the cab in strides (footstep foley fires on each whole stride) and the steps owed to the
+    /// audio queue: (on the balcony grating?, count).  Drained by `Simulation::tick`.
+    pub step_phase: f32,
+    pub steps_due: (bool, u8),
     pub binoculars_zoom: bool,
     /// aircraft the camera is currently following ("Track in 3D"); None = free look
     pub tracking_ac: Option<u32>,
@@ -451,6 +494,8 @@ impl Default for TowerSim {
             pitch_deg: -11.5,
             seated_in_chair: false,
             chair_spin_deg: 0.0,
+            step_phase: 0.0,
+            steps_due: (false, 0),
             binoculars_zoom: false,
             tracking_ac: None,
             drone: DroneState::default(),
@@ -839,24 +884,22 @@ impl TowerSim {
         let (px, pz) = (self.player_local_pos[0], self.player_local_pos[2]);
         let was_out = (px * px + pz * pz).sqrt() > max_r - 0.001;
         if !balcony_walkable(cab_radius, nx, nz) {
-            if was_out {
-                // already in the door corridor / on the balcony: slide along the railing instead of snapping back inside
-                if balcony_walkable(cab_radius, nx, pz) {
-                    nz = pz;
-                } else if balcony_walkable(cab_radius, px, nz) {
-                    nx = px;
-                } else {
-                    nx = px;
-                    nz = pz;
-                }
-            } else {
+            // glide along whatever stopped us: the railing / glazing on the ring (radial clamp keeps the tangential part
+            // of the step), the door jambs in the corridor (clamp across the corridor axis), the room edge inside
+            let (cx, cz) = if was_out { balcony_glide(cab_radius, px, pz, nx, nz) } else {
                 let dist = (nx * nx + nz * nz).sqrt();
-                nx = nx / dist * max_r;
-                nz = nz / dist * max_r;
-                if !balcony_walkable(cab_radius, nx, nz) {
-                    nx = px;
-                    nz = pz;
-                }
+                (nx / dist * max_r, nz / dist * max_r)
+            };
+            if balcony_walkable(cab_radius, cx, cz) {
+                nx = cx;
+                nz = cz;
+            } else if was_out && balcony_walkable(cab_radius, nx, pz) {
+                nz = pz;
+            } else if was_out && balcony_walkable(cab_radius, px, nz) {
+                nx = px;
+            } else {
+                nx = px;
+                nz = pz;
             }
         }
         let outside = (nx * nx + nz * nz).sqrt() > max_r;
@@ -873,8 +916,15 @@ impl TowerSim {
                 nz = oz;
             }
         }
+        let moved = ((nx - self.player_local_pos[0]).powi(2) + (nz - self.player_local_pos[2]).powi(2)).sqrt();
         self.player_local_pos[0] = nx;
         self.player_local_pos[2] = nz;
+        // footsteps: ~0.75 m stride, carpet in the cab, ringing steel on the balcony grating
+        let before = self.step_phase.floor();
+        self.step_phase += moved / 0.75;
+        if moved > 1e-4 && self.step_phase.floor() > before {
+            self.steps_due = (outside, self.steps_due.1.saturating_add(1).min(3));
+        }
     }
 
     pub fn update_focus_raycast(&mut self, has_shuttle: bool) {

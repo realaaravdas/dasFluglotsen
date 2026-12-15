@@ -196,6 +196,7 @@ fn draw_cheat_sheet(ctx: &egui::Context, sim: &Simulation) {
     let pw = &sim.player;
     let lines: &[&str] = match pw.location {
         PlayerLocation::InBuggy => &["W / S  throttle, reverse", "A / D  steer", "Space  brake", "E  get out", "F  flashlight", "R  handheld radio"],
+        PlayerLocation::Elevator if pw.ride.map(|r| r.phase == crate::sim::player::RidePhase::Moving).unwrap_or(false) => &[],
         PlayerLocation::Elevator => &["1 / 2 / 3  choose a level", "Esc  step out"],
         _ => &["WASD  walk (1.6 m/s)", "Shift  sprint (stamina)", "C / Ctrl  crouch", "E  interact / pick up", "F  flashlight   G  drop item", "R  handheld radio", "Elevator at the tower base takes you home"],
     };
@@ -291,8 +292,12 @@ fn draw_elevator(ctx: &egui::Context, sim: &mut Simulation, time: f32) {
                 Level::Terminal => "TERMINAL",
                 Level::Ground => "GROUND",
             };
-            let dots = ".".repeat(((time * 2.0) as usize) % 4);
-            p.text(pos2(c.x, ctx.content_rect().top() + 90.0), Align2::CENTER_CENTER, format!("{to}{dots}"), FontId::new(22.0, FontFamily::Monospace), Color32::from_rgb(255, 176, 32));
+            // floor indicator like the one above the car doors: direction, floor number, destination
+            let floor = (ride.y / 3.6).round() as i32;
+            let fl = if floor <= 0 { " G".to_string() } else { format!("{floor:>2}") };
+            let dir = if ride.v > 0.05 { "UP" } else if ride.v < -0.05 { "DN" } else { "  " };
+            let _ = time;
+            p.text(pos2(c.x, ctx.content_rect().top() + 90.0), Align2::CENTER_CENTER, format!("{dir} {fl}   {to}"), FontId::new(22.0, FontFamily::Monospace), Color32::from_rgb(255, 176, 32));
         }
     }
 }

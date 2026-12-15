@@ -1169,8 +1169,10 @@ pub fn sim_crew(b: &mut SceneBatches, sim: &Simulation, t: f32, night: f32) {
             }
             PersonRole::KiteFlyer => {}
             _ => {
-                let moving = true;
-                let rig = if moving { Rig::walk(p.walk_phase * 2.0, 1.0) } else { Rig::stand(t, 0.0) };
+                // stride follows the actual speed; standing (pausing at the end of a leg) blends to the idle rig
+                let k = (p.speed / 0.4).clamp(0.0, 1.0);
+                let walk = Rig::walk(p.walk_phase * 2.0, (p.speed / 1.3).clamp(0.25, 1.15));
+                let rig = if k >= 0.999 { walk } else { lerp_rig(&Rig::stand(t, p.id as f32), &walk, k) };
                 let look = if p.role == PersonRole::Passenger { civ_look(p.id) } else { Look { model: "civ", vest: p.shirt_rgb, helm: [0.9; 3] } };
                 figure(b, &look, pos, p.heading_deg, &rig, night);
             }
@@ -1699,9 +1701,23 @@ pub fn colleague_rig(c: &crate::sim::tower::Colleague, t: f32) -> Rig {
     let w = c.pose_t;
     // standing base for the current action
     let mut stand = match c.pose {
-        P::Walk => Rig::walk(c.walk_phase, 1.0),
+        P::Walk => {
+            // stride amplitude follows the actual speed: a shuffle when turning on the spot / starting, a full
+            // stride at pace; blended with the standing rig so stopping never snaps
+            let amp = (c.speed / 1.2).clamp(0.22, 1.08);
+            let walk = Rig::walk(c.walk_phase, amp);
+            let k = (c.speed / 0.35).clamp(0.0, 1.0);
+            let base = Rig::stand(t, seed);
+            if k >= 0.999 {
+                walk
+            } else {
+                // turning on the spot still lifts the feet a little
+                lerp_rig(&base, &walk, 0.45 + 0.55 * k)
+            }
+        }
         _ => Rig::stand(t, seed),
     };
+    stand.j[J_HEAD] += c.glance;
     match c.pose {
         P::Walk | P::Stand => {}
         P::Read => {

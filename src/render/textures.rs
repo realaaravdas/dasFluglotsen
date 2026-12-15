@@ -1,5 +1,5 @@
 pub const TEX_SIZE: u32 = 512;
-pub const TEX_LAYERS: u32 = 21;
+pub const TEX_LAYERS: u32 = 22;
 
 #[inline]
 fn hash2(x: i32, y: i32, seed: u32) -> f32 {
@@ -475,6 +475,31 @@ fn sample_layer_pbr(layer: u32, u: f32, v: f32) -> TexelPbr {
                 roughness: if grid > 0.5 { 0.45 } else { 0.93 },
                 ao: (1.0 - hole * 0.3 - lip * 0.3).clamp(0.4, 1.0),
                 normal_strength: 1.4,
+            }
+        }
+        // 21: galvanised steel bar grating (walkways, catwalks): 20 bearing bars and 6 twisted cross rods per repeat
+        //     (0.6 m tile = 30 mm x 100 mm mesh), zinc spangle on the bars, dark void between them
+        21 => {
+            let fv = (v * 20.0).fract();
+            let fu = (u * 6.0).fract();
+            let bar_d = (fv - 0.5).abs(); // 0 at the bar centre line
+            let bar = 1.0 - ((bar_d - 0.13) / 0.04).clamp(0.0, 1.0);
+            let rod_d = (fu - 0.5).abs();
+            let rod = 1.0 - ((rod_d - 0.035) / 0.03).clamp(0.0, 1.0);
+            let metal = bar.max(rod * 0.92);
+            let span = hash2((u * 6.0).floor() as i32, (v * 20.0).floor() as i32, 2101);
+            let spangle = value_noise_tile(u, v, 64, 2103);
+            let grime = value_noise_tile(u, v, 6, 2107);
+            let wear = value_noise_tile(u, v, 18, 2109);
+            let zinc = 0.58 + (spangle - 0.5) * 0.16 + span * 0.05 - grime * 0.12 + (wear - 0.5) * 0.06;
+            let void = 0.045 + grime * 0.03;
+            let g = void + (zinc - void) * metal;
+            TexelPbr {
+                albedo: [g * 0.99, g, g * 1.02, 1.0],
+                height: 0.12 + metal * 0.80 - rod * 0.08 + (spangle - 0.5) * 0.04 * metal,
+                roughness: (0.36 + (1.0 - spangle) * 0.14 + grime * 0.2 + (1.0 - metal) * 0.4).clamp(0.2, 0.95),
+                ao: (0.22 + metal * 0.78).clamp(0.2, 1.0),
+                normal_strength: 2.6,
             }
         }
         // 9: Layered Slate / Terracotta Roof Shingles

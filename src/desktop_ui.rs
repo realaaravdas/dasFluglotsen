@@ -299,6 +299,30 @@ pub fn draw_desktop_ui(
 
     // 6. Story ending modal
     ui_state.wants_cursor = snap.story_ending_triggered && !ui_state.ending_dismissed;
+    // 6b. stairwell door menu (no destinations yet: the stairs lead nowhere for now)
+    if sim.tower.stair_menu_open && snap.cutscene == CutsceneKind::None && !ui_state.pause_open {
+        ui_state.wants_cursor = true;
+        let mut close = false;
+        egui::Area::new(egui::Id::new("stair_menu")).anchor(egui::Align2::CENTER_CENTER, Vec2::new(0.0, -30.0)).order(egui::Order::Foreground).show(&ctx, |ui| {
+            glass_frame().inner_margin(egui::Margin::same(18)).show(ui, |ui| {
+                ui.set_width(340.0);
+                ui.label(RichText::new(tracked("STAIRWELL")).color(AMBER).strong().size(12.0));
+                ui.label(RichText::new("Stair 1").color(Color32::WHITE).strong().size(20.0));
+                rule(ui);
+                ui.add_space(30.0);
+                ui.add_space(30.0);
+                rule(ui);
+                ui.horizontal(|ui| {
+                    if btn(ui, "Close  [Esc]", Kind::Ghost).clicked() {
+                        close = true;
+                    }
+                });
+            });
+        });
+        if close {
+            sim.tower.stair_menu_open = false;
+        }
+    }
     // 6a. shift score feedback + end-of-shift report (F-GAME-01)
     if snap.cutscene == CutsceneKind::None && snap.mode != GameMode::Landing && !ui_state.pause_open {
         game::draw_feedback(&ctx, sim);

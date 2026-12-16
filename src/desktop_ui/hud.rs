@@ -314,7 +314,7 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
     }
 
     // crosshair prompt
-    if let Some(prompt) = snap.focused_prompt.as_ref().filter(|_| !sim.tower.drone.active && sim.state.gamify.report.is_none()) {
+    if let Some(prompt) = snap.focused_prompt.as_ref().filter(|_| !sim.tower.drone.active && sim.state.gamify.report.is_none() && !sim.tower.stair_menu_open) {
         let clean = prompt.replace("Yosemite ", "");
         let (key, rest) = match clean.strip_prefix("[E]") {
             Some(r) => ("E", r.trim().to_string()),
@@ -409,7 +409,7 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
             }
             ui.add_space(4.0);
             ui.set_width(300.0);
-            let items: [(&str, InteractableId); 9] = [
+            let items: [(&str, InteractableId); 10] = [
                 ("Coffee", InteractableId::CoffeeMachine),
                 ("Spin chair", InteractableId::OfficeChair),
                 ("Binoculars", InteractableId::Binoculars),
@@ -419,6 +419,7 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
                 ("Donuts", InteractableId::DonutBox),
                 ("Clock", InteractableId::WallClock),
                 ("Notes", InteractableId::StickyNotes),
+                ("Stairwell", InteractableId::Stairwell),
             ];
             ui.horizontal_wrapped(|ui| {
                 for (label, id) in items {

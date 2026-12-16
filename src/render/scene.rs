@@ -3909,6 +3909,31 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         }
         put(batches, "tower_chair", cxf * make_transform(Vec3::new(0.0, 0.0, 0.95), 0.0, 0.0, 0.0, Vec3::ONE));
         put(batches, "tower_lbl_cmdr", make_transform(origin + Vec3::new(-0.3, 2.72, zd - 0.45), 180.0, 0.0, 0.0, Vec3::ONE));
+        // stairwell head-house east of the desk, fire door facing the room (-Z); the leaf swings out into the cab
+        // while the stairwell menu is open (sim::tower::stair_pos / STAIR_HALF)
+        let sp = crate::sim::tower::stair_pos(r);
+        let sxf = make_transform(origin + Vec3::new(sp[0], 0.0, sp[1]), 0.0, 0.0, 0.0, Vec3::ONE);
+        put(batches, "tower_stairhouse", sxf);
+        let o = sim.tower.stair_door_open.clamp(0.0, 1.0);
+        let swing = -100.0 * (o * o * (3.0 - 2.0 * o));
+        let half_d = crate::sim::tower::STAIR_HALF[1];
+        put(batches, "tower_stair_door", sxf * make_transform(Vec3::new(-0.49, 0.0, -half_d + 0.035), swing, 0.0, 0.0, Vec3::ONE));
+        // STAIRS lettering on the green exit-sign panel over the door, read from the room (viewer looks along +Z,
+        // so the text runs towards -X)
+        let text = "STAIRS";
+        let px = 0.0134;
+        let mut cx = (text.len() as f32 * 6.0 - 1.0) * px * 0.5;
+        for ch in text.chars() {
+            for (ry, bits) in airlights::glyph(ch).iter().enumerate() {
+                for c in 0..5 {
+                    if bits & (1 << (4 - c)) != 0 {
+                        let lp = Vec3::new(cx - c as f32 * px, 2.32 + 0.047 - ry as f32 * px, -half_d - 0.077);
+                        batches.push(MeshKind::Box, inst(sxf * make_transform(lp, 0.0, 0.0, 0.0, Vec3::new(px * 0.92, px * 0.92, 0.004)), [0.95, 1.0, 0.95], 1.0, [0.9, 1.0, 0.9], 1.6, 0.4, 0.0, 0.0, false), false);
+                    }
+                }
+            }
+            cx -= 6.0 * px;
+        }
     }
     let podxf = make_transform(origin + Vec3::new(2.05, 0.0, r * 0.46 - 1.35), 168.0, 0.0, 0.0, Vec3::ONE);
     put(batches, "tower_podium", podxf);

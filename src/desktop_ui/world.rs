@@ -197,7 +197,7 @@ fn draw_cheat_sheet(ctx: &egui::Context, sim: &Simulation) {
     let lines: &[&str] = match pw.location {
         PlayerLocation::InBuggy => &["W / S  throttle, reverse", "A / D  steer", "Space  brake", "E  get out", "F  flashlight", "R  handheld radio"],
         PlayerLocation::Elevator if pw.ride.map(|r| r.phase == crate::sim::player::RidePhase::Moving).unwrap_or(false) => &[],
-        PlayerLocation::Elevator => &["1 / 2 / 3  choose a level", "Esc  step out"],
+        PlayerLocation::Elevator => &["1 / 2  choose a level", "Esc  step out"],
         _ => &["Mouse  look   Alt  free cursor", "WASD  walk (1.6 m/s)", "Shift  sprint (stamina)", "C / Ctrl  crouch", "E / click  interact / pick up", "F  flashlight   G  drop item", "R  handheld radio", "Elevator at the tower base takes you home"],
     };
     let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::new("world_cheat")));
@@ -262,7 +262,7 @@ fn draw_elevator(ctx: &egui::Context, sim: &mut Simulation, time: f32) {
                         ui.set_min_width(300.0);
                         ui.label(RichText::new(tracked("TOWER ELEVATOR")).color(AMBER).strong().size(12.0));
                         ui.add_space(6.0);
-                        let items = [(1, Level::Terminal, "Terminal concourse"), (2, Level::Ground, "Ground level / apron"), (3, Level::Cab, "Back up to tower cab")];
+                        let items = [(1, Level::Ground, "Ground level / apron"), (2, Level::Cab, "Back up to tower cab")];
                         for (n, lvl, label) in items {
                             let here = lvl == ride.from;
                             let txt = format!("[{n}]  {label}{}", if here { "   (you are here)" } else { "" });
@@ -289,7 +289,6 @@ fn draw_elevator(ctx: &egui::Context, sim: &mut Simulation, time: f32) {
             let c = ctx.content_rect().center();
             let to = match ride.to {
                 Level::Cab => "TOWER CAB",
-                Level::Terminal => "TERMINAL",
                 Level::Ground => "GROUND",
             };
             // floor indicator like the one above the car doors: direction, floor number, destination

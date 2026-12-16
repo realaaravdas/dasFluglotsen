@@ -62,6 +62,9 @@ MATS.update({
     "shirt_white": ((0.88, 0.89, 0.91, 1), 0.8, 0.0, (0, 0, 0)),
     "red_gloss": ((0.80, 0.07, 0.06, 1), 0.3, 0.1, (0, 0, 0)),
     "light_red_dim": ((0.8, 0.1, 0.08, 1), 0.3, 0.0, (0.5, 0.05, 0.04)),
+    "door_steel": ((0.34, 0.37, 0.40, 1), 0.42, 0.35, (0, 0, 0)),
+    "stair_void": ((0.012, 0.012, 0.014, 1), 0.95, 0.0, (0, 0, 0)),
+    "safety_yellow": ((0.92, 0.72, 0.10, 1), 0.6, 0.0, (0, 0, 0)),
 })
 
 
@@ -1160,7 +1163,82 @@ def build_cmddesk():
     return m
 
 
+def build_stairhouse():
+    """Stairwell head-house: the enclosure around the stair that comes up through the cab floor, 1.6 x 1.4 m, floor to
+    ceiling (Y_CEIL).  Origin on the floor at its centre; the 1.0 x 2.1 m door opening is centred on the -Z face (the
+    leaf is `tower_stair_door`, hinged at x = -0.5).  Behind the door: a small landing, then the first flight going down
+    (a dark void with yellow nosings and a handrail)."""
+    m = Model("tower_stairhouse")
+    W, D, H, T = 1.6, 1.4, Y_CEIL, 0.1
+    OW, OH = 1.0, 2.1
+    x0, x1, z0, z1 = -W / 2, W / 2, -D / 2, D / 2
+    # side and back walls
+    obox(m, "wall_paint", (x0 + T / 2, H / 2, 0), (T, H, D))
+    obox(m, "wall_paint", (x1 - T / 2, H / 2, 0), (T, H, D))
+    obox(m, "wall_paint", (0, H / 2, z1 - T / 2), (W, H, T))
+    # front wall: piers either side of the opening and the lintel over it
+    pw = (W - OW) / 2
+    obox(m, "wall_paint", (x0 + pw / 2, H / 2, z0 + T / 2), (pw, H, T))
+    obox(m, "wall_paint", (x1 - pw / 2, H / 2, z0 + T / 2), (pw, H, T))
+    obox(m, "wall_paint", (0, (OH + H) / 2, z0 + T / 2), (OW, H - OH, T))
+    # steel frame (jambs + head) with a rubber threshold
+    for sx in (-1, 1):
+        obox(m, "door_steel", (sx * (OW / 2 + 0.02), OH / 2, z0 + 0.02), (0.05, OH, T + 0.04))
+    obox(m, "door_steel", (0, OH + 0.025, z0 + 0.02), (OW + 0.09, 0.05, T + 0.04))
+    obox(m, "floor_dark", (0, 0.006, z0 + T / 2), (OW, 0.012, T + 0.06))
+    # skirting and aluminium corner guards
+    for (cx, cz, sx_, sz_) in ((x0 + pw / 2, z0 - 0.004, pw, 0.012), (x1 - pw / 2, z0 - 0.004, pw, 0.012),
+                               (x0 - 0.004, 0, 0.012, D), (x1 + 0.004, 0, 0.012, D)):
+        obox(m, "trim_dark", (cx, 0.05, cz), (sx_, 0.1, sz_))
+    for sx in (x0, x1):
+        obox(m, "alu", (sx, 0.75, z0), (0.05, 1.5, 0.05))
+    # inside: landing, then the flight down (void with yellow nosing strips), handrail on the back wall
+    obox(m, "floor_dark", (0, 0.004, z0 + 0.45), (W - 2 * T, 0.008, 0.6))
+    obox(m, "stair_void", (0, 0.003, z0 + 0.95), (W - 2 * T - 0.1, 0.006, 0.55))
+    for k in range(3):
+        obox(m, "safety_yellow", (0, 0.0065 - 0.0, z0 + 0.72 + k * 0.17), (W - 2 * T - 0.12, 0.004, 0.035))
+    tube(m, "steel", (x0 + T + 0.05, 0.95, z0 + 0.35), (x0 + T + 0.05, 0.6, z1 - T - 0.05), 0.02)
+    tube(m, "steel", (x0 + T + 0.05, 0.95, z0 + 0.35), (x0 + T + 0.05, 0.0, z0 + 0.35), 0.02)
+    # stair lighting: a bulkhead lamp on the back wall
+    obox(m, "light_warm", (0.3, 2.4, z1 - T - 0.03), (0.26, 0.12, 0.05))
+    # outside: exit sign box over the door (the STAIRS lettering is drawn by the engine), floor number plate,
+    # fire extinguisher on a bracket on the right pier
+    obox(m, "ink", (0, OH + 0.22, z0 - 0.04), (0.62, 0.2, 0.06))
+    obox(m, "light_green", (0, OH + 0.22, z0 - 0.072), (0.56, 0.15, 0.006))
+    obox(m, "door_steel", (x1 - pw / 2, 1.55, z0 - 0.006), (0.18, 0.12, 0.01))
+    m.cyl("red_gloss", (x1 - pw / 2, 0.45, z0 - 0.1), (x1 - pw / 2, 0.98, z0 - 0.1), 0.075, seg=14)
+    m.cyl("ink", (x1 - pw / 2, 0.98, z0 - 0.1), (x1 - pw / 2, 1.05, z0 - 0.1), 0.03, seg=8)
+    obox(m, "ink", (x1 - pw / 2 + 0.06, 1.03, z0 - 0.12), (0.1, 0.02, 0.025))
+    obox(m, "door_steel", (x1 - pw / 2, 0.7, z0 - 0.02), (0.08, 0.3, 0.03))
+    return m
+
+
+def build_stair_door():
+    """Steel fire door leaf for the stairwell, 0.96 x 2.08 x 0.05 m.  Origin at the hinge edge on the floor; the leaf
+    extends along +X, its room-side face is -Z.  Push bar on the stair side, lever + vision panel + kick plate on the
+    room side, overhead closer arm."""
+    m = Model("tower_stair_door")
+    L, H, T = 0.96, 2.08, 0.05
+    obox(m, "door_steel", (L / 2, H / 2 + 0.01, 0), (L, H, T))
+    # vision panel (wired glass) with a steel bead
+    obox(m, "bezel", (L * 0.62, 1.5, 0), (0.24, 0.62, T + 0.006))
+    obox(m, "glass", (L * 0.62, 1.5, 0), (0.2, 0.58, T + 0.01))
+    # room side: lever handle on a rose, kick plate, sign plate
+    m.cyl("alu", (L - 0.08, 1.02, -T / 2), (L - 0.08, 1.02, -T / 2 - 0.05), 0.03, seg=12)
+    obox(m, "alu", (L - 0.15, 1.02, -T / 2 - 0.055), (0.14, 0.02, 0.02))
+    obox(m, "alu", (L / 2, 0.15, -T / 2 - 0.002), (L - 0.06, 0.25, 0.004))
+    obox(m, "cream", (L * 0.3, 1.55, -T / 2 - 0.003), (0.2, 0.08, 0.004))
+    # stair side: push bar
+    obox(m, "alu", (L / 2, 1.0, T / 2 + 0.05), (L - 0.16, 0.045, 0.045))
+    for x in (0.1, L - 0.1):
+        obox(m, "ink", (x, 1.0, T / 2 + 0.03), (0.06, 0.1, 0.06))
+    # closer arm on the room side, top
+    obox(m, "ink", (0.32, H - 0.06, -T / 2 - 0.035), (0.3, 0.06, 0.06))
+    obox(m, "steel", (0.42, H - 0.03, -T / 2 - 0.12), (0.32, 0.02, 0.025), ry=-25)
+    return m
+
+
 def build_all():
-    return [build_floor(), build_shell(), build_pod(), build_bay(), build_bay_wing(), build_chair(), build_cmddesk(),
+    return [build_floor(), build_shell(), build_pod(), build_bay(), build_bay_wing(), build_chair(), build_cmddesk(), build_stairhouse(), build_stair_door(),
             build_rack(), build_bench(), build_pillar(), build_podium(), build_coffee(), build_binoculars(),
             build_lightgun(), build_controller(), build_mon2(), build_printer(), build_supdesk(), build_island()] + [build_label(w) for w in ("GROUND", "LOCAL", "TOWER", "CLEARANCE", "FDM", "SUPV", "CMDR")]

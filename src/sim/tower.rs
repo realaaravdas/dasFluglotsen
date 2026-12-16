@@ -18,6 +18,8 @@ pub fn cab_obstacles(r: f32) -> Vec<[f32; 4]> {
         [r * 0.42, r * 0.32, 0.35, 0.35],
         // security (CCTV) desk against the west glass line
         [-r * 0.84, r * 0.19, 0.5, 1.15],
+        // stairwell head-house (stair enclosure, door facing the room)
+        [stair_pos(r)[0], stair_pos(r)[1], STAIR_HALF[0] + 0.05, STAIR_HALF[1] + 0.05],
     ];
     // equipment racks
     for a_deg in [152.0_f32, 172.0, 218.0, 242.0] {
@@ -32,6 +34,15 @@ pub fn cab_obstacles(r: f32) -> Vec<[f32; 4]> {
 pub fn cmd_desk_z(r: f32) -> f32 {
     3.7 * r / 9.0
 }
+
+/// Cab-local floor centre `[x, z]` of the stairwell head-house: a floor-to-ceiling enclosure east of the watch
+/// commander's desk with a steel fire door on its -Z face (`tower_stairhouse.glb` + `tower_stair_door.glb`).
+pub fn stair_pos(r: f32) -> [f32; 2] {
+    let s = r / 9.0;
+    [2.9 * s, 5.05 * s]
+}
+/// Half size `[x, z]` of the head-house (1.6 × 1.4 m); the door opening is 1.0 m wide, centred on the front face.
+pub const STAIR_HALF: [f32; 2] = [0.8, 0.7];
 
 /// Balcony: door bearing (degrees from north, 90 = east) and how far the catwalk extends beyond the glazing line.
 pub const BALCONY_DOOR_DEG: f32 = 105.0;
@@ -202,6 +213,8 @@ pub enum InteractableId {
     StickyNotes,
     ShuttleCall,
     SecurityPc,
+    /// The stairwell door. Opens an (empty, for now) stairwell menu; the stairs lead nowhere yet.
+    Stairwell,
 }
 
 impl InteractableId {
@@ -219,6 +232,7 @@ impl InteractableId {
             "notes" => Some(Self::StickyNotes),
             "shuttle" => Some(Self::ShuttleCall),
             "security" => Some(Self::SecurityPc),
+            "stairs" | "stairwell" => Some(Self::Stairwell),
             _ => None,
         }
     }
@@ -237,6 +251,7 @@ impl InteractableId {
             Self::StickyNotes => "[E] Read Runway Sticky Notes",
             Self::ShuttleCall => "[E] Board Airside Shuttle to Other Tower",
             Self::SecurityPc => "[E] Security cameras (CCTV)",
+            Self::Stairwell => "[E] Stairwell door",
         }
     }
 }
@@ -418,6 +433,10 @@ pub struct TowerSim {
     pub drone: DroneState,
     pub computer_open: bool,
     pub computer_zoom: f32, // 0.0 normal cab view .. 1.0 zoomed into the player's STARS monitor
+    /// The stairwell menu is open (opened from the stairwell door; empty for now).
+    pub stair_menu_open: bool,
+    /// Stairwell door swing, 0 closed .. 1 open (follows `stair_menu_open`).
+    pub stair_door_open: f32,
     /// Set by the UI every frame: the tutorial coach card is up, so frame the monitor on the left of the view.
     pub computer_dock: bool,
     /// Smoothed `computer_dock` (0..1).
@@ -471,6 +490,7 @@ impl Default for TowerSim {
             CabInteractable { id: InteractableId::StickyNotes, local_pos: [-0.8, 1.2, -4.45], radius: 1.6 },
             CabInteractable { id: InteractableId::ShuttleCall, local_pos: [-1.6, 1.25, 4.9], radius: 2.2 },
             CabInteractable { id: InteractableId::SecurityPc, local_pos: [-7.5, 1.1, 1.7], radius: 2.2 },
+            CabInteractable { id: InteractableId::Stairwell, local_pos: [2.9, 1.2, 4.35], radius: 2.0 },
         ];
 
         let colleagues = vec![
@@ -498,6 +518,8 @@ impl Default for TowerSim {
             computer_open: false,
             computer_zoom: 0.0,
             computer_dock: false,
+            stair_menu_open: false,
+            stair_door_open: 0.0,
             computer_dock_k: 0.0,
             cctv_open: false,
             world_cam: None,
@@ -550,6 +572,10 @@ impl TowerSim {
                 InteractableId::WallClock => [1.2, 2.3, cmd_desk_z(cab_radius) - 0.5],
                 InteractableId::ShuttleCall => [-1.1, 0.9, cmd_desk_z(cab_radius) - 0.5],
                 InteractableId::SecurityPc => [-cab_radius * 0.835, 1.1, cab_radius * 0.19],
+                InteractableId::Stairwell => {
+                    let p = stair_pos(cab_radius);
+                    [p[0], 1.2, p[1] - STAIR_HALF[1]]
+                }
             };
         }
 
@@ -981,6 +1007,9 @@ impl TowerSim {
             0.0
         };
         self.computer_zoom += (target_zoom - self.computer_zoom) * (dt * 7.5).min(1.0);
+        let door = if self.stair_menu_open { 1.0 } else { 0.0 };
+        let rate = if self.stair_menu_open { 3.0 } else { 1.8 };
+        self.stair_door_open += (door - self.stair_door_open) * (dt * rate).min(1.0);
         let dock = if self.computer_dock { 1.0 } else { 0.0 };
         self.computer_dock_k += (dock - self.computer_dock_k) * (dt * 6.0).min(1.0);
         if self.light_gun_flash_s > 0.0 {

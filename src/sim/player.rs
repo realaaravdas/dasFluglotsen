@@ -91,7 +91,6 @@ impl PlayerLocation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
     Cab,
-    Terminal,
     Ground,
 }
 
@@ -99,7 +98,6 @@ impl Level {
     pub fn label(self) -> &'static str {
         match self {
             Level::Cab => "Back up to tower cab",
-            Level::Terminal => "Terminal concourse",
             Level::Ground => "Ground level / apron",
         }
     }
@@ -239,7 +237,6 @@ pub enum Focus {
     None,
     Buggy(usize),
     ExitBuggy,
-    ElevatorTerminal,
     ElevatorGround,
     Item(usize),
     Bench(usize),
@@ -1030,14 +1027,6 @@ pub fn level_spot(ap: &AirportDef, tower_idx: usize, level: Level) -> Option<([f
     let tw = &ap.towers[tower_idx % ap.towers.len()];
     match level {
         Level::Cab => Some(([tw.pos[0], tw.cab_height_m, tw.pos[2]], 0.0)),
-        Level::Terminal => {
-            if tower_idx != 0 {
-                return None;
-            }
-            let wk = walk::walk_for(ap);
-            let e = wk.map.entry("tower_elevator_car")?;
-            Some((e.pos, e.heading_deg))
-        }
         Level::Ground => {
             let (_, spot) = walk::tower_ground_door(tw);
             Some(([spot[0], 0.0, spot[1]], 0.0))
@@ -1053,10 +1042,6 @@ pub fn elevator_car(ap: &AirportDef, tower_idx: usize, level: Level) -> ([f32; 3
     let shaft = [tw.pos[0], tw.pos[2] + 4.2 * s + 0.95];
     match level {
         Level::Cab => ([shaft[0], tw.cab_height_m, shaft[1]], 0.0),
-        Level::Terminal => match level_spot(ap, tower_idx, Level::Terminal) {
-            Some((p, h)) => (p, h),
-            None => ([shaft[0], 3.4, shaft[1]], 0.0),
-        },
         Level::Ground => ([shaft[0], 0.0, shaft[1]], 0.0),
     }
 }
@@ -1168,38 +1153,7 @@ impl Simulation {
         let tidx = self.state.current_tower_idx;
         self.tower.cutscene = super::tower::CutsceneKind::None;
         match place {
-            "terminal" => {
-                if let Some((p, h)) = level_spot(ap, tidx, Level::Terminal) {
-                    // step out of the car like the real arrival
-                    let wk = walk::walk_for(ap);
-                    let ex = wk.map.entry("tower_elevator_exit").map(|e| (e.pos, e.heading_deg)).unwrap_or((p, h));
-                    self.player.pos = ex.0;
-                    self.player.yaw_deg = ex.1;
-                    self.player.location = PlayerLocation::OnFoot;
-                }
-            }
             "apron" | "ground" => self.arrive_at(Level::Ground),
-            // "shop" / "shop2" ...: stand 4.5 m in front of the n-th nearest terminal shop, facing it (screenshots)
-            s if s.starts_with("shop") => {
-                let nth: usize = s[4..].parse().unwrap_or(1).max(1) - 1;
-                if let (Some((p, _)), Some(w)) = (level_spot(ap, tidx, Level::Terminal), crate::render::scene::interior::world_for(ap)) {
-                    let mut shops: Vec<(f32, glam::Vec2, glam::Vec2)> = Vec::new();
-                    for t in &w.terms {
-                        for pr in &t.props {
-                            if pr.kind == crate::render::scene::interior::K_SHOP {
-                                shops.push(((pr.p - glam::Vec2::new(p[0], p[2])).length(), pr.p, pr.f));
-                            }
-                        }
-                    }
-                    shops.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-                    if let Some(&(_, sp, sf)) = shops.get(nth.min(shops.len().saturating_sub(1))) {
-                        let at = sp + sf * 4.5;
-                        self.player.pos = [at.x, p[1], at.y];
-                        self.player.yaw_deg = (-sf.x).atan2(sf.y).to_degrees().rem_euclid(360.0);
-                        self.player.location = PlayerLocation::OnFoot;
-                    }
-                }
-            }
             "buggy" => {
                 self.arrive_at(Level::Ground);
                 if let Some(i) = self.player.buggies.iter().position(|_| true) {
@@ -1383,7 +1337,7 @@ impl Simulation {
     pub fn player_menu_key(&mut self, n: usize) {
         if let Some(r) = self.player.ride {
             if r.phase == RidePhase::Menu {
-                let order = [Level::Terminal, Level::Ground, Level::Cab];
+                let order = [Level::Ground, Level::Cab];
                 if let Some(l) = order.get(n.wrapping_sub(1)).copied() {
                     if let Err(e) = self.elevator_choose(l) {
                         self.state.push_caption("Tower Elevator", "LIFT", CaptionCategory::System, e, 3.0);
@@ -1603,7 +1557,6 @@ impl Simulation {
                     Focus::None => {}
                     Focus::Buggy(i) => self.enter_buggy(i),
                     Focus::ExitBuggy => self.exit_buggy(),
-                    Focus::ElevatorTerminal => self.open_elevator_menu(Level::Terminal),
                     Focus::ElevatorGround => self.open_elevator_menu(Level::Ground),
                     Focus::Item(i) => {
                         let (k, nm) = {
@@ -1777,12 +1730,6 @@ impl Simulation {
                         }
                     }
                     // elevator doors
-                    if let Some((spot, _)) = level_spot(ap, tidx, Level::Terminal) {
-                        let d = dist2d(p2, [spot[0], spot[2]]);
-                        if d < 3.6 && (pw.pos[1] - spot[1]).abs() < 1.0 {
-                            consider(d, Focus::ElevatorTerminal, "[E] Call the tower elevator".into(), &mut best);
-                        }
-                    }
                     let tw = &ap.towers[tidx % ap.towers.len()];
                     let _ = tw;
                     let gd = dist2d(p2, pw.ground_door);
@@ -2775,20 +2722,17 @@ mod tests {
         sim.state.mode = GameMode::Freeform;
         sim.open_elevator_menu(Level::Cab);
         assert_eq!(sim.player.location, PlayerLocation::Elevator);
-        assert!(sim.elevator_choose(Level::Terminal).is_ok());
+        assert!(sim.elevator_choose(Level::Ground).is_ok());
         for _ in 0..(ELEVATOR_RIDE_S * 60.0) as usize + 30 {
             sim.tick(1.0 / 60.0);
         }
         assert_eq!(sim.player.location, PlayerLocation::OnFoot, "arrived");
-        let ap = sim.current_airport();
-        let car = walk::walk_for(ap).map.entry("tower_elevator_car").unwrap().pos;
-        assert!(dist2d([sim.player.pos[0], sim.player.pos[2]], [car[0], car[2]]) < 1.0);
-        assert!((sim.player.pos[1] - 3.4).abs() < 0.1);
+        assert!(sim.player.pos[1] < 0.5, "on the ground");
         assert!(sim.tower.world_cam.is_some());
         // computer is unusable away from the cab
         assert!(!sim.try_open_computer());
         // back up
-        sim.open_elevator_menu(Level::Terminal);
+        sim.open_elevator_menu(Level::Ground);
         assert!(sim.elevator_choose(Level::Cab).is_ok());
         for _ in 0..(ELEVATOR_RIDE_S * 60.0) as usize + 30 {
             sim.tick(1.0 / 60.0);

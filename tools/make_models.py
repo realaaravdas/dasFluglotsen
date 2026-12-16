@@ -361,7 +361,7 @@ class Model:
         "rack_plate": ("brushed", 1.0), "rack_body": ("plastic", 1.0), "monitor_shell": ("plastic", 1.0),
         "bezel": ("plastic", 1.0), "keyboard": ("plastic", 1.0), "keycap": ("plastic", 1.0), "chair_plastic": ("plastic", 1.0),
         "chair_mesh": ("fabric", 1.0), "chair_seat": ("fabric", 1.0),
-        "wood_walnut": ("wood", 1.0), "granite": ("granite", 1.0),
+        "wood_walnut": ("wood", 1.0), "granite": ("granite", 1.0), "door_steel": ("paint_wall", 1.0),
         "leaf_a": ("leaf", 1.0), "leaf_b": ("leaf", 1.0),
     }
     PAINT_AIR_MATS = ("livery_tail", "livery_trim", "radome", "spinner_white")

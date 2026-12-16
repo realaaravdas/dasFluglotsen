@@ -665,6 +665,11 @@ impl Simulation {
             InteractableId::ShuttleCall => {
                 self.call_shuttle();
             }
+            InteractableId::Stairwell => {
+                self.tower.stair_menu_open = true;
+                self.tower.computer_open = false;
+                self.tower.seated_in_chair = false;
+            }
             InteractableId::SecurityPc => {
                 self.state.game_feat(Feat::Cctv);
                 self.tower.cctv_open = true;

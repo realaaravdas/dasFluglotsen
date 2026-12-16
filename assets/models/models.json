@@ -577,5 +577,7 @@
  "sfo_tower_shaft": {},
  "sfo_tower_base": {},
  "tower_cmddesk": {},
- "tower_lbl_cmdr": {}
+ "tower_lbl_cmdr": {},
+ "tower_stairhouse": {},
+ "tower_stair_door": {}
 }

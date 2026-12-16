@@ -118,6 +118,32 @@ pub fn elevator_ding() -> Vec<f32> {
         .collect()
 }
 
+/// Short UI cues for the shift score (F-GAME-01): soft bell arpeggios, a falling pair for a lost streak.
+pub fn chime(kind: u8) -> Vec<f32> {
+    let notes: &[(f32, f32)] = match kind {
+        0 => &[(784.0, 0.0), (1175.0, 0.09)],
+        1 => &[(659.0, 0.0), (880.0, 0.08), (1319.0, 0.16), (1760.0, 0.26)],
+        2 => &[(523.0, 0.0), (659.0, 0.12), (784.0, 0.24), (1047.0, 0.36)],
+        _ => &[(440.0, 0.0), (330.0, 0.14)],
+    };
+    let len = notes.last().map(|n| n.1).unwrap_or(0.0) + 0.9;
+    (0..(len * RATE as f32) as usize)
+        .map(|i| {
+            let t = i as f32 / RATE as f32;
+            let mut v = 0.0;
+            for &(f, t0) in notes {
+                if t >= t0 {
+                    let u = t - t0;
+                    // bell: fundamental + a quiet inharmonic partial
+                    let w = (u * f * std::f32::consts::TAU).sin() + 0.25 * (u * f * 2.76 * std::f32::consts::TAU).sin() * (-u * 9.0).exp();
+                    v += w * env_ad(u, 0.003, 0.32);
+                }
+            }
+            v * 0.16
+        })
+        .collect()
+}
+
 pub fn bump(strength: f32) -> Vec<f32> {
     let mut n = Noise(4242);
     let mut lp = 0.0;
@@ -195,6 +221,7 @@ pub fn render(e: &AudioEvent, seed: u32) -> Vec<f32> {
         AudioEvent::Bump { strength } => bump(strength),
         AudioEvent::Blast { strength } => blast(strength),
         AudioEvent::Espresso => espresso(seed),
+        AudioEvent::Chime { kind } => chime(kind),
     }
 }
 

@@ -9,6 +9,7 @@ use egui::{Align, Color32, CornerRadius, FontId, Layout, Pos2, RichText, Stroke,
 
 pub mod cctv;
 mod computer;
+mod game;
 mod hud;
 mod world;
 pub(crate) mod ops;
@@ -279,6 +280,9 @@ pub fn draw_desktop_ui(
         // 4. First-person tower HUD
         if !sim.player.is_away() {
             hud::draw_tower_hud(&ctx, sim, ui_state, &snap);
+            if snap.mode != GameMode::Landing {
+                game::draw_hud(&ctx, sim);
+            }
         }
         world::draw(&ctx, sim, &snap);
         crate::tutorial::draw(&ctx, &mut ui_state.tutorial, sim.tower.computer_open);
@@ -295,6 +299,13 @@ pub fn draw_desktop_ui(
 
     // 6. Story ending modal
     ui_state.wants_cursor = snap.story_ending_triggered && !ui_state.ending_dismissed;
+    // 6a. shift score feedback + end-of-shift report (F-GAME-01)
+    if snap.cutscene == CutsceneKind::None && snap.mode != GameMode::Landing && !ui_state.pause_open {
+        game::draw_feedback(&ctx, sim);
+        if !ui_state.wants_cursor && !ui_state.pause_open && game::draw_report(&ctx, sim) {
+            ui_state.wants_cursor = true;
+        }
+    }
     if snap.story_ending_triggered && !ui_state.ending_dismissed {
         egui::Area::new(egui::Id::new("ending_modal")).anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO).order(egui::Order::Foreground).show(&ctx, |ui| {
             glass_frame().inner_margin(egui::Margin::same(24)).show(ui, |ui| {

@@ -68,6 +68,7 @@ impl Simulation {
         // skill: usually decent, sometimes brilliant, sometimes a disaster waiting to happen
         let r: f32 = self.rng.gen();
         let skill = (0.28 + 0.7 * r.powf(0.8)).clamp(0.25, 0.98);
+        self.state.game_feat(crate::state::gamify::Feat::Handover);
         self.relief = ReliefState {
             active: true,
             colleague: idx,

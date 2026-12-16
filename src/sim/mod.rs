@@ -14,6 +14,7 @@ pub mod walk;
 use crate::data::airports::{find_airport, AirportDef};
 use crate::state::captions::CaptionCategory;
 use crate::state::chat_engine::{ExchangeCtx, HoldShort, Instr};
+use crate::state::gamify::Feat;
 use crate::state::story::WeatherType;
 use crate::state::upgrades::UpgradeId;
 use crate::state::{GameMode, GameState, LogKind};
@@ -394,6 +395,7 @@ impl Simulation {
     fn brief_player(&mut self) {
         self.state.log.clear();
         self.state.stats = Default::default();
+        self.state.reset_gamify();
         let ap = self.current_airport();
         self.state.log_event(LogKind::Info, "", format!("Shift started at {} — you are the tower.", ap.icao));
         self.state.log_event(LogKind::Info, "", "Nothing moves without you: clear arrivals to land, approve taxi & pushback, line up and clear departures.");
@@ -491,6 +493,7 @@ impl Simulation {
             }
             InteractableId::CoffeeMachine => {
                 self.tower.coffee_brewing_s = 3.2;
+                self.state.game_feat(Feat::Coffee);
                 self.player.push_audio(player::AudioEvent::Espresso);
                 let boost = 24.0 + f32::from(self.state.profile.upgrade_level(UpgradeId::EspressoBar)) * 12.0;
                 self.state.profile.alertness = (self.state.profile.alertness + boost).min(100.0);
@@ -504,6 +507,9 @@ impl Simulation {
             }
             InteractableId::Binoculars => {
                 self.tower.binoculars_zoom = !self.tower.binoculars_zoom;
+                if self.tower.binoculars_zoom {
+                    self.state.game_feat(Feat::Binoculars);
+                }
                 self.state.push_caption(
                     "Optics",
                     "BINOCS",
@@ -518,6 +524,7 @@ impl Simulation {
             }
             InteractableId::LightGun => {
                 self.tower.light_gun_flash_s = 1.6;
+                self.state.game_feat(Feat::LightGun);
                 let cur = self.tower.light_gun_color;
                 self.tower.light_gun_color = cur.next();
                 // If any NORDO aircraft is waiting, Green Light Gun clears it!
@@ -656,6 +663,7 @@ impl Simulation {
                 self.call_shuttle();
             }
             InteractableId::SecurityPc => {
+                self.state.game_feat(Feat::Cctv);
                 self.tower.cctv_open = true;
                 self.tower.computer_open = false;
             }
@@ -1282,6 +1290,12 @@ impl Simulation {
         self.aim_at_tracked();
         self.step_relief(dt);
         self.step_player(dt);
+        if self.tower.cutscene == CutsceneKind::None {
+            self.state.tick_gamify(dt);
+            for k in std::mem::take(&mut self.state.gamify.sounds) {
+                self.player.push_audio(player::AudioEvent::Chime { kind: k });
+            }
+        }
 
         // Advance daylight cycle & shifts when not on Landing screen
         if self.state.mode != GameMode::Landing {
@@ -2170,6 +2184,7 @@ impl Simulation {
             }
             for (is_landing, cs, emg) in completed_movements {
                 self.state.record_movement(is_landing);
+                self.state.game_movement(&cs, is_landing, emg != EmergencyKind::None);
                 self.state.log_event(LogKind::Score, &cs, if is_landing { "Arrival complete (+movement)" } else { "Departure airborne — handed to departure control (+movement)" });
                 if emg != EmergencyKind::None {
                     self.state.profile.total_emergencies_handled += 1;
@@ -2206,6 +2221,7 @@ impl Simulation {
         let r = tower::balcony_glass_r(tw.cab_radius_m) + tower::BALCONY_OUT_M * 0.55;
         let pos = [tw.pos[0] + yr.sin() * r, tw.cab_height_m + 1.1, tw.pos[2] - yr.cos() * r];
         self.tower.drone.launch(pos, self.tower.yaw_deg, self.tower.pitch_deg.min(0.0));
+        self.state.game_feat(Feat::Drone);
         self.tower.computer_open = false;
         self.state.push_caption(
             "Drone",

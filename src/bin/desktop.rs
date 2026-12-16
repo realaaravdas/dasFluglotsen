@@ -540,6 +540,21 @@ impl DesktopApp {
                     let mut t = 0.0;
                     while t < ff { self.sim.tick(0.25); t += 0.25; }
                 }
+                // DFL_GAMEDEMO=1|report: play a few scored movements so the shift HUD has something to show
+                // (`report` also ends the shift to show the shift report card)
+                if let Ok(v) = std::env::var("DFL_GAMEDEMO") {
+                    let st = &mut self.sim.state;
+                    st.tick_gamify(0.1);
+                    for (i, cs) in ["UAL1542", "DLH455", "SWA2231", "ASA318", "JBU901", "AAL77", "UAL88"].iter().enumerate() {
+                        st.record_movement(i % 2 == 0);
+                        st.game_movement(cs, i % 2 == 0, i == 4);
+                    }
+                    st.game_feat(das_fluglotsen::state::gamify::Feat::Coffee);
+                    st.tick_gamify(0.5);
+                    if v == "report" {
+                        st.end_scored_shift();
+                    }
+                }
                 // DFL_CCTV_AUTO=takeoff|land: clear traffic automatically until an aircraft is rolling / on final, so the
                 // aircraft-mounted security cameras have a subject to show
                 if let Ok(mode) = std::env::var("DFL_CCTV_AUTO") {

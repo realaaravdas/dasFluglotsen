@@ -137,6 +137,8 @@ pub enum AudioEvent {
     Blast { strength: f32 },
     /// The cab espresso machine: grinder, pump buzz, extraction hiss (about 3.2 s, matches `coffee_brewing_s`).
     Espresso,
+    /// Gamification cue (F-GAME-01): 0 objective / streak tier, 1 achievement, 2 promotion / shift graded, 3 streak lost.
+    Chime { kind: u8 },
 }
 
 #[derive(Clone, Debug)]

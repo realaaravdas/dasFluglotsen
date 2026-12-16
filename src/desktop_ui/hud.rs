@@ -260,7 +260,9 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
         if !waiting.is_empty() {
             let worst = waiting.iter().map(|w| w.0.wait_s).fold(0.0_f32, f32::max);
             let col = if worst > 120.0 { RED } else if worst > 45.0 { AMBER } else { CYAN };
-            egui::Area::new(egui::Id::new("hud_attention")).anchor(Align2::LEFT_TOP, vec2(14.0, 256.0)).order(egui::Order::Middle).show(ctx, |ui| {
+            // stacked under the status card (its height changes with the rank bar / emergency badge)
+            let att_y = ctx.memory(|m| m.area_rect(egui::Id::new("hud_top_left"))).map(|r| r.bottom() + 8.0 - screen.top()).unwrap_or(256.0).max(200.0);
+            egui::Area::new(egui::Id::new("hud_attention")).anchor(Align2::LEFT_TOP, vec2(14.0, att_y)).order(egui::Order::Middle).show(ctx, |ui| {
                 let fr = rail_frame(col, 12).show(ui, |ui| {
                     ui.set_width(318.0);
                     ui.horizontal(|ui| {
@@ -312,7 +314,7 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
     }
 
     // crosshair prompt
-    if let Some(prompt) = snap.focused_prompt.as_ref().filter(|_| !sim.tower.drone.active) {
+    if let Some(prompt) = snap.focused_prompt.as_ref().filter(|_| !sim.tower.drone.active && sim.state.gamify.report.is_none()) {
         let clean = prompt.replace("Yosemite ", "");
         let (key, rest) = match clean.strip_prefix("[E]") {
             Some(r) => ("E", r.trim().to_string()),
@@ -356,6 +358,9 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("{}", snap.rank)).color(TEXT_DIM).size(12.0));
             });
+            if snap.mode != GameMode::Landing {
+                super::game::rank_bar(ui, sim);
+            }
             ui.horizontal(|ui| {
                 chip(ui, &format!("XP {}", snap.xp), TEXT_DIM);
                 chip(ui, &format!("${}", snap.budget), GREEN);
@@ -379,6 +384,7 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
     // top-right tower actions
     egui::Area::new(egui::Id::new("hud_top_right")).anchor(Align2::RIGHT_TOP, vec2(-14.0, 48.0)).order(egui::Order::Middle).show(ctx, |ui| {
         glass_frame().inner_margin(egui::Margin::same(10)).show(ui, |ui| {
+            ui.set_max_width(300.0);
             ui.horizontal(|ui| {
                 section_label(ui, "Controls");
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -397,7 +403,7 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
                 return;
             }
             let hint = if st.look_locked { "WASD move   Mouse look   Click / E use   Hold Alt: cursor   Tab ATC   B drone" } else { "WASD move   Tab ATC   B drone   Esc menu   Balcony: east door" };
-            ui.label(RichText::new(hint).size(11.0).color(TEXT_MUTE));
+            ui.add(egui::Label::new(RichText::new(hint).size(11.0).color(TEXT_MUTE)).wrap());
             if !st.hud_actions_open {
                 return;
             }
@@ -544,6 +550,8 @@ pub fn pause_panel(
             difficulty_panel(ui, &mut sim.state.difficulty, true);
             ui.add_space(8.0);
             muted(ui, "Applies immediately. Raising it adds traffic and removes automatic taxi, runway crossing and hold-short handling.");
+            rule(ui);
+            super::game::career_panel(ui, sim);
             rule(ui);
             section_label(ui, "Interface");
             ui.add_space(4.0);

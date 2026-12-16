@@ -1,5 +1,6 @@
 pub mod captions;
 pub mod chat_engine;
+pub mod gamify;
 pub mod story;
 pub mod upgrades;
 
@@ -40,6 +41,9 @@ pub struct PlayerProfile {
     pub total_bags_rescued: u32,
     #[serde(default = "default_true")]
     pub swearing_enabled: bool,
+    /// Achievements, best streak / shift, objectives (F-GAME-01).
+    #[serde(default)]
+    pub career: gamify::CareerStats,
 }
 
 impl Default for PlayerProfile {
@@ -64,6 +68,7 @@ impl Default for PlayerProfile {
             total_emergencies_handled: 0,
             total_bags_rescued: 0,
             swearing_enabled: true,
+            career: gamify::CareerStats::default(),
         }
     }
 }
@@ -198,6 +203,8 @@ pub struct GameState {
     pub log: Vec<LogEntry>,
     pub stats: ShiftStats,
     pub difficulty: Difficulty,
+    /// Scored shift: streak, objectives, popups, shift report (F-GAME-01).
+    pub gamify: gamify::Gamify,
 }
 
 impl Default for GameState {
@@ -228,6 +235,7 @@ impl Default for GameState {
             log: Vec::new(),
             stats: ShiftStats::default(),
             difficulty: Difficulty::default(),
+            gamify: gamify::Gamify::default(),
         }
     }
 }

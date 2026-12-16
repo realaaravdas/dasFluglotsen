@@ -347,7 +347,7 @@ mod tests {
         assert!(d < it.radius, "desk interactable out of reach ({} m)", d);
         // the desk itself is solid
         assert!(cab_blocked(r, it.local_pos[0], it.local_pos[2], &[]));
-        // door corridor, elevator front and the ATC chair are not obstructed by it
+        // door corridor, the open floor in front of the commander's desk and the ATC chair are not obstructed by it
         let a = BALCONY_DOOR_DEG.to_radians();
         for k in 0..20 {
             let s = k as f32 * 0.38;

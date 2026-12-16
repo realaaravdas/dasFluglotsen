@@ -1151,11 +1151,11 @@ impl Simulation {
                 id += 1;
             }
         }
-        // gear station in front of the cab elevator: flashlight + handheld radio
-        let s = tw.cab_radius_m / 9.0;
-        let (gx, gz) = (tw.pos[0] + 0.0, tw.pos[2] + 3.0 * s);
-        pw.items.push(WorldItem { kind: ItemKind::Flashlight, pos: [gx - 0.45, tw.cab_height_m + 0.08, gz], yaw_deg: 20.0, held: false });
-        pw.items.push(WorldItem { kind: ItemKind::Radio, pos: [gx + 0.45, tw.cab_height_m + 0.08, gz], yaw_deg: -15.0, held: false });
+        // gear station on the ground just outside the tower base door: flashlight + handheld radio
+        // (the cab itself no longer has one: that floor is the watch commander's desk)
+        let (gx, gz) = (pw.ground_exit[0], pw.ground_exit[1]);
+        pw.items.push(WorldItem { kind: ItemKind::Flashlight, pos: [gx - 0.45, 0.08, gz], yaw_deg: 20.0, held: false });
+        pw.items.push(WorldItem { kind: ItemKind::Radio, pos: [gx + 0.45, 0.08, gz], yaw_deg: -15.0, held: false });
         self.player = pw;
         self.tower.world_cam = None;
     }
@@ -1398,7 +1398,7 @@ impl Simulation {
     pub fn toggle_flashlight(&mut self) {
         if !self.player.has(ItemKind::Flashlight) {
             if self.player.is_away() {
-                self.state.push_caption("Flashlight", "ITEM", CaptionCategory::System, "You are not carrying a flashlight - pick one up from the gear station in the cab.", 3.0);
+                self.state.push_caption("Flashlight", "ITEM", CaptionCategory::System, "You are not carrying a flashlight - pick one up from the gear station by the tower base door.", 3.0);
             }
             return;
         }
@@ -2313,7 +2313,7 @@ impl Simulation {
             self.player.wrote_up = true;
             self.state.stats.incidents += 1;
             self.state.profile.reputation = (self.state.profile.reputation - 6.0).max(0.0);
-            self.state.push_caption("Watch Supervisor", "WRITE-UP", CaptionCategory::Emergency, "You have been written up for leaving the position unattended for 4 minutes (-6 reputation).", 6.0);
+            self.state.push_caption("Watch Commander", "WRITE-UP", CaptionCategory::Emergency, "You have been written up for leaving the position unattended for 4 minutes (-6 reputation).", 6.0);
             self.state.log_event(LogKind::Incident, "", "Written up: position left unattended for more than 4 minutes.");
         }
     }

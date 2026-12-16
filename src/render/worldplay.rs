@@ -96,14 +96,6 @@ fn push_buggy(b: &mut SceneBatches, bg: &Buggy, _mine: bool, cam: Vec3, time_s: 
 }
 
 fn push_items(b: &mut SceneBatches, sim: &Simulation, time_s: f32, night: f32) {
-    let ap = sim.current_airport();
-    let tw = &ap.towers[sim.state.current_tower_idx % ap.towers.len()];
-    // little rubber tray under the gear in the cab
-    let s = tw.cab_radius_m / 9.0;
-    let (gx, gz) = (tw.pos[0], tw.pos[2] + 3.0 * s);
-    if sim.player.items.iter().any(|i| !i.held && i.pos[1] > tw.cab_height_m - 1.0 && i.pos[1] < tw.cab_height_m + 1.0 && (i.pos[2] - gz).abs() < 1.5) {
-        slab(b, Vec3::new(gx, tw.cab_height_m + 0.03, gz), Vec3::new(1.3, 0.04, 0.5), [0.10, 0.11, 0.12], 0.0, 0.8, 0.0, false);
-    }
     for it in &sim.player.items {
         if it.held {
             continue;

@@ -3615,7 +3615,7 @@ fn put_model_local(batches: &mut SceneBatches, name: &str, xf: Mat4, night: f32)
 /// Control tower cab interior. The static furniture lives in `assets/models/tower_*.glb` (authored by
 /// `tools/tower_models.py` at a reference cab radius of 9 m and stretched in the horizontal plane by `r / 9`); this
 /// function places those models and draws the live parts (windows, ATC screens, LEDs, coffee, donuts, light-gun
-/// lens, alarm glow, elevator doors, colleagues).
+/// lens, alarm glow, colleagues).
 fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32, ty: f32, tz: f32, r: f32, time_s: f32, night: f32) {
     let origin = Vec3::new(tx, ty, tz);
     let s = r / 9.0;
@@ -3782,7 +3782,7 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         }
     }
 
-    // --- supervisor / flight-data desk (two seats behind it) and the strip-marking island, either side of the aisle ---
+    // --- flight-data desk (two seats behind it) and the strip-marking island, either side of the aisle ---
     {
         let dxf = make_transform(origin + Vec3::new(-3.3 * s, 0.0, -0.9 * s), 12.0, 0.0, 0.0, Vec3::ONE);
         put(batches, "tower_supdesk", dxf);
@@ -3791,7 +3791,7 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
             put(batches, "tower_chair", dxf * make_transform(Vec3::new(sx * 0.95, 0.0, 1.05), if sx < 0.0 { 14.0 } else { -20.0 }, 0.0, 0.0, Vec3::ONE));
         }
         let sp = origin + Vec3::new(-3.3 * s, 2.72, -0.9 * s);
-        put(batches, "tower_lbl_supv", make_transform(sp, 12.0, 0.0, 0.0, Vec3::ONE));
+        put(batches, "tower_lbl_fdm", make_transform(sp, 12.0, 0.0, 0.0, Vec3::ONE));
         put(batches, "tower_island", make_transform(origin + Vec3::new(3.3 * s, 0.0, -0.9 * s), -12.0, 0.0, 0.0, Vec3::ONE));
     }
 
@@ -3894,29 +3894,18 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
         );
     }
 
-    // --- elevator core, sliding doors, briefing podium, utility pillar ---
-    let slide = sim.tower.elevator_door_open * 0.72;
-    let zf = 4.2 * s;
-    put(batches, "tower_core", make_transform(origin, 0.0, 0.0, 0.0, sv));
-    for &side in &[-1.0_f32, 1.0] {
-        put(batches, "tower_elev_door", make_transform(origin + Vec3::new(side * (0.515 + slide) * s, 0.0, zf + 0.03), 0.0, 0.0, 0.0, Vec3::new(s, 1.0, 1.0)));
-    }
-    // weather / ATIS boards on the core piers
-    for &sx in &[-1.47_f32, 1.47] {
-        screen(
-            batches,
-            make_transform(origin + Vec3::new(sx * s, 2.05, zf - 0.058), 180.0, 0.0, 0.0, Vec3::new(0.80 * s, 0.50, 0.008)),
-            [0.20, 0.65, 1.0],
-            0.85,
-        );
-    }
-    for &sg in &[-1.0_f32, 1.0] {
-        screen(
-            batches,
-            make_transform(origin + Vec3::new(sg * 1.955 * s, 1.95, 5.4 * s), -sg * 90.0, 0.0, 0.0, Vec3::new(0.86 * s, 0.50, 0.008)),
-            [0.30, 0.75, 0.45],
-            0.7,
-        );
+    // --- watch commander's double-L desk on the back wall (the elevator core was removed), briefing podium, pillar ---
+    {
+        let zd = crate::sim::tower::cmd_desk_z(r);
+        let cxf = make_transform(origin + Vec3::new(0.0, 0.0, zd), 0.0, 0.0, 0.0, Vec3::ONE);
+        put(batches, "tower_cmddesk", cxf);
+        for &(sx, a) in &[(0.0_f32, 0.0_f32), (-0.78, 24.0), (0.78, -24.0)] {
+            let ar = a.to_radians();
+            let p = Vec3::new(sx + 0.017 * ar.sin(), 1.13, -0.12 + 0.017 * ar.cos());
+            screen(batches, cxf * make_transform(p, -a, -8.0, 0.0, Vec3::new(0.60, 0.36, 0.01)), [0.10, 0.26, 0.44], 0.45);
+        }
+        put(batches, "tower_chair", cxf * make_transform(Vec3::new(0.0, 0.0, 0.95), 0.0, 0.0, 0.0, Vec3::ONE));
+        put(batches, "tower_lbl_cmdr", make_transform(origin + Vec3::new(-0.3, 2.72, zd - 0.45), 180.0, 0.0, 0.0, Vec3::ONE));
     }
     let podxf = make_transform(origin + Vec3::new(2.05, 0.0, r * 0.46 - 1.35), 168.0, 0.0, 0.0, Vec3::ONE);
     put(batches, "tower_podium", podxf);

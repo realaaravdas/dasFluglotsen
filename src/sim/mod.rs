@@ -399,7 +399,7 @@ impl Simulation {
         self.state.log_event(LogKind::Info, "", "Nothing moves without you: clear arrivals to land, approve taxi & pushback, line up and clear departures.");
         self.state.log_event(LogKind::Info, "", "Open the ATC computer [Tab] → STARS Radar / Flight Strips to answer pilots. Ignored aircraft cost reputation.");
         self.state.push_paced_caption(
-            "Watch Supervisor",
+            "Watch Commander",
             "BRIEFING",
             CaptionCategory::System,
             "Your shift: answer every pilot call. Press [Tab] for the ATC computer — clear landings, taxi, pushback and takeoffs. Aircraft will not move on their own.".to_string(),
@@ -501,9 +501,6 @@ impl Simulation {
                     format!("Brewed double espresso! Alertness restored to {:.0}%.", self.state.profile.alertness),
                     3.5,
                 );
-            }
-            InteractableId::Elevator => {
-                self.open_elevator_menu(player::Level::Cab);
             }
             InteractableId::Binoculars => {
                 self.tower.binoculars_zoom = !self.tower.binoculars_zoom;
@@ -1406,7 +1403,7 @@ impl Simulation {
                             "WATCH SUP",
                             CaptionCategory::Colleague,
                             format!(
-                                "Elevator's here! Grab your headset — {} traffic is rolling onto active.",
+                                "Grab your headset — {} traffic is rolling onto active.",
                                 ap.icao
                             ),
                             4.5,
@@ -1434,7 +1431,7 @@ impl Simulation {
                 "Tower Shuttle",
                 "ARRIVED",
                 CaptionCategory::System,
-                format!("Arrived at {}! Elevators & consoles ready.", tname),
+                format!("Arrived at {}! Consoles ready.", tname),
                 4.5,
             );
         }

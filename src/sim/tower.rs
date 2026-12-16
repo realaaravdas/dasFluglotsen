@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 pub fn cab_obstacles(r: f32) -> Vec<[f32; 4]> {
     let s = r / 9.0;
     let mut v = vec![
-        // elevator core on the back wall
-        [0.0, 5.0 * s, 2.05 * s, 1.1 * s],
+        // watch commander's double-L desk on the back wall (where the elevator core used to be), chair zone included
+        [0.0, cmd_desk_z(r) + 0.68, 1.5, 1.1],
         // supervisor desk and strip island (+ their chairs' zone)
         [-3.3 * s, -0.9 * s + 0.3, 1.4, 0.75],
         [3.3 * s, -0.9 * s + 0.3, 1.1, 0.6],
@@ -25,6 +25,12 @@ pub fn cab_obstacles(r: f32) -> Vec<[f32; 4]> {
         v.push([a.sin() * r * 0.86, -a.cos() * r * 0.86, 0.5, 0.5]);
     }
     v
+}
+
+/// Cab-local z of the watch commander's desk (centre of its front run; the U opens towards +Z, the commander sits
+/// at `cmd_desk_z + 0.95` facing the windows). Mirrors `tower_cmddesk` placement in `push_tower_cab_interior`.
+pub fn cmd_desk_z(r: f32) -> f32 {
+    3.7 * r / 9.0
 }
 
 /// Balcony: door bearing (degrees from north, 90 = east) and how far the catwalk extends beyond the glazing line.
@@ -184,7 +190,6 @@ fn quad_bezier3(p0: [f32; 3], p1: [f32; 3], p2: [f32; 3], t: f32) -> [f32; 3] {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InteractableId {
-    Elevator,
     CoffeeMachine,
     OfficeChair,
     AtcComputer,
@@ -202,7 +207,6 @@ pub enum InteractableId {
 impl InteractableId {
     pub fn from_str(s: &str) -> Option<Self> {
         match s {
-            "elevator" => Some(Self::Elevator),
             "coffee" => Some(Self::CoffeeMachine),
             "chair" => Some(Self::OfficeChair),
             "computer" => Some(Self::AtcComputer),
@@ -221,7 +225,6 @@ impl InteractableId {
 
     pub fn prompt(self) -> &'static str {
         match self {
-            Self::Elevator => "[E] Call the Tower Elevator (terminal / apron)",
             Self::CoffeeMachine => "[E] Brew Fresh Espresso (+Alertness)",
             Self::OfficeChair => "[E] Sit / Stand & Spin Office Chair",
             Self::AtcComputer => "[E] Use Yosemite ATC Computer",
@@ -456,7 +459,6 @@ impl Default for TowerSim {
             CabInteractable { id: InteractableId::OfficeChair, local_pos: [0.0, 0.7, -3.1], radius: 1.8 },
             CabInteractable { id: InteractableId::CoffeeMachine, local_pos: [-4.2, 1.1, 2.2], radius: 2.0 },
             CabInteractable { id: InteractableId::DonutBox, local_pos: [-3.3, 1.05, 2.5], radius: 1.8 },
-            CabInteractable { id: InteractableId::Elevator, local_pos: [0.0, 1.2, 5.2], radius: 2.3 },
             CabInteractable { id: InteractableId::Binoculars, local_pos: [2.6, 1.3, -4.2], radius: 2.0 },
             CabInteractable { id: InteractableId::LightGun, local_pos: [-2.4, 1.25, -4.1], radius: 2.0 },
             CabInteractable { id: InteractableId::WindowBlinds, local_pos: [4.2, 1.5, -2.5], radius: 2.1 },
@@ -470,7 +472,7 @@ impl Default for TowerSim {
         let colleagues = vec![
             Colleague::new("Elena", "Ground Controller", "staff_a", [0.20, 0.40, 0.66], [0.10, 0.11, 0.15], 16.0),
             Colleague::new("Marcus", "Local Controller", "staff_b", [0.86, 0.87, 0.89], [0.09, 0.10, 0.13], 24.0),
-            Colleague::new("Chief Weber", "Watch Supervisor", "staff_c", [0.90, 0.91, 0.93], [0.18, 0.19, 0.22], 34.0),
+            Colleague::new("Chief Weber", "Watch Commander", "staff_c", [0.90, 0.91, 0.93], [0.18, 0.19, 0.22], 34.0),
         ];
 
         Self {
@@ -535,13 +537,12 @@ impl TowerSim {
                 InteractableId::Binoculars => [edge_r * 0.48, 1.15, -edge_r * 0.87],
                 InteractableId::LightGun => [-edge_r * 0.48, 1.15, -edge_r * 0.87],
                 InteractableId::StickyNotes => [-0.65, 1.08, -edge_r - 0.05],
-                InteractableId::Elevator => [0.0, 1.2, cab_radius * 0.46],
                 InteractableId::CoffeeMachine => [-cab_radius * 0.42, 1.1, cab_radius * 0.34],
                 InteractableId::DonutBox => [-cab_radius * 0.30, 1.05, cab_radius * 0.36],
                 InteractableId::EmergencyAlarm => [cab_radius * 0.42, 1.4, cab_radius * 0.32],
                 InteractableId::WindowBlinds => [edge_r * 0.82, 1.5, -edge_r * 0.45],
-                InteractableId::WallClock => [cab_radius * 0.25, 2.1, cab_radius * 0.42],
-                InteractableId::ShuttleCall => [-1.6, 1.25, cab_radius * 0.44],
+                InteractableId::WallClock => [1.2, 2.3, cmd_desk_z(cab_radius) - 0.5],
+                InteractableId::ShuttleCall => [-1.1, 0.9, cmd_desk_z(cab_radius) - 0.5],
                 InteractableId::SecurityPc => [-cab_radius * 0.835, 1.1, cab_radius * 0.19],
             };
         }
@@ -2356,8 +2357,8 @@ const ENTRY_SHOTS: &[ShotDef] = &[
     shot!("CAB GLASS PUSH-IN \u{2022} 85\u{2192}35MM", 2.4, Cut::Hard, entry_glass,
         |_| ("THE CAB".to_string(), "Controllers already on position behind the glass \u{2014} the watch never stops.".to_string()),
         &[], shake: 0.1, shimmer: 0.0, door: [0.0, 1.0, 0.8], title: false, end: false),
-    shot!("ELEVATOR ARRIVAL POV \u{2022} 24MM", 3.2, Cut::Dip, entry_step_out,
-        |_| ("CONTROL TOWER CAB \u{2014} SHIFT CHANGE".to_string(), "Elevator doors open. Watch Supervisor & controllers waiting on position.".to_string()),
+    shot!("SHIFT CHANGE POV \u{2022} 24MM", 3.2, Cut::Dip, entry_step_out,
+        |_| ("CONTROL TOWER CAB \u{2014} SHIFT CHANGE".to_string(), "Watch Commander at the desk, controllers waiting on position.".to_string()),
         &[Info::Conditions], shake: 0.3, shimmer: 0.0, door: [1.0, 1.0, 1.0], title: false, end: false),
     shot!("OVER-THE-SHOULDER \u{2022} 45MM", 2.8, Cut::Hard, entry_shoulder,
         |c| (format!("{} TOWER \u{2014} POSITION ACTIVE", c.ap.icao), "Shift briefed. STARS+ workstation online \u{2014} you have the tower.".to_string()),
@@ -2567,7 +2568,7 @@ fn entry_crane(c: &Ctx) -> CamPose {
     pose(pos, look, lerp(54.0, 40.0, rise), 0.0)
 }
 
-/// 7. Push in on the cab from outside the glass; the elevator door opens behind the team.
+/// 7. Push in on the cab from outside the glass.
 fn entry_glass(c: &Ctx) -> CamPose {
     let st = c.st;
     let b = base_bearing(st) + 18.0;
@@ -2575,11 +2576,11 @@ fn entry_glass(c: &Ctx) -> CamPose {
     pose(pos, tower_pt(st, st.cab_y + 1.3), lerp(30.0, 44.0, c.ks), 0.0)
 }
 
-/// 8. Step out of the elevator: Steadicam POV gliding into the cab, the airfield dead ahead.
+/// 8. Shift change: Steadicam POV past the watch commander's desk into the cab, the airfield dead ahead.
 fn entry_step_out(c: &Ctx) -> CamPose {
     let st = c.st;
     let yaw_d = c.tower.default_yaw_deg;
-    let z = lerp(3.3, 0.9, c.ks);
+    let z = lerp(2.9, 0.9, c.ks);
     let pos = cab_pt(st, 0.0, z, 1.68);
     let yaw = lerp_ang(yaw_d - 38.0, yaw_d, c.ks);
     let look = v_add(pos, v_mul(dir_yp(yaw, lerp(-3.0, -6.5, c.ks)), 10.0));

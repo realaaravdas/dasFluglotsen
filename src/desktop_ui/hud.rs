@@ -403,12 +403,11 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
             }
             ui.add_space(4.0);
             ui.set_width(300.0);
-            let items: [(&str, InteractableId); 10] = [
+            let items: [(&str, InteractableId); 9] = [
                 ("Coffee", InteractableId::CoffeeMachine),
                 ("Spin chair", InteractableId::OfficeChair),
                 ("Binoculars", InteractableId::Binoculars),
                 ("Light gun", InteractableId::LightGun),
-                ("Elevator", InteractableId::Elevator),
                 ("Blinds", InteractableId::WindowBlinds),
                 ("ARFF alarm", InteractableId::EmergencyAlarm),
                 ("Donuts", InteractableId::DonutBox),

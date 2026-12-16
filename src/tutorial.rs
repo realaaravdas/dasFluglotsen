@@ -28,9 +28,9 @@ pub const STEPS: &[Step] = &[
         wait_computer_open: false,
     },
     Step {
-        title: "Leave the tower",
-        body: "The elevator in the cab takes you down to the terminal concourse or the apron, where you can walk (Shift to sprint, C to crouch, F for the flashlight) and drive the electric buggies (E to get in). Before you go, ask a colleague to cover the console [H]. The handheld radio [R] clears the longest-waiting aircraft. Leave without cover and aircraft keep waiting - whatever goes wrong is on you.",
-        hint: "Elevator  |  H ask cover  |  R radio  |  E interact",
+        title: "Hand over the position",
+        body: "Want a coffee, a look from the balcony or a drone flight? Ask a colleague to cover the console [H]. They work your traffic, but not perfectly - if they get buried they call you back. Walk away without cover and aircraft keep waiting: whatever goes wrong is on you. The Watch Commander at the double-L desk on the back wall keeps an eye on everyone.",
+        hint: "H ask cover  |  E interact",
         wait_computer_open: false,
     },
     Step {
@@ -95,7 +95,7 @@ pub const STEPS: &[Step] = &[
     },
     Step {
         title: "Make the cab yours",
-        body: "Aim at objects in the cab and press E: coffee, light gun, binoculars, blinds, the elevator and more. Tab closes the computer, F11 toggles fullscreen and the menu saves your game.",
+        body: "Aim at objects in the cab and press E: coffee, light gun, binoculars, blinds, the security desk and more. Tab closes the computer, F11 toggles fullscreen and the menu saves your game.",
         hint: "E  |  Tab  |  F11  |  Esc",
         wait_computer_open: false,
     },

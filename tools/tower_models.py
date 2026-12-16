@@ -279,7 +279,7 @@ def build_floor():
             if max(math.hypot(*c) for c in cs) > RF - 0.12:
                 continue
             mat = mats[(i * 7 + j * 3 + int(rng.randint(0, 7))) % 7] if (i + j) % 2 else mats[(i + j * 5 + int(rng.randint(0, 7))) % 7]
-            # worn walkways: tiles along the aisle from the elevator to the consoles and along the door route are trodden down
+            # worn walkways: tiles along the aisle from the back of the cab to the consoles and along the door route are trodden down
             cxm, czm = (x0 + x1) / 2, (z0 + z1) / 2
             if abs(cxm) < 0.9 and czm > -6.0 or (0.0 < cxm < 8.0 and abs(czm - 0.27 * cxm) < 0.6 and rng.rand() < 0.8):
                 mat = "carpet_worn"
@@ -621,127 +621,8 @@ def build_chair():
     return m
 
 
-# ===============================================================================================================
-#  5. elevator / stair core (front face at z = 4.2, pointing -Z towards the cab)
-# ===============================================================================================================
-CORE_Z0, CORE_Z1, CORE_W, CORE_H = 4.2, 5.97, 3.8, 3.3
-DOOR_HALF = 1.03
 
 
-def build_core():
-    m = Model("tower_core")
-    zf = CORE_Z0
-    xc = CORE_W / 2
-    # body: two piers + lintel around the door opening, plus the back block
-    for sg in (-1, 1):
-        x0, x1 = (DOOR_HALF, xc) if sg > 0 else (-xc, -DOOR_HALF)
-        rbody(m, "wall_paint", x0, x1, 0.0, CORE_H, zf, CORE_Z1, e=12, ch=0.03)
-    rbody(m, "wall_paint", -xc, xc, 2.55, CORE_H, zf, CORE_Z1, e=12, ch=0.03)
-    rbody(m, "wall_paint", -xc, xc, 0.0, CORE_H, zf + 0.6, CORE_Z1, e=12, ch=0.03)
-    # dark door reveal + lit elevator car interior
-    obox(m, "trim_dark", (0, 1.28, zf + 0.58), (2 * DOOR_HALF, 2.55, 0.02))
-    obox(m, "light_panel", (0, 2.5, zf + 0.5), (1.5, 0.02, 0.5))
-    for sg in (-1, 1):
-        obox(m, "alu", (sg * (DOOR_HALF + 0.02), 1.27, zf - 0.02), (0.06, 2.56, 0.09))
-    obox(m, "alu", (0, 2.58, zf - 0.02), (2 * DOOR_HALF + 0.14, 0.07, 0.09))
-    obox(m, "alu", (0, 0.0, zf - 0.0), (2 * DOOR_HALF + 0.14, 0.02, 0.4)) if False else None
-    obox(m, "alu", (0, 0.015, zf + 0.02), (2 * DOOR_HALF, 0.03, 0.12))               # threshold sill
-    # walnut slat panels on the piers (vertical slats) + brushed base plinth
-    for sg in (-1, 1):
-        for k in range(8):
-            x = sg * (1.15 + k * 0.095)
-            obox(m, "wood_walnut", (x, 0.55, zf - 0.015), (0.06, 1.0, 0.03))
-    for sg in (-1, 1):
-        obox(m, "alu", (sg * 1.52, 0.04, zf - 0.02), (0.9, 0.08, 0.04))
-        obox(m, "trim_dark", (sg * 1.52, 1.07, zf - 0.02), (0.9, 0.03, 0.04))
-    # floor indicator housing + call panel
-    obox(m, "trim_dark", (0, 2.72, zf - 0.03), (0.66, 0.2, 0.06))
-    obox(m, "light_cyan", (0, 2.72, zf - 0.065), (0.3, 0.09, 0.006))
-    obox(m, "alu", (1.17, 1.15, zf - 0.04), (0.09, 0.22, 0.05))
-    obox(m, "light_amber", (1.17, 1.19, zf - 0.07), (0.035, 0.035, 0.01))
-    obox(m, "light_amber", (1.17, 1.11, zf - 0.07), (0.035, 0.035, 0.01))
-    # left pier: weather board frame, shuttle call panel (light_green button)
-    obox(m, "bezel", (-1.47, 2.05, zf - 0.025), (0.88, 0.58, 0.05))
-    obox(m, "alu", (-1.47, 2.05, zf - 0.052), (0.9, 0.6, 0.004)) if False else None
-    obox(m, "alu", (-1.6, 1.3, zf - 0.03), (0.26, 0.34, 0.04))
-    obox(m, "ink", (-1.6, 1.38, zf - 0.052), (0.2, 0.1, 0.006))
-    obox(m, "light_green", (-1.6, 1.24, zf - 0.056), (0.07, 0.07, 0.012))
-    # right pier: ATIS board frame, recessed fire-extinguisher cabinet (red extinguisher is drawn in the model), clock
-    obox(m, "bezel", (1.47, 2.05, zf - 0.025), (0.88, 0.58, 0.05))
-    obox(m, "red_gloss", (1.55, 0.62, zf - 0.03), (0.4, 0.8, 0.05))
-    obox(m, "glass", (1.55, 0.62, zf - 0.058), (0.32, 0.72, 0.004))
-    m.cyl("red_gloss", (1.55, 0.3, zf - 0.09), (1.55, 0.82, zf - 0.09), 0.07, seg=14)
-    m.cyl("ink", (1.55, 0.82, zf - 0.09), (1.55, 0.88, zf - 0.09), 0.03, seg=10)
-    tube(m, "ink", (1.55, 0.86, zf - 0.09), (1.5, 0.85, zf - 0.13), 0.008, seg=5)
-    obox(m, "strip_white", (1.55, 0.7, zf - 0.162), (0.06, 0.1, 0.002)) if False else None
-    # round wall clock (white face, black bezel, hands)
-    cz = zf - 0.03
-    m.revolve("ink", [(0.0, 0.0), (0.0, 0.25), (-0.045, 0.25), (-0.045, 0.0)], "z", (1.47, 2.75, cz), seg=28) if False else None
-    m.revolve("ink", [(0.0, 0.245), (-0.05, 0.245), (-0.05, 0.23)], "z", (1.47, 2.75, cz), seg=28)
-    m.revolve("strip_white", [(-0.046, 0.0), (-0.046, 0.23)], "z", (1.47, 2.75, cz), seg=28)
-    for k in range(12):
-        a = math.radians(k * 30)
-        obox(m, "ink", (1.47 + 0.2 * math.sin(a), 2.75 + 0.2 * math.cos(a), cz - 0.05), (0.012 if k % 3 else 0.02, 0.04 if k % 3 == 0 else 0.025, 0.003), rz=-k * 30)
-    obox(m, "ink", (1.47 - 0.03, 2.75 + 0.05, cz - 0.052), (0.014, 0.14, 0.003), rz=24)
-    obox(m, "ink", (1.47 + 0.05, 2.75 + 0.03, cz - 0.053), (0.01, 0.2, 0.003), rz=-70)
-    # exit sign + fire alarm sounder
-    obox(m, "light_green", (0, 3.12, zf - 0.04), (0.4, 0.13, 0.04))
-    # side-face status boards (screen quads drawn by the renderer at x = +-1.95, z = 5.4, y = 1.95)
-    for sg in (-1, 1):
-        obox(m, "bezel", (sg * (CORE_W / 2 + 0.02), 1.95, 5.4), (0.04, 0.62, 0.96))
-    # ---- architectural detail: cornice, bullnose corner guards, shadow-gap panel seams, built-up architrave ----------
-    obox(m, "trim_dark", (0, CORE_H - 0.03, zf - 0.035), (CORE_W + 0.02, 0.06, 0.07), bevel=0.012)       # cornice shadow cove
-    obox(m, "alu", (0, CORE_H - 0.075, zf - 0.04), (CORE_W + 0.04, 0.012, 0.08), bevel=0.004)
-    for sg in (-1, 1):
-        obox(m, "alu", (sg * (xc + 0.012), CORE_H / 2 - 0.02, zf - 0.012), (0.04, CORE_H - 0.1, 0.05), bevel=0.014)  # bullnose guard
-        obox(m, "trim_dark", (sg * (DOOR_HALF + 0.145), 1.3, zf + 0.13), (0.03, 2.5, 0.26), bevel=0.0)             # deep door reveal
-    obox(m, "trim_dark", (0, 2.52, zf + 0.13), (2 * DOOR_HALF + 0.02, 0.03, 0.26), bevel=0.0)
-    for sg in (-1, 1):                                                       # inner steel frame line
-        obox(m, "steel", (sg * (DOOR_HALF - 0.012), 1.27, zf + 0.012), (0.024, 2.54, 0.04), bevel=0.004)
-    obox(m, "steel", (0, 2.545, zf + 0.012), (2 * DOOR_HALF, 0.024, 0.04), bevel=0.004)
-    for x in (-0.64, 0.64):                                                  # seams in the lintel panels
-        obox(m, "trim_dark", (x, 2.93, zf - 0.002), (0.007, 0.70, 0.006), bevel=0.0)
-    for sg in (-1, 1):                                                       # seams on the piers (between boards)
-        obox(m, "trim_dark", (sg * 1.47, 1.42, zf - 0.002), (0.88, 0.007, 0.006), bevel=0.0)
-        obox(m, "trim_dark", (sg * 1.47, 2.45, zf - 0.002), (0.88, 0.007, 0.006), bevel=0.0)
-        obox(m, "trim_dark", (sg * 1.47, 0.115, zf - 0.002), (0.9, 0.012, 0.006), bevel=0.0)                        # shadow gap over skirting
-    # call plate + hall lantern on the left of the door (mirrors the right-hand one)
-    obox(m, "alu", (-1.17, 1.15, zf - 0.04), (0.09, 0.22, 0.05))
-    obox(m, "light_amber", (-1.17, 1.19, zf - 0.07), (0.035, 0.035, 0.01))
-    obox(m, "light_amber", (-1.17, 1.11, zf - 0.07), (0.035, 0.035, 0.01))
-    # ---- side faces (seen when walking round the core): seams, chair rail, cornice, cabinet door, louvres ---------------
-    for sg in (-1, 1):
-        sx = sg * (xc + 0.006)
-        obox(m, "alu", (sx, 0.04, 5.08), (0.012, 0.08, CORE_Z1 - zf - 0.1), bevel=0.003)                              # skirting
-        obox(m, "alu", (sx, 1.06, 5.08), (0.012, 0.03, CORE_Z1 - zf - 0.1), bevel=0.003)                              # chair rail
-        obox(m, "trim_dark", (sx, CORE_H - 0.06, 5.08), (0.014, 0.05, CORE_Z1 - zf - 0.1), bevel=0.0)
-        for z in (4.62, 5.77):
-            obox(m, "trim_dark", (sx, 1.7, z), (0.006, 2.5, 0.006), bevel=0.0)                                       # panel seams
-    sx = xc + 0.008
-    obox(m, "console_kick", (sx, 0.62, 5.38), (0.014, 1.0, 0.72), bevel=0.004)                                         # electrical cabinet door
-    obox(m, "trim_dark", (sx + 0.002, 0.62, 5.38), (0.006, 1.02, 0.74), bevel=0.0)
-    obox(m, "alu", (sx + 0.014, 0.62, 5.12), (0.016, 0.16, 0.022), bevel=0.006)                                        # pull handle
-    obox(m, "strip_yellow", (sx + 0.011, 1.0, 5.55), (0.006, 0.07, 0.15), bevel=0.0)                                   # warning label
-    sx = -(xc + 0.008)
-    for k in range(10):                                                                                                # louvred vent
-        obox(m, "trim_dark", (sx, 0.42 + k * 0.045, 5.38), (0.02, 0.022, 0.62), rz=0.0, bevel=0.003)
-    obox(m, "alu", (sx - 0.004, 0.64, 5.38), (0.008, 0.52, 0.68), bevel=0.003)
-    return m
-
-
-def build_elev_door():
-    """One sliding stainless door leaf (width 0.95, height 2.4) centred on x=0; faces -Z (the cab)."""
-    m = Model("tower_elev_door")
-    obox(m, "alu", (0, 1.25, 0), (0.95, 2.4, 0.06))
-    for k in range(10):
-        obox(m, "steel", (-0.45 + k * 0.1, 1.25, -0.032), (0.004, 2.3, 0.002))
-    obox(m, "rubber_seal", (0, 1.25, -0.034), (1.03, 0.01, 0.002))
-    return m
-
-
-# ===============================================================================================================
-#  6. equipment rack, strip bench, support pillar, podium
-# ===============================================================================================================
 def build_rack():
     """19-inch equipment cabinet 0.82 x 2.1 x 0.78 on the floor. Front (inward) = +Z."""
     m = Model("tower_rack")
@@ -1200,7 +1081,86 @@ def build_island():
     return m
 
 
+def build_cmddesk():
+    """Watch commander's double-L (U) workstation, 3.0 x 2.2 m, replacing the old elevator core on the back wall.
+    A front run with three displays faces the windows (-Z); an L return on either side reaches back towards the wall
+    (+Z), so the commander sits in the middle (chair at (0, 0, 0.95)) and overlooks every position.  Origin on the
+    floor at the centre of the front run."""
+    m = Model("tower_cmddesk")
+    T = 0.74
+    D0, D1 = -0.42, 0.38          # front run depth (z)
+    XO, XI = 1.5, 0.82            # outer / inner x of the returns
+    RZ = 1.78                     # returns reach back to z = RZ
+    # carcasses: front modesty panel + pedestals under the returns, toe kicks
+    rbody(m, "console_body", -XO, XO, 0.3, T - 0.02, D0, D0 + 0.08, e=12, ch=0.01)
+    for sg in (-1, 1):
+        x0, x1 = sorted((sg * XI, sg * XO))
+        rbody(m, "console_body", x0, x1, 0.08, T - 0.02, D0, RZ - 0.02, e=12, ch=0.015)
+        obox(m, "console_kick", ((x0 + x1) / 2, 0.04, (D0 + RZ) / 2), (x1 - x0 - 0.06, 0.08, RZ - D0 - 0.06))
+        # drawer fronts with pulls on the inner faces of the pedestals
+        for k in range(3):
+            zc = 0.62 + k * 0.38
+            obox(m, "console_kick", (sg * XI, 0.22 + 0.0, zc), (0.008, 0.26, 0.34))
+            obox(m, "alu", (sg * (XI - 0.012), 0.33, zc), (0.012, 0.016, 0.16))
+    # worktops: front run + two returns, with brushed-aluminium nosings on the open edges
+    obox(m, "console_top", (0, T, (D0 + D1) / 2), (2 * XO + 0.04, 0.04, D1 - D0 + 0.02))
+    for sg in (-1, 1):
+        obox(m, "console_top", (sg * (XO + XI) / 2, T, (D1 + RZ) / 2), (XO - XI + 0.02, 0.04, RZ - D1 + 0.01))
+        obox(m, "alu", (sg * XI, T, (D1 + RZ) / 2), (0.012, 0.044, RZ - D1))
+        obox(m, "alu", (sg * (XO + XI) / 2, T, RZ + 0.006), (XO - XI, 0.044, 0.012))
+    obox(m, "alu", (0, T, D1 + 0.006), (2 * XI, 0.044, 0.012))
+    obox(m, "alu", (0, T, D0 - 0.006), (2 * XO + 0.04, 0.044, 0.012))
+    # three displays on a shared arm across the front run (screens drawn by the engine)
+    for sx, yaw in ((0.0, 0.0), (-0.78, 24.0), (0.78, -24.0)):
+        pit = -8.0
+        a = math.radians(yaw)
+        def at(lx, ly, lz):
+            return (sx + lx * math.cos(a) + lz * math.sin(a), ly, -0.12 - lx * math.sin(a) + lz * math.cos(a))
+        obox(m, "bezel", at(0, 1.13, 0.0), (0.66, 0.40, 0.03), rx=pit, ry=yaw)
+        obox(m, "monitor_shell", at(0, 1.13, -0.045), (0.6, 0.35, 0.05), rx=pit, ry=yaw)
+        tube(m, "alu", at(0, T + 0.02, -0.16), at(0, 1.02, -0.16), 0.02, seg=8)
+    obox(m, "alu", (0, T + 0.006, -0.28), (0.36, 0.012, 0.2))
+    obox(m, "keyboard", (0, T + 0.02, 0.16), (0.46, 0.024, 0.16), rx=4)
+    obox(m, "keyboard", (0.36, T + 0.02, 0.17), (0.12, 0.02, 0.1))
+    obox(m, "ink", (0.36, T + 0.04, 0.17), (0.05, 0.02, 0.05))
+    # left return: VCCS phone panel, red hotline handset, binders, mug
+    obox(m, "console_kick", (-1.16, T + 0.05, 0.55), (0.36, 0.08, 0.28), rx=-12, ry=90)
+    for i in range(12):
+        obox(m, "light_green" if i % 3 else "light_amber", (-1.24 + (i // 4) * 0.08, T + 0.095, 0.44 + (i % 4) * 0.07), (0.03, 0.01, 0.03))
+    obox(m, "red_gloss", (-1.16, T + 0.05, 0.98), (0.16, 0.07, 0.18))
+    obox(m, "red_gloss", (-1.16, T + 0.1, 0.98), (0.05, 0.03, 0.16))
+    for k, c in enumerate(("jug_blue", "red_gloss", "cream", "strip_yellow")):
+        obox(m, c, (-1.38, T + 0.15, 1.3 + k * 0.075), (0.2, 0.28, 0.065))
+    m.cyl("ceramic", (-0.98, T + 0.02, 1.55), (-0.98, T + 0.12, 1.55), 0.04, seg=12)
+    # right return: strip bay, logbook, desk lamp
+    obox(m, "console_kick", (1.16, T + 0.08, 0.62), (0.52, 0.04, 0.24), rx=-30, ry=-90)
+    for k in range(5):
+        obox(m, ("strip_white", "strip_blue", "strip_pink", "strip_yellow", "strip_white")[k], (1.06 + 0.0, T + 0.1, 0.42 + k * 0.1), (0.2, 0.01, 0.08))
+    obox(m, "wood_walnut", (1.12, T + 0.03, 1.25), (0.3, 0.04, 0.42), ry=-6)
+    obox(m, "strip_white", (1.12, T + 0.052, 1.25), (0.27, 0.006, 0.39), ry=-6)
+    tube(m, "steel", (1.38, T, 1.62), (1.38, T + 0.42, 1.5), 0.012, seg=6)
+    tube(m, "steel", (1.38, T + 0.42, 1.5), (1.2, T + 0.5, 1.34), 0.01, seg=6)
+    obox(m, "paint_black", (1.18, T + 0.48, 1.32), (0.18, 0.04, 0.09), ry=40, rx=-15)
+    # shuttle / transfer call panel on the front face (left), facing the room
+    obox(m, "ink", (-1.1, 0.56, D0 - 0.012), (0.26, 0.2, 0.012))
+    obox(m, "light_green", (-1.16, 0.58, D0 - 0.02), (0.06, 0.06, 0.008))
+    obox(m, "light_amber", (-1.04, 0.58, D0 - 0.02), (0.06, 0.06, 0.008))
+    obox(m, "strip_white", (-1.1, 0.5, D0 - 0.02), (0.18, 0.025, 0.004))
+    # Zulu shift clock hung from the ceiling over the front-right corner, face towards the room (-Z)
+    cx, cy, cz = 1.2, 2.72, -0.5
+    tube(m, "steel", (cx, cy + 0.25, cz + 0.03), (cx, 3.34, cz + 0.03), 0.008, seg=5)
+    m.revolve("ink", [(0.0, 0.245), (-0.05, 0.245), (-0.05, 0.23)], "z", (cx, cy, cz + 0.05), seg=28)
+    m.revolve("strip_white", [(-0.046, 0.0), (-0.046, 0.23)], "z", (cx, cy, cz + 0.05), seg=28)
+    m.revolve("ink", [(0.0, 0.0), (0.0, 0.24)], "z", (cx, cy, cz + 0.05), seg=28)
+    for k in range(12):
+        a = math.radians(k * 30)
+        obox(m, "ink", (cx + 0.2 * math.sin(a), cy + 0.2 * math.cos(a), cz - 0.0), (0.012 if k % 3 else 0.02, 0.04 if k % 3 == 0 else 0.025, 0.003), rz=-k * 30)
+    obox(m, "ink", (cx - 0.03, cy + 0.05, cz - 0.002), (0.014, 0.14, 0.003), rz=24)
+    obox(m, "ink", (cx + 0.05, cy + 0.03, cz - 0.003), (0.01, 0.2, 0.003), rz=-70)
+    return m
+
+
 def build_all():
-    return [build_floor(), build_shell(), build_pod(), build_bay(), build_bay_wing(), build_chair(), build_core(), build_elev_door(),
+    return [build_floor(), build_shell(), build_pod(), build_bay(), build_bay_wing(), build_chair(), build_cmddesk(),
             build_rack(), build_bench(), build_pillar(), build_podium(), build_coffee(), build_binoculars(),
-            build_lightgun(), build_controller(), build_mon2(), build_printer(), build_supdesk(), build_island()] + [build_label(w) for w in ("GROUND", "LOCAL", "TOWER", "CLEARANCE", "FDM", "SUPV")]
+            build_lightgun(), build_controller(), build_mon2(), build_printer(), build_supdesk(), build_island()] + [build_label(w) for w in ("GROUND", "LOCAL", "TOWER", "CLEARANCE", "FDM", "SUPV", "CMDR")]

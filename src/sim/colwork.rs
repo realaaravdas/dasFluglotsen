@@ -10,7 +10,7 @@ use std::collections::BinaryHeap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ColTask {
-    /// Sitting at the own console (controllers) / supervisor desk (chief).
+    /// Sitting at the own console (controllers) / the double-L desk (watch commander).
     Console,
     Coffee,
     Printer,
@@ -19,7 +19,7 @@ pub enum ColTask {
     Balcony,
     /// Supervisor only: stand behind a controller and watch the scope.
     Rounds,
-    /// Two colleagues meet on the open floor in front of the core and talk (hand-over, traffic gossip).
+    /// Two colleagues meet on the open floor in front of the commander's desk and talk (hand-over, traffic gossip).
     Chat,
 }
 
@@ -85,9 +85,8 @@ pub fn spot(task: ColTask, who: usize, variant: u32, r: f32) -> Spot {
                 let d = dir(th);
                 Spot { pos: [d[0] * pr, d[1] * pr], yaw: th, pose: ColPose::Type, seated: true }
             } else {
-                // supervisor desk (12 deg), right-hand chair
-                let o = rot_local(12.0, 0.62, 0.72);
-                Spot { pos: [-3.3 * s + o[0], -0.9 * s + o[1]], yaw: 12.0, pose: ColPose::Read, seated: true }
+                // watch commander: the chair inside the double-L desk on the back wall, overlooking every position
+                Spot { pos: [0.0, super::tower::cmd_desk_z(r) + 0.95], yaw: 0.0, pose: ColPose::Read, seated: true }
             }
         }
         ColTask::Coffee => Spot { pos: [-r * 0.42, r * 0.34 - 1.2], yaw: 180.0, pose: ColPose::Sip, seated: false },
@@ -97,7 +96,7 @@ pub fn spot(task: ColTask, who: usize, variant: u32, r: f32) -> Spot {
             Spot { pos: [d[0] * br, d[1] * br], yaw: 196.0, pose: ColPose::Clip, seated: false }
         }
         ColTask::Rack => {
-            // south-west racks only: the ones at 152/172 deg sit behind the elevator core, out of sight
+            // south-west racks, and the one at 152 deg behind the commander's desk
             let a = [218.0, 242.0, 152.0][(variant % 3) as usize];
             let d = dir(a);
             let rr = r * 0.86 - 0.98;

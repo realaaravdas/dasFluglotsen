@@ -532,8 +532,6 @@
  "tower_bay": {},
  "tower_bay_wing": {},
  "tower_chair": {},
- "tower_core": {},
- "tower_elev_door": {},
  "tower_rack": {},
  "tower_bench": {},
  "tower_pillar": {},
@@ -577,5 +575,7 @@
  "sfo_ridge": {},
  "sfo_step": {},
  "sfo_tower_shaft": {},
- "sfo_tower_base": {}
+ "sfo_tower_base": {},
+ "tower_cmddesk": {},
+ "tower_lbl_cmdr": {}
 }

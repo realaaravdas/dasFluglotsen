@@ -120,6 +120,9 @@ pub struct UiSnapshot {
     pub focused_id: Option<InteractableId>,
     pub computer_open: bool,
     pub computer_zoom: f32,
+    /// Where the player's STARS monitor glass is on screen (normalised `[x0, y0, x1, y1]`, y down) while the
+    /// computer is open; the workstation UI is drawn inside it (F-UI-03).
+    pub computer_screen: Option<[f32; 4]>,
     pub seated_in_chair: bool,
     pub binoculars_zoom: bool,
     pub light_gun_label: String,
@@ -2486,6 +2489,11 @@ impl Simulation {
             focused_id: if self.player.is_away() { None } else { self.tower.focused_interactable },
             computer_open: self.tower.computer_open,
             computer_zoom: self.tower.computer_zoom,
+            computer_screen: if self.tower.computer_zoom > 0.01 && self.state.mode != GameMode::Landing {
+                TowerSim::project_main_screen(&ap.towers[self.state.current_tower_idx % ap.towers.len()], view_proj)
+            } else {
+                None
+            },
             seated_in_chair: self.tower.seated_in_chair,
             binoculars_zoom: self.tower.binoculars_zoom,
             light_gun_label: self.tower.light_gun_color.label().to_string(),

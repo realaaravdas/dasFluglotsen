@@ -22,31 +22,104 @@ pub fn draw_atc_computer(
     let screen = ctx.content_rect();
     // while the tutorial runs, the workstation leaves room for the coach card on the right
     let docked = st.tutorial.is_some();
-    let w = (screen.width() - if docked { 410.0 } else { 36.0 }).clamp(640.0, 1680.0);
-    let h = (screen.height() - 120.0).clamp(420.0, 940.0);
+    sim.tower.computer_dock = docked;
     let mut close = false;
-    egui::Area::new(egui::Id::new("atc_computer"))
-        .order(egui::Order::Foreground)
-        .anchor(if docked { egui::Align2::LEFT_CENTER } else { egui::Align2::CENTER_CENTER }, vec2(if docked { 14.0 } else { 0.0 }, -8.0))
-        .show(ctx, |ui| {
-            glass_frame().inner_margin(egui::Margin::same(12)).show(ui, |ui| {
-                ui.set_width(w - 24.0);
-                ui.set_height(h - 24.0);
-                header(ui, sim, st, snap, &mut close);
-                ui.add_space(6.0);
-                match st.atc_app {
-                    AtcAppTab::Radar => super::radar::draw_radar_tab(ui, sim, st, snap),
-                    AtcAppTab::Strips => strips_tab(ui, sim, st, snap),
-                    AtcAppTab::Atis => atis_tab(ui, sim, snap),
-                    AtcAppTab::Upgrades => upgrades_tab(ui, sim, st, snap),
-                    AtcAppTab::Log => log_tab(ui, sim),
-                    AtcAppTab::Comms => comms_tab(ui, snap),
-                    AtcAppTab::Save => save_tab(ui, sim, st, save_disk_fn, load_disk_fn),
-                }
+    // The camera flies up to the player's own STARS monitor; once it is there the workstation is drawn on that
+    // monitor's glass (its projected rectangle), framed by the real bezel and desk, instead of floating over the view.
+    let monitor = snap.computer_screen.map(|r| {
+        egui::Rect::from_min_max(
+            pos2(screen.left() + r[0] * screen.width(), screen.top() + r[1] * screen.height()),
+            pos2(screen.left() + r[2] * screen.width(), screen.top() + r[3] * screen.height()),
+        )
+        .intersect(screen.shrink(4.0))
+    });
+    if let Some(m) = monitor.filter(|m| m.width() >= 560.0 && m.height() >= 330.0) {
+        // fade the desktop in over the last part of the zoom (the live low-res picture covers the glass until then)
+        let z = snap.computer_zoom;
+        let a = ((z - 0.78) / 0.2).clamp(0.0, 1.0);
+        let a = a * a * (3.0 - 2.0 * a);
+        if a <= 0.01 {
+            return;
+        }
+        egui::Area::new(egui::Id::new("atc_computer"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(m.min)
+            .show(ctx, |ui| {
+                ui.multiply_opacity(a);
+                egui::Frame::NONE.fill(Color32::from_rgb(5, 8, 13)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+                    ui.set_width(m.width() - 16.0);
+                    ui.set_height(m.height() - 16.0);
+                    ui.set_max_width(m.width() - 16.0);
+                    ui.set_max_height(m.height() - 16.0);
+                    header(ui, sim, st, snap, &mut close);
+                    ui.add_space(4.0);
+                    tab_body(ui, sim, st, snap, save_disk_fn, load_disk_fn);
+                });
             });
-        });
+        monitor_glass(ctx, m, a);
+    } else {
+        let w = (screen.width() - if docked { 410.0 } else { 36.0 }).clamp(640.0, 1680.0);
+        let h = (screen.height() - 120.0).clamp(420.0, 940.0);
+        egui::Area::new(egui::Id::new("atc_computer"))
+            .order(egui::Order::Foreground)
+            .anchor(if docked { egui::Align2::LEFT_CENTER } else { egui::Align2::CENTER_CENTER }, vec2(if docked { 14.0 } else { 0.0 }, -8.0))
+            .show(ctx, |ui| {
+                glass_frame().inner_margin(egui::Margin::same(12)).show(ui, |ui| {
+                    ui.set_width(w - 24.0);
+                    ui.set_height(h - 24.0);
+                    header(ui, sim, st, snap, &mut close);
+                    ui.add_space(6.0);
+                    tab_body(ui, sim, st, snap, save_disk_fn, load_disk_fn);
+                });
+            });
+    }
     if close {
         sim.tower.computer_open = false;
+    }
+}
+
+fn tab_body(
+    ui: &mut Ui,
+    sim: &mut Simulation,
+    st: &mut DesktopUiState,
+    snap: &UiSnapshot,
+    save_disk_fn: &mut dyn FnMut(&Simulation) -> Result<String, String>,
+    load_disk_fn: &mut dyn FnMut(&mut Simulation) -> Result<(), String>,
+) {
+    match st.atc_app {
+        AtcAppTab::Radar => super::radar::draw_radar_tab(ui, sim, st, snap),
+        AtcAppTab::Strips => strips_tab(ui, sim, st, snap),
+        AtcAppTab::Atis => atis_tab(ui, sim, snap),
+        AtcAppTab::Upgrades => upgrades_tab(ui, sim, st, snap),
+        AtcAppTab::Log => log_tab(ui, sim),
+        AtcAppTab::Comms => comms_tab(ui, snap),
+        AtcAppTab::Save => save_tab(ui, sim, st, save_disk_fn, load_disk_fn),
+    }
+}
+
+/// The monitor's glass over the desktop: faint scanlines, a soft reflection of the cab's ceiling lights in the top
+/// corner and darkened edges, so the UI reads as a picture on a real screen.
+fn monitor_glass(ctx: &egui::Context, m: egui::Rect, a: f32) {
+    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("pc_glass")));
+    let k = |v: f32| (v * a).clamp(0.0, 255.0) as u8;
+    let mut y = m.top();
+    while y < m.bottom() {
+        p.line_segment([pos2(m.left(), y), pos2(m.right(), y)], egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(0, 0, 0, k(16.0))));
+        y += 3.0;
+    }
+    // edge falloff
+    for i in 0..10 {
+        let f = i as f32 / 10.0;
+        let r = m.shrink(f * 14.0);
+        p.rect_stroke(r, 0.0, egui::Stroke::new(1.6, Color32::from_rgba_unmultiplied(0, 0, 0, k(40.0 * (1.0 - f)))), egui::StrokeKind::Inside);
+    }
+    // diagonal ceiling-light reflection, top left
+    let n = 18;
+    for i in 0..n {
+        let f = i as f32 / n as f32;
+        let w = m.width() * 0.42 * (1.0 - f);
+        let r = egui::Rect::from_min_size(m.min, vec2(w, m.height() * 0.30 * (1.0 - f)));
+        p.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(200, 220, 255, k(1.2)));
     }
 }
 

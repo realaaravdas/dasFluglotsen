@@ -417,7 +417,11 @@ pub struct TowerSim {
     pub tracking_ac: Option<u32>,
     pub drone: DroneState,
     pub computer_open: bool,
-    pub computer_zoom: f32, // 0.0 normal cab view .. 1.0 zoomed into center iMac monitor
+    pub computer_zoom: f32, // 0.0 normal cab view .. 1.0 zoomed into the player's STARS monitor
+    /// Set by the UI every frame: the tutorial coach card is up, so frame the monitor on the left of the view.
+    pub computer_dock: bool,
+    /// Smoothed `computer_dock` (0..1).
+    pub computer_dock_k: f32,
     /// security-camera (CCTV) viewer open; `cctv_pose` is the selected feed's (eye, look-at, fov) or None = no signal
     pub cctv_open: bool,
     /// camera pose of the world player (elevator / on foot / buggy) set by `sim::player`; None = in the cab
@@ -493,6 +497,8 @@ impl Default for TowerSim {
             drone: DroneState::default(),
             computer_open: false,
             computer_zoom: 0.0,
+            computer_dock: false,
+            computer_dock_k: 0.0,
             cctv_open: false,
             world_cam: None,
             cctv_pose: None,
@@ -975,6 +981,8 @@ impl TowerSim {
             0.0
         };
         self.computer_zoom += (target_zoom - self.computer_zoom) * (dt * 7.5).min(1.0);
+        let dock = if self.computer_dock { 1.0 } else { 0.0 };
+        self.computer_dock_k += (dock - self.computer_dock_k) * (dt * 6.0).min(1.0);
         if self.light_gun_flash_s > 0.0 {
             self.light_gun_flash_s = (self.light_gun_flash_s - dt).max(0.0);
         }
@@ -1026,6 +1034,23 @@ impl TowerSim {
         self.update_focus_raycast(ap.has_shuttle());
     }
 
+    /// Normalised screen rectangle `[x0, y0, x1, y1]` (0..1, y down) of the player's STARS monitor glass for a given
+    /// view-projection, or None if any corner is behind the camera.
+    pub fn project_main_screen(t: &crate::data::airports::TowerDef, view_proj: glam::Mat4) -> Option<[f32; 4]> {
+        let xf = main_screen_xf(t);
+        let mut r = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        for (x, y) in [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)] {
+            let w = xf.transform_point3(glam::Vec3::new(x, y, 0.5));
+            let c = view_proj * w.extend(1.0);
+            if c.w < 0.05 {
+                return None;
+            }
+            let (sx, sy) = (c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
+            r = [r[0].min(sx), r[1].min(sy), r[2].max(sx), r[3].max(sy)];
+        }
+        Some(r)
+    }
+
     pub fn camera_world_pose(&self, ap: &AirportDef, tower_idx: usize) -> ([f32; 3], [f32; 3], f32, f32) {
         let t = &ap.towers[tower_idx % ap.towers.len()];
         let cab_y = t.cab_height_m;
@@ -1074,16 +1099,48 @@ impl TowerSim {
                 if self.computer_zoom > 0.001 {
                     let z = self.computer_zoom.clamp(0.0, 1.0);
                     let k = z * z * (3.0 - 2.0 * z);
-                    let edge_r = (t.cab_radius_m * 0.84).max(4.4);
-                    let pc_pos = [t.pos[0], cab_y + 1.08, t.pos[2] - (edge_r - 0.88)];
-                    let pc_look = [t.pos[0], cab_y + 1.02, t.pos[2] - (edge_r + 0.05)];
-                    (lerp3(pos, pc_pos, k), lerp3(look, pc_look, k), fov + (42.0 - fov) * k, 0.0)
+                    let (pc_pos, pc_look) = computer_camera(t, self.computer_dock_k);
+                    (lerp3(pos, pc_pos, k), lerp3(look, pc_look, k), fov + (COMPUTER_FOV - fov) * k, 0.0)
                 } else {
                     (pos, look, fov, 0.0)
                 }
             }
         }
     }
+}
+
+/// Vertical field of view while working at the computer.
+pub const COMPUTER_FOV: f32 = 42.0;
+
+/// World transform of the glass of the player's own STARS display (LOCAL position, console bay at bearing 0), as a
+/// unit box: x = width, y = height, +z = the face towards the operator. `render::scene` draws the live screen with
+/// exactly this transform, and the computer UI is fitted into its projection (F-UI-03).
+pub fn main_screen_xf(t: &crate::data::airports::TowerDef) -> glam::Mat4 {
+    use crate::render::mesh::make_transform;
+    use glam::Vec3;
+    let edge_r = (t.cab_radius_m * 0.84).max(4.4);
+    let sb = edge_r / 7.56;
+    let bxf = make_transform(Vec3::new(t.pos[0], t.cab_height_m, t.pos[2] - edge_r), 0.0, 0.0, 0.0, Vec3::new(sb, 1.0, sb));
+    bxf * make_transform(Vec3::new(0.0, 1.005, -0.133), 0.0, -10.0, 0.0, Vec3::new(0.77, 0.38, 0.012))
+}
+
+/// Camera (position, look-at) that puts the monitor glass square in front of the eye, filling ~72 % of the view
+/// height at `COMPUTER_FOV`. `dock` (0..1) backs off and slides right so the monitor sits in the left part of the
+/// view while the tutorial card occupies the right.
+pub fn computer_camera(t: &crate::data::airports::TowerDef, dock: f32) -> ([f32; 3], [f32; 3]) {
+    use glam::Vec3;
+    let xf = main_screen_xf(t);
+    let c = xf.transform_point3(Vec3::new(0.0, 0.0, 0.5));
+    let n = xf.transform_vector3(Vec3::Z).normalize();
+    let right = xf.transform_vector3(Vec3::X).normalize();
+    let h = xf.transform_vector3(Vec3::Y).length();
+    let d0 = (h * 0.5 / 0.72) / (COMPUTER_FOV * 0.5).to_radians().tan();
+    // docked: back off 25 % and slide so the glass centre sits at NDC x = -0.30 at 16:9 (tan(hfov/2) = 0.682)
+    let d = d0 * (1.0 + 0.25 * dock);
+    let shift = right * (0.30 * 0.682 * d * dock);
+    let pos = c + n * d + shift;
+    let look = c + shift;
+    (pos.to_array(), look.to_array())
 }
 
 // ======================================================================================

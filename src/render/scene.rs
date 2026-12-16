@@ -3743,7 +3743,10 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
             // main STARS display + VCCS touch panel
             let main_xf = bxf * make_transform(Vec3::new(0.0, 1.005, -0.133), 0.0, -10.0, 0.0, Vec3::new(0.77, 0.38, 0.012));
             if bay_deg == 0.0 {
-                live_screen(batches, main_xf, 0.30);
+                // same transform the computer UI is fitted to (sim::tower::main_screen_xf)
+                let _ = main_xf;
+                let tw = &sim.current_airport().towers[sim.state.current_tower_idx % sim.current_airport().towers.len()];
+                live_screen(batches, crate::sim::tower::main_screen_xf(tw), 0.30);
             } else {
                 screen(batches, main_xf, [0.10, 0.26, 0.44], 0.42);
             }

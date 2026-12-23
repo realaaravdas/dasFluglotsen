@@ -1063,3 +1063,4 @@ Everything below was observed in code or in screenshots/tests during development
 2026-12-23  F-GAME-02  Minimum-fuel priority arrivals: reserve countdown, divert incident when kept waiting, +200 priority landing bonus, MIN FUEL status
 2026-12-23  F-AUDIO-01  Caption stack width keeps clear of the side panels at 1280 px
 2026-12-23  F-UI-06  Tutorial: Emergencies step explains MIN FUEL arrivals, Score step explains rush hour
+2026-12-23  process  dasFluglotsen.exe rebuilt (rebinding, gamepad, perf overlay/benchmark, rush hour, minimum fuel); new imports are Windows system DLLs used for gamepads (WinRT, combase, setupapi)

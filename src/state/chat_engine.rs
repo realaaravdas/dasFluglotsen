@@ -325,7 +325,7 @@ impl ChatEngine {
                 3 => format!("Ground picture looks tidy around {}; watch for pushback conflicts.", ac_callsign),
                 4 => {
                     if ap.icao == "EDDI" {
-                        "Somebody tell those kite-flyers on Runway 27R there's a Cessna inbound!".to_string()
+                        format!("Somebody tell those kite-flyers on runway {} there's a Cessna inbound!", ap.runways[0].designator_a)
                     } else if ap.icao == "VHHX" {
                         "You can practically see people cooking dinner in Kowloon Tong from here.".to_string()
                     } else {

@@ -42,15 +42,24 @@ def main():
     ap_.add_argument("--dem-km", type=float, default=36.0)
     ap_.add_argument("--meta")
     ap_.add_argument("--no-dem", action="store_true")
+    # closed airports (EDDI Tempelhof, VHHX Kai Tak): OurAirports lists them under another ident with closed runways,
+    # and OSM no longer maps their taxiways/stands, so only the surroundings are baked and the airfield stays hand-made.
+    # Each option can also be set in the meta file: "ourairports_ident", "closed_runways": true, "geo_only": true.
+    ap_.add_argument("--ourairports", help="OurAirports ident to read the airport and runways from (default: ICAO)")
+    ap_.add_argument("--closed-runways", action="store_true", help="keep runways OurAirports marks closed")
+    ap_.add_argument("--geo-only", action="store_true", help="write .geo / land cover / DEM only, no Rust AirportDef")
     a = ap_.parse_args()
     icao = a.icao.upper()
     meta_path = a.meta or os.path.join(ROOT, "tools", "meta", icao + ".json")
     meta = json.load(open(meta_path)) if os.path.exists(meta_path) else {}
+    src_ident = a.ourairports or meta.get("ourairports_ident") or icao
+    closed_ok = a.closed_runways or bool(meta.get("closed_runways"))
+    geo_only = a.geo_only or bool(meta.get("geo_only"))
 
     # ---------------- OurAirports ----------------
     apt_csv = http_get("https://davidmegginson.github.io/ourairports-data/airports.csv", os.path.join(CACHE, "airports.csv")).decode()
     run_csv = http_get("https://davidmegginson.github.io/ourairports-data/runways.csv", os.path.join(CACHE, "runways.csv")).decode()
-    arow = [r for r in csv.DictReader(io.StringIO(apt_csv)) if r["ident"] == icao][0]
+    arow = [r for r in csv.DictReader(io.StringIO(apt_csv)) if r["ident"] == src_ident][0]
     lat0, lon0 = float(arow["latitude_deg"]), float(arow["longitude_deg"])
     elev_ft = int(float(arow["elevation_ft"] or 0))
     elev_m = elev_ft * 0.3048
@@ -60,7 +69,7 @@ def main():
 
     rws = []
     for r in csv.DictReader(io.StringIO(run_csv)):
-        if r["airport_ident"] != icao or r["closed"] == "1":
+        if r["airport_ident"] != src_ident or (r["closed"] == "1" and not closed_ok):
             continue
         try:
             la, lo = float(r["le_latitude_deg"]), float(r["le_longitude_deg"])
@@ -81,6 +90,7 @@ def main():
     for f in files:
         osm.load(f)
     print("osm: nodes %d ways %d rels %d" % (len(osm.nodes), len(osm.ways), len(osm.rels)))
+    apply_meta_osm(osm, proj, meta)
 
     def way_pts(nds):
         return [proj.fwd(*osm.nodes[n]) for n in nds if n in osm.nodes]
@@ -611,6 +621,11 @@ def main():
         wl = np.array(layers["water"])
         wl[sea] = 255
         layers["water"] = Image.fromarray(wl)
+    # meta "land_fill": areas that were airfield (Kai Tak's terminal reclamation, the nullah under its apron) read as
+    # open land whatever OSM maps there today
+    for ring in meta.get("land_fill", []):
+        for nm in ("forest", "water", "urban", "farm"):
+            ImageDraw.Draw(layers[nm]).polygon([px(p) for p in ring], fill=0)
     rgba = np.zeros((LC, LC, 4), np.uint8)
     for k, nm in enumerate(("forest", "water", "urban", "farm")):
         rgba[:, :, k] = np.array(layers[nm])
@@ -623,8 +638,128 @@ def main():
         bake_dem(icao, lat0, lon0, a.dem_km * 1000.0, outdir)
 
     # ---------------- Rust AirportDef ----------------
+    if geo_only:
+        print("geo only: no Rust AirportDef written (the airfield stays hand-made)")
+        return
     emit_rust(icao, arow, meta, elev_ft, lat0, lon0, game_rw, rw_chain, extra_edges, verts, edges, centerlines,
               gate_sel, remote_sel, terminals, towers, nearest_term_pt, deg, proj)
+
+def point_in_ring(p, ring):
+    x, z = p
+    inside = False
+    j = len(ring) - 1
+    for i in range(len(ring)):
+        (xi, zi), (xj, zj) = ring[i], ring[j]
+        if (zi > z) != (zj > z) and x < (xj - xi) * (z - zi) / (zj - zi + 1e-12) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+def apply_meta_osm(osm, proj, meta):
+    """Edit the OSM data before it is parsed, from the meta file (all coordinates local metres, x east / z south):
+      "clear_zones":   polygons where today's city is removed (an area whose centroid is inside, a tagged node inside,
+                       the inside part of a line; coastline / water / waterways stay): Kai Tak's runway is now lined
+                       with towers.
+      "way_overrides": [{"near": [x, z], "radius": m, "min_area": m2, "set": {tags}}]: retag the building whose
+                       footprint centroid is near (Tempelhof's arc becomes the terminal, with a real height).
+      "synthetic":     {"nodes": {name: [x, z]}, "ways": [{"tags": {...}, "nodes": [names]}], "points": [{"tags": {...},
+                       "at": [x, z]}]}: map features OSM no longer has (taxiways, aprons, stands, terminal, tower of a
+                       closed airport); they then go through the normal pipeline, so the sim graph is baked from them."""
+    zones = [[tuple(p) for p in z] for z in meta.get("clear_zones", [])]
+    loc = lambda n: proj.fwd(*osm.nodes[n]) if n in osm.nodes else None
+    def centroid(nds):
+        pts = [q for q in (loc(n) for n in nds) if q]
+        if not pts:
+            return None
+        return (sum(q[0] for q in pts) / len(pts), sum(q[1] for q in pts) / len(pts))
+    def keep(tags):
+        return tags.get("natural") in ("coastline", "water", "bay", "strait") or "waterway" in tags or tags.get("place") is not None
+    if zones:
+        inside = lambda p: p is not None and any(point_in_ring(p, z) for z in zones)
+        removed = [0, 0, 0]
+        for rid in list(osm.rels):
+            mem, tags = osm.rels[rid]
+            if keep(tags):
+                continue
+            outer = [ref for (t, ref, role) in mem if t == "way" and role in ("outer", "") and ref in osm.ways]
+            if outer and inside(centroid(osm.ways[outer[0]][0])):
+                del osm.rels[rid]
+                removed[0] += 1
+        next_id = min(list(osm.ways) + [0]) - 1
+        for wid in list(osm.ways):
+            nds, tags = osm.ways[wid]
+            if not tags or keep(tags):
+                continue
+            if len(nds) >= 4 and nds[0] == nds[-1]:
+                if inside(centroid(nds)):
+                    del osm.ways[wid]
+                    removed[1] += 1
+                continue
+            flags = [inside(loc(n)) for n in nds]
+            if not any(flags):
+                continue
+            del osm.ways[wid]
+            removed[1] += 1
+            run = []
+            for n, f in zip(nds + [None], flags + [True]):
+                if f:
+                    if len(run) >= 2:
+                        osm.ways[next_id] = (run, tags)
+                        next_id -= 1
+                    run = []
+                else:
+                    run.append(n)
+        for nid in list(osm.node_tags):
+            if not keep(osm.node_tags[nid]) and inside(loc(nid)):
+                del osm.node_tags[nid]
+                removed[2] += 1
+        print("clear zones: removed %d relations, %d ways (lines cut at the zone edge), %d tagged nodes" % tuple(removed))
+    for ov in meta.get("way_overrides", []):
+        near, rad, amin = ov["near"], ov.get("radius", 50.0), ov.get("min_area", 0.0)
+        def match(nds):
+            c = centroid(nds)
+            pts = [q for q in (loc(n) for n in nds) if q]
+            return c and math.hypot(c[0] - near[0], c[1] - near[1]) < rad and len(pts) >= 3 and abs(ring_area(pts)) >= amin
+        hits = 0
+        for wid, (nds, tags) in osm.ways.items():
+            if "building" in tags and match(nds):
+                tags.update(ov["set"])
+                hits += 1
+        for rid, (mem, tags) in osm.rels.items():
+            outer = [ref for (t, ref, role) in mem if t == "way" and role in ("outer", "") and ref in osm.ways]
+            if "building" in tags and outer and match(osm.ways[outer[0]][0]):
+                tags.update(ov["set"])
+                hits += 1
+        print("override near (%.0f, %.0f): %d building(s) retagged" % (near[0], near[1], hits))
+    syn = meta.get("synthetic")
+    if syn:
+        nid = min(list(osm.nodes) + [0]) - 1
+        wid = min(list(osm.ways) + [0]) - 1
+        names = {}
+        for name, (x, z) in syn.get("nodes", {}).items():
+            osm.nodes[nid] = proj.inv(x, z)
+            names[name] = nid
+            nid -= 1
+        for w in syn.get("ways", []):
+            osm.ways[wid] = ([names[n] for n in w["nodes"]], dict(w["tags"]))
+            wid -= 1
+        for p in syn.get("points", []):
+            osm.nodes[nid] = proj.inv(*p["at"])
+            osm.node_tags[nid] = dict(p["tags"])
+            nid -= 1
+        print("synthetic: %d nodes, %d ways, %d points" % (len(names), len(syn.get("ways", [])), len(syn.get("points", []))))
+
+
+def despike(h):
+    """Replace single bad source pixels (VHHX had 9 reading 1.1-3.5 km next to sea-level ones, KSEA/KLAX ocean holes)
+    with the 5x5 median: nothing real differs from its 175 m neighbourhood median by more than 150 m at 35 m/px
+    (the Alps at LSGG have no such pixel)."""
+    from scipy import ndimage
+    med = ndimage.median_filter(h, size=5, mode="nearest")
+    bad = np.abs(h - med) > 150.0
+    return np.where(bad, med, h)
+
 
 def bake_dem(icao, lat0, lon0, size_m, outdir):
     z = 12
@@ -661,6 +796,7 @@ def bake_dem(icao, lat0, lon0, size_m, outdir):
          mosaic[y0i + 1, x0i] * (1 - tx_) * ty_ + mosaic[y0i + 1, x0i + 1] * tx_ * ty_)
     # no-data holes in the ocean tiles read as kilometres deep (KJFK -19.7 km): nothing below -200 m is ever visible
     h = np.maximum(h, -200.0)
+    h = despike(h)
     enc = np.clip(np.round((h + 500.0) * 16.0), 0, 65535).astype(np.uint16)
     Image.fromarray(enc).save(os.path.join(outdir, icao + "_dem.png"))
     print("dem: range %.1f..%.1f m, %d px over %.0f km" % (h.min(), h.max(), N, size_m / 1000))

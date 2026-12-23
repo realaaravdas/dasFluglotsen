@@ -2,7 +2,9 @@
 
 A first-person air traffic control game. You are the local controller in the San Francisco (KSFO) tower cab: clear
 landings and takeoffs, build taxi routes on the radar, handle emergencies, and keep the shift score and your
-reputation up. Twenty-seven other airports are playable with a tower and apron; KSFO is the fully detailed one.
+reputation up. Twenty-seven other airports are playable with a tower and apron, all built from real map, runway and
+terrain data (the closed Berlin Tempelhof and Hong Kong Kai Tak sit in their real cities with approximate airfields);
+KSFO is the fully detailed one.
 
 Status: **alpha**. See `FEATURES.md` for what is shipped, what is still in progress and the known problems.
 

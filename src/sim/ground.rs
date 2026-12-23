@@ -265,11 +265,14 @@ impl GroundOps {
             }
         }
 
-        // Berlin Tempelhof abandoned park joggers & kite flyers on the runway!
+        // Berlin Tempelhof abandoned park joggers & kite flyers on the runways (spread along both of them)
         if ap.icao == "EDDI" {
+            let f = park_field(ap);
             for i in 0..8 {
-                let rx = -650.0 + i as f32 * 180.0;
-                let rz = if i % 2 == 0 { -80.0 } else { 120.0 };
+                let rw = &ap.runways[i % ap.runways.len().max(1)];
+                let v = (rw.center[0] - f.c[0]) * f.across[0] + (rw.center[1] - f.c[1]) * f.across[1];
+                let [rx, rz] = f.at(-0.8 * f.half_len + i as f32 * (1.6 * f.half_len / 7.0), v);
+                let tgt = f.at(-0.8 * f.half_len + i as f32 * (1.6 * f.half_len / 7.0) + 180.0, v + if i % 2 == 0 { 30.0 } else { -30.0 });
                 let role = if i % 3 == 0 {
                     PersonRole::KiteFlyer
                 } else {
@@ -279,8 +282,8 @@ impl GroundOps {
                     id: pid,
                     role,
                     pos: [rx, 0.0, rz],
-                    target: [rx + 180.0, rz + if i % 2 == 0 { 30.0 } else { -30.0 }],
-                    heading_deg: 90.0,
+                    target: tgt,
+                    heading_deg: rw.heading_deg,
                     walk_phase: i as f32,
                     shirt_rgb: [0.92, 0.32, 0.24],
                     active: true,
@@ -725,21 +728,54 @@ impl GroundOps {
                     });
                     let speed = if danger { 6.5 } else if p.role == PersonRole::ParkJogger { 3.2 } else { 1.1 };
                     if danger {
-                        p.target = [p.pos[0], if p.pos[2] >= 0.0 { 420.0 } else { -420.0 }];
+                        p.target = park_scatter_target(ap, [p.pos[0], p.pos[2]]);
                         p.pause_s = 0.0;
                     }
                     step_person(p, speed, dt, rng);
                     if dist2d([p.pos[0], p.pos[2]], p.target) < 8.0 {
-                        p.target = [
-                            rng.gen_range(-850.0..850.0),
-                            rng.gen_range(-160.0..180.0),
-                        ];
+                        let f = park_field(ap);
+                        p.target = f.at(rng.gen_range(-f.half_len..f.half_len), rng.gen_range(-f.half_w..f.half_w));
                     }
                 }
                 _ => {}
             }
         }
     }
+}
+
+/// The park the Tempelhof joggers and kite flyers roam: a box along the runways (centre between them, axis along runway
+/// 0) covering both runways.
+pub struct ParkField {
+    pub c: [f32; 2],
+    pub dir: [f32; 2],
+    pub across: [f32; 2],
+    pub half_len: f32,
+    pub half_w: f32,
+}
+
+impl ParkField {
+    pub fn at(&self, u: f32, v: f32) -> [f32; 2] {
+        [self.c[0] + self.dir[0] * u + self.across[0] * v, self.c[1] + self.dir[1] * u + self.across[1] * v]
+    }
+}
+
+pub fn park_field(ap: &AirportDef) -> ParkField {
+    let n = ap.runways.len().max(1) as f32;
+    let c = ap.runways.iter().fold([0.0f32, 0.0], |s, r| [s[0] + r.center[0] / n, s[1] + r.center[1] / n]);
+    let h = ap.runways.first().map(|r| r.heading_deg).unwrap_or(90.0).to_radians();
+    let dir = [h.sin(), -h.cos()];
+    let across = [-dir[1], dir[0]];
+    let half_len = ap.runways.iter().map(|r| r.length_m).fold(800.0f32, f32::max) * 0.42;
+    let half_w = ap.runways.iter().map(|r| ((r.center[0] - c[0]) * across[0] + (r.center[1] - c[1]) * across[1]).abs()).fold(0.0f32, f32::max) + 70.0;
+    ParkField { c, dir, across, half_len, half_w }
+}
+
+/// Where a park visitor runs to when an aircraft comes: straight off the runways, to the near side of the field.
+pub fn park_scatter_target(ap: &AirportDef, pos: [f32; 2]) -> [f32; 2] {
+    let f = park_field(ap);
+    let u = (pos[0] - f.c[0]) * f.dir[0] + (pos[1] - f.c[1]) * f.dir[1];
+    let v = (pos[0] - f.c[0]) * f.across[0] + (pos[1] - f.c[1]) * f.across[1];
+    f.at(u, if v >= 0.0 { f.half_w + 240.0 } else { -(f.half_w + 240.0) })
 }
 
 fn drive_vehicle_towards(v: &mut GroundVehicle, max_speed: f32, dt: f32) {

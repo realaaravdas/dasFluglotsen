@@ -1691,16 +1691,18 @@ impl Simulation {
                 Ok(format!("Fire brigade dispatched to {}", cs))
             }
             AtcCommand::ShooRunwayPark {} => {
+                let ap = self.current_airport();
                 for p in &mut self.ground.people {
                     if matches!(p.role, ground::PersonRole::ParkJogger | ground::PersonRole::KiteFlyer) {
-                        p.target = [p.pos[0], if p.pos[2] >= 0.0 { 420.0 } else { -420.0 }];
+                        p.target = ground::park_scatter_target(ap, [p.pos[0], p.pos[2]]);
                     }
                 }
+                let rw = ap.runways.first().map(|r| r.designator_a).unwrap_or("27R");
                 self.state.push_caption(
                     "Tower PA",
                     "EDDI",
                     CaptionCategory::Environment,
-                    "\"Achtung! Clear Runway 27R — vintage flight inbound!\" Joggers & kites scattering!",
+                    format!("\"Achtung! Clear runway {rw} — vintage flight inbound!\" Joggers & kites scattering!"),
                     5.5,
                 );
                 Ok("Park visitors cleared from runway".to_string())

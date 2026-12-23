@@ -1,5 +1,6 @@
 pub mod geo;
 pub mod eddf;
+pub mod eddi;
 pub mod eddm;
 pub mod egkk;
 pub mod eglc;
@@ -22,6 +23,7 @@ pub mod lsgg;
 pub mod lszh;
 pub mod vabb;
 pub mod vhhh;
+pub mod vhhx;
 pub mod vidp;
 pub mod zbaa;
 pub mod zspd;

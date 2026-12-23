@@ -1,30 +1,634 @@
 {
-  "city": "Kowloon, Hong Kong",
-  "country": "China / Hong Kong",
-  "description": "The legendary Kowloon Bay airport: aircraft skim past glowing, active Kowloon apartment high-rises, spot Checkerboard Hill, and bank hard 47° right onto Runway 13!",
-  "difficulty": 5,
-  "elevation_ft": 15,
-  "famous_for": "Flying between active Kowloon buildings + Checkerboard Hill 47° turn!",
-  "iata": "HKG*",
-  "latitude_deg": 22.3169002532959,
-  "legacy_runways": [
-    {
-      "curved": true,
-      "ils": false,
-      "name": "13/31",
-      "steep": 3.0999999046325684
-    }
+ "city": "Kowloon, Hong Kong",
+ "clear_zones": [
+  [
+   [
+    -211.3668792481301,
+    -402.5066353933546
+   ],
+   [
+    2099.710817868449,
+    1752.6081824041403
+   ],
+   [
+    1895.1113098496992,
+    1972.0142928898915
+   ],
+   [
+    -415.96638726687956,
+    -183.10052490760344
+   ]
   ],
-  "legacy_towers": [
-    {
-      "h": 48.0,
-      "name": "Kai Tak Control Tower",
-      "x": -60.0,
-      "z": -360.0
+  [
+   [
+    134.9267420283893,
+    -920.4889978953944
+   ],
+   [
+    573.7389629998917,
+    -511.2899818578953
+   ],
+   [
+    150.89997976114273,
+    -57.85068685400955
+   ],
+   [
+    -287.91224121035964,
+    -467.04970289150856
+   ]
+  ]
+ ],
+ "closed_runways": true,
+ "country": "China / Hong Kong",
+ "description": "The legendary Kowloon Bay airport: aircraft skim past glowing, active Kowloon apartment high-rises, spot Checkerboard Hill, and bank hard 47\u00b0 right onto Runway 13!",
+ "difficulty": 5,
+ "elevation_ft": 15,
+ "famous_for": "Flying between active Kowloon buildings + Checkerboard Hill 47\u00b0 turn!",
+ "iata": "HKG*",
+ "land_fill": [
+  [
+   [
+    134.9267420283893,
+    -920.4889978953944
+   ],
+   [
+    573.7389629998917,
+    -511.2899818578953
+   ],
+   [
+    137.26001255989274,
+    -43.22361282162615
+   ],
+   [
+    -301.5522084116096,
+    -452.4226288591252
+   ]
+  ]
+ ],
+ "latitude_deg": 22.3169002532959,
+ "legacy_runways": [
+  {
+   "curved": true,
+   "ils": false,
+   "name": "13/31",
+   "steep": 3.0999999046325684
+  }
+ ],
+ "legacy_towers": [
+  {
+   "h": 48.0,
+   "name": "Kai Tak Control Tower",
+   "x": -60.0,
+   "z": -360.0
+  }
+ ],
+ "name": "Hong Kong Kai Tak International",
+ "ourairports_ident": "HK-0099",
+ "region": "ChinaHK",
+ "special_feature": "KowloonBuildingApproach",
+ "synthetic": {
+  "nodes": {
+   "A0": [
+    -2.86,
+    -611.44
+   ],
+   "A1": [
+    5.91,
+    -603.25
+   ],
+   "A10": [
+    282.36,
+    -345.46
+   ],
+   "A11": [
+    326.25,
+    -304.54
+   ],
+   "A2": [
+    19.08,
+    -590.98
+   ],
+   "A3": [
+    39.55,
+    -571.88
+   ],
+   "A4": [
+    73.2,
+    -540.51
+   ],
+   "A5": [
+    106.84,
+    -509.14
+   ],
+   "A6": [
+    140.48,
+    -477.76
+   ],
+   "A7": [
+    174.12,
+    -446.39
+   ],
+   "A8": [
+    194.6,
+    -427.3
+   ],
+   "A9": [
+    207.77,
+    -415.02
+   ],
+   "AP0": [
+    81.96,
+    -775.72
+   ],
+   "AP1": [
+    462.27,
+    -421.08
+   ],
+   "AP2": [
+    139.68,
+    -75.15
+   ],
+   "AP3": [
+    -240.62,
+    -429.79
+   ],
+   "GL0": [
+    67.29,
+    -669.07
+   ],
+   "GL1": [
+    100.93,
+    -637.7
+   ],
+   "GL2": [
+    134.58,
+    -606.33
+   ],
+   "GL3": [
+    168.22,
+    -574.96
+   ],
+   "GL4": [
+    201.86,
+    -543.59
+   ],
+   "GL5": [
+    235.5,
+    -512.21
+   ],
+   "GL6": [
+    269.15,
+    -480.84
+   ],
+   "J0": [
+    -248.38,
+    -348.15
+   ],
+   "J1": [
+    -182.56,
+    -286.77
+   ],
+   "J2": [
+    80.73,
+    -41.25
+   ],
+   "J3": [
+    585.36,
+    429.33
+   ],
+   "J4": [
+    1024.17,
+    838.53
+   ],
+   "J5": [
+    1462.98,
+    1247.73
+   ],
+   "J6": [
+    1861.57,
+    1619.42
+   ],
+   "R13": [
+    -213.7,
+    -165.4
+   ],
+   "R31": [
+    1742.67,
+    1658.95
+   ],
+   "RL0": [
+    -42.3,
+    -525.15
+   ],
+   "RL1": [
+    45.46,
+    -443.31
+   ],
+   "RL2": [
+    133.22,
+    -361.47
+   ],
+   "RL3": [
+    220.98,
+    -279.63
+   ],
+   "TB0": [
+    166.65,
+    -822.54
+   ],
+   "TB1": [
+    415.31,
+    -590.66
+   ],
+   "TB2": [
+    353.93,
+    -524.84
+   ],
+   "TB3": [
+    105.27,
+    -756.72
+   ],
+   "X0": [
+    444.52,
+    448.4
+   ],
+   "X1": [
+    883.33,
+    857.6
+   ],
+   "X2": [
+    1322.14,
+    1266.8
+   ]
+  },
+  "points": [
+   {
+    "at": [
+     93.21,
+     -696.87
+    ],
+    "tags": {
+     "aeroway": "parking_position",
+     "ref": "1"
     }
+   },
+   {
+    "at": [
+     126.85,
+     -665.49
+    ],
+    "tags": {
+     "aeroway": "parking_position",
+     "ref": "2"
+    }
+   },
+   {
+    "at": [
+     160.49,
+     -634.12
+    ],
+    "tags": {
+     "aeroway": "parking_position",
+     "ref": "3"
+    }
+   },
+   {
+    "at": [
+     194.14,
+     -602.75
+    ],
+    "tags": {
+     "aeroway": "parking_position",
+     "ref": "4"
+    }
+   },
+   {
+    "at": [
+     227.78,
+     -571.38
+    ],
+    "tags": {
+     "aeroway": "parking_position",
+     "ref": "5"
+    }
+   },
+   {
+    "at": [
+     261.42,
+     -540.01
+    ],
+    "tags": {
+     "aeroway": "parking_position",
+     "ref": "6"
+    }
+   },
+   {
+    "at": [
+     295.06,
+     -508.63
+    ],
+    "tags": {
+     "aeroway": "parking_position",
+     "ref": "7"
+    }
+   },
+   {
+    "at": [
+     -96.86,
+     -466.65
+    ],
+    "tags": {
+     "aeroway": "parking_position",
+     "ref": "R1"
+    }
+   },
+   {
+    "at": [
+     -9.1,
+     -384.81
+    ],
+    "tags": {
+     "aeroway": "parking_position",
+     "ref": "R2"
+    }
+   },
+   {
+    "at": [
+     78.66,
+     -302.97
+    ],
+    "tags": {
+     "aeroway": "parking_position",
+     "ref": "R3"
+    }
+   },
+   {
+    "at": [
+     166.42,
+     -221.13
+    ],
+    "tags": {
+     "aeroway": "parking_position",
+     "ref": "R4"
+    }
+   },
+   {
+    "at": [
+     431.91,
+     -520.49
+    ],
+    "tags": {
+     "aeroway": "tower",
+     "height": "48",
+     "name": "Kai Tak Control Tower"
+    }
+   }
   ],
-  "name": "Hong Kong Kai Tak International",
-  "region": "ChinaHK",
-  "special_feature": "KowloonBuildingApproach",
-  "unlock_cost": 1500
+  "ways": [
+   {
+    "nodes": [
+     "TB0",
+     "TB1",
+     "TB2",
+     "TB3",
+     "TB0"
+    ],
+    "tags": {
+     "aeroway": "terminal",
+     "building": "terminal",
+     "height": "22",
+     "name": "Kai Tak Passenger Terminal"
+    }
+   },
+   {
+    "nodes": [
+     "AP0",
+     "AP1",
+     "AP2",
+     "AP3",
+     "AP0"
+    ],
+    "tags": {
+     "aeroway": "apron",
+     "surface": "concrete"
+    }
+   },
+   {
+    "nodes": [
+     "J0",
+     "J1",
+     "J2",
+     "J3",
+     "J4",
+     "J5",
+     "J6"
+    ],
+    "tags": {
+     "aeroway": "taxiway",
+     "ref": "J"
+    }
+   },
+   {
+    "nodes": [
+     "J1",
+     "R13"
+    ],
+    "tags": {
+     "aeroway": "taxiway",
+     "ref": "J"
+    }
+   },
+   {
+    "nodes": [
+     "J6",
+     "R31"
+    ],
+    "tags": {
+     "aeroway": "taxiway",
+     "ref": "J"
+    }
+   },
+   {
+    "nodes": [
+     "X0",
+     "J3"
+    ],
+    "tags": {
+     "aeroway": "taxiway",
+     "ref": "J1"
+    }
+   },
+   {
+    "nodes": [
+     "X1",
+     "J4"
+    ],
+    "tags": {
+     "aeroway": "taxiway",
+     "ref": "J2"
+    }
+   },
+   {
+    "nodes": [
+     "X2",
+     "J5"
+    ],
+    "tags": {
+     "aeroway": "taxiway",
+     "ref": "J3"
+    }
+   },
+   {
+    "nodes": [
+     "A0",
+     "A1",
+     "A2",
+     "A3",
+     "A4",
+     "A5",
+     "A6",
+     "A7",
+     "A8",
+     "A9",
+     "A10",
+     "A11"
+    ],
+    "tags": {
+     "aeroway": "taxilane",
+     "ref": "A"
+    }
+   },
+   {
+    "nodes": [
+     "A0",
+     "J0"
+    ],
+    "tags": {
+     "aeroway": "taxiway",
+     "ref": "A"
+    }
+   },
+   {
+    "nodes": [
+     "A11",
+     "J2"
+    ],
+    "tags": {
+     "aeroway": "taxiway",
+     "ref": "B"
+    }
+   },
+   {
+    "nodes": [
+     "A1",
+     "GL0"
+    ],
+    "tags": {
+     "aeroway": "taxilane",
+     "ref": "A"
+    }
+   },
+   {
+    "nodes": [
+     "A3",
+     "GL1"
+    ],
+    "tags": {
+     "aeroway": "taxilane",
+     "ref": "A"
+    }
+   },
+   {
+    "nodes": [
+     "A4",
+     "GL2"
+    ],
+    "tags": {
+     "aeroway": "taxilane",
+     "ref": "A"
+    }
+   },
+   {
+    "nodes": [
+     "A5",
+     "GL3"
+    ],
+    "tags": {
+     "aeroway": "taxilane",
+     "ref": "A"
+    }
+   },
+   {
+    "nodes": [
+     "A6",
+     "GL4"
+    ],
+    "tags": {
+     "aeroway": "taxilane",
+     "ref": "A"
+    }
+   },
+   {
+    "nodes": [
+     "A7",
+     "GL5"
+    ],
+    "tags": {
+     "aeroway": "taxilane",
+     "ref": "A"
+    }
+   },
+   {
+    "nodes": [
+     "A9",
+     "GL6"
+    ],
+    "tags": {
+     "aeroway": "taxilane",
+     "ref": "A"
+    }
+   },
+   {
+    "nodes": [
+     "A2",
+     "RL0"
+    ],
+    "tags": {
+     "aeroway": "taxilane",
+     "ref": "A"
+    }
+   },
+   {
+    "nodes": [
+     "A5",
+     "RL1"
+    ],
+    "tags": {
+     "aeroway": "taxilane",
+     "ref": "A"
+    }
+   },
+   {
+    "nodes": [
+     "A8",
+     "RL2"
+    ],
+    "tags": {
+     "aeroway": "taxilane",
+     "ref": "A"
+    }
+   },
+   {
+    "nodes": [
+     "A10",
+     "RL3"
+    ],
+    "tags": {
+     "aeroway": "taxilane",
+     "ref": "A"
+    }
+   }
+  ]
+ },
+ "unlock_cost": 1500
 }

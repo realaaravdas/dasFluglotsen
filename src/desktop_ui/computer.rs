@@ -233,6 +233,19 @@ fn strip_card(ui: &mut Ui, sim: &Simulation, st: &mut DesktopUiState, s: &crate:
                 chip(ui, &ops::phase_name(a.phase).to_uppercase(), if ops::is_airborne(a.phase) { CYAN } else { GREEN });
             });
         });
+        if a.ctot_s.is_some() || a.spacing.is_some() {
+            ui.horizontal(|ui| {
+                if let Some(c) = a.ctot_s {
+                    let early = c > crate::sim::SLOT_EARLY_S;
+                    let s = c.abs() as u32;
+                    let txt = if c >= 0.0 { format!("SLOT {}:{:02}", s / 60, s % 60) } else { format!("SLOT +{}:{:02}", s / 60, s % 60) };
+                    chip(ui, &txt, if early { AMBER } else { RED });
+                }
+                if let Some((gap, ..)) = &a.spacing {
+                    chip(ui, &format!("SPACING {:.0}s", gap.max(0.0)), RED);
+                }
+            });
+        }
         let ap = sim.current_airport();
         let rwy = &ap.runways[a.assigned_runway % ap.runways.len()];
         ui.label(

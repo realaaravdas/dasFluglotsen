@@ -430,6 +430,10 @@ pub enum Instr {
     Handoff { facility: String },
     DeIce { pad: String },
     EmergencyPriority { rwy: String },
+    /// approach speed control / its cancellation, and a 360 for spacing
+    ReduceSpeed,
+    ResumeSpeed,
+    Orbit,
 }
 
 impl Instr {
@@ -446,6 +450,8 @@ impl Instr {
             Instr::Handoff { .. } => "handoff",
             Instr::DeIce { .. } => "deice",
             Instr::EmergencyPriority { .. } => "priority",
+            Instr::ReduceSpeed | Instr::ResumeSpeed => "speed",
+            Instr::Orbit => "orbit",
         }
     }
     fn is_ground(&self) -> bool {
@@ -464,6 +470,8 @@ impl Instr {
             Instr::GoAround { .. } => "GO AROUND",
             Instr::Handoff { .. } => "HANDOFF",
             Instr::DeIce { .. } => "DE-ICE",
+            Instr::ReduceSpeed | Instr::ResumeSpeed => "SPEED",
+            Instr::Orbit => "360",
             _ => "GROUND",
         }
     }
@@ -683,6 +691,15 @@ impl ChatEngine {
             Instr::EmergencyPriority { rwy } => (
                 format!("{cs}, roger, emergency priority granted, runway {rwy}, cleared to land, emergency services standing by."),
                 format!("Cleared to land runway {rwy}, {cs}."),
+            ),
+            Instr::ReduceSpeed => (
+                if v == 0 { format!("{cs}, reduce to final approach speed, traffic ahead on final.") } else { format!("{cs}, reduce speed, final approach speed, for spacing.") },
+                format!("Reduce to final approach speed, {cs}."),
+            ),
+            Instr::ResumeSpeed => (format!("{cs}, cancel speed control."), format!("Cancel speed control, {cs}.")),
+            Instr::Orbit => (
+                format!("{cs}, turn right three sixty for spacing, traffic ahead on final."),
+                if v == 0 { format!("Right three sixty for spacing, {cs}.") } else { format!("Turn right three sixty, {cs}.") },
             ),
         };
 

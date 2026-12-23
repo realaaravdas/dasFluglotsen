@@ -19,6 +19,8 @@ pub const CLEARANCE_POINTS: u32 = 5;
 pub const INCIDENT_PENALTY: u32 = 250;
 pub const GO_AROUND_PENALTY: u32 = 50;
 /// Bonus for landing a minimum-fuel arrival before its reserve runs out (times the streak multiplier).
+pub const SEQUENCE_POINTS: u32 = 120;
+pub const SLOT_POINTS: u32 = 90;
 pub const PRIORITY_POINTS: u32 = 200;
 /// Rush hour: the first bank comes this many seconds into a shift, the next ones 4-5.5 minutes after the last ended.
 pub const FIRST_BANK_S: f32 = 180.0;
@@ -186,6 +188,8 @@ pub struct ShiftReport {
     pub emergencies: u32,
     pub fuel_saves: u32,
     pub banks_cleared: u32,
+    pub sequenced: u32,
+    pub slots_met: u32,
     pub reward_cash: u32,
     pub reward_xp: u32,
     pub new_best: bool,
@@ -207,6 +211,10 @@ pub struct CareerStats {
     pub fuel_saves: u32,
     /// rush-hour banks completed
     pub banks_cleared: u32,
+    /// arrivals re-spaced with speed control / a 360 that then landed without a go-around
+    pub sequenced: u32,
+    /// departures that took off inside their slot window
+    pub slots_met: u32,
 }
 
 /// (id, title, how to earn it)
@@ -235,6 +243,8 @@ pub const ACHIEVEMENTS: &[(&str, &str, &str)] = &[
     ("fumes_5", "Fuel Whisperer", "Land 5 minimum-fuel arrivals"),
     ("rush_hour", "Rush Hour", "Clear a rush-hour bank"),
     ("rush_clean", "Hub Hero", "Clear a rush-hour bank without an incident"),
+    ("sequencer", "Sequencer", "Re-space 5 arrivals with speed control or a 360 and land them without a go-around"),
+    ("on_slot", "On the Slot", "Get 10 departures off inside their slot window"),
 ];
 
 pub fn achievement(id: &str) -> Option<(&'static str, &'static str, &'static str)> {
@@ -266,6 +276,9 @@ pub struct Gamify {
     /// minimum-fuel arrivals landed / rush-hour banks cleared this shift
     pub fuel_saves: u32,
     pub banks_cleared: u32,
+    /// arrivals sequenced / departures inside their slot this shift
+    pub sequenced: u32,
+    pub slots_met: u32,
     /// the rush-hour bank in progress, and the countdown to the next one
     pub bank: Option<Bank>,
     pub bank_in_s: f32,
@@ -297,6 +310,8 @@ impl Default for Gamify {
             clean_s: 0.0,
             fuel_saves: 0,
             banks_cleared: 0,
+            sequenced: 0,
+            slots_met: 0,
             bank: None,
             bank_in_s: FIRST_BANK_S,
             objectives: Vec::new(),
@@ -497,6 +512,12 @@ impl GameState {
         if c.banks_cleared >= 1 {
             got.push("rush_hour");
         }
+        if c.sequenced >= 5 {
+            got.push("sequencer");
+        }
+        if c.slots_met >= 10 {
+            got.push("on_slot");
+        }
         let got: Vec<String> = got.into_iter().map(String::from).collect();
         for id in got {
             self.unlock(&id);
@@ -578,6 +599,39 @@ impl GameState {
         self.add_score(pts);
         self.log_event(super::LogKind::Score, callsign, format!("Minimum-fuel arrival down safely (+{pts})"));
         self.check_achievements();
+    }
+
+    /// An arrival the controller re-spaced (speed control / 360) landed without a go-around.
+    pub fn game_sequenced(&mut self, callsign: &str) {
+        if self.mode == super::GameMode::Landing {
+            return;
+        }
+        let pts = (SEQUENCE_POINTS as f32 * self.gamify.multiplier()).round() as u32;
+        self.gamify.sequenced += 1;
+        self.profile.career.sequenced += 1;
+        self.gamify.popup(format!("+{pts}  SEQUENCED {callsign}"), PopupKind::Bonus);
+        self.add_score(pts);
+        self.log_event(super::LogKind::Score, callsign, format!("Re-spaced and landed without a go-around (+{pts})"));
+        self.check_achievements();
+    }
+
+    /// A departure with a slot (CTOT) got airborne: inside the window (bonus) or early (penalty).
+    pub fn game_slot(&mut self, callsign: &str, on_time: bool) {
+        if self.mode == super::GameMode::Landing {
+            return;
+        }
+        if on_time {
+            let pts = (SLOT_POINTS as f32 * self.gamify.multiplier()).round() as u32;
+            self.gamify.slots_met += 1;
+            self.profile.career.slots_met += 1;
+            self.gamify.popup(format!("+{pts}  ON SLOT {callsign}"), PopupKind::Bonus);
+            self.add_score(pts);
+            self.log_event(super::LogKind::Score, callsign, format!("Airborne inside its slot window (+{pts})"));
+            self.check_achievements();
+        } else {
+            self.lose_reputation(1.0);
+            self.log_event(super::LogKind::Warning, callsign, "Departed before its slot window opened: flow control complaint.");
+        }
     }
 
     /// Start, run and settle rush-hour banks.
@@ -813,6 +867,8 @@ impl GameState {
             emergencies: g.emergencies,
             fuel_saves: g.fuel_saves,
             banks_cleared: g.banks_cleared,
+            sequenced: g.sequenced,
+            slots_met: g.slots_met,
             reward_cash: cash,
             reward_xp: xp,
             new_best,

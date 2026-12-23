@@ -1478,6 +1478,9 @@ fn more_commands(ui: &mut Ui, sim: &Simulation, st: &mut DesktopUiState, snap: &
             q(ui, "Hold short", Kind::Ghost, AtcCommand::HoldShort { aircraft_id: id });
             q(ui, "De-ice", Kind::Ghost, AtcCommand::SendToDeIce { aircraft_id: id });
             q(ui, "Go around", Kind::Ghost, AtcCommand::GoAround { aircraft_id: id });
+            q(ui, "Reduce speed", Kind::Ghost, AtcCommand::SpeedControl { aircraft_id: id, slow: true });
+            q(ui, "Cancel speed", Kind::Ghost, AtcCommand::SpeedControl { aircraft_id: id, slow: false });
+            q(ui, "360", Kind::Ghost, AtcCommand::Orbit { aircraft_id: id });
             q(ui, "Priority", Kind::Danger, AtcCommand::GrantEmergencyPriority { aircraft_id: id });
             q(ui, "Fire brigade", Kind::Danger, AtcCommand::DispatchArff { aircraft_id: Some(id) });
             if snap.airport_icao == "EDDI" {

@@ -318,6 +318,10 @@ impl DesktopApp {
         if let Some(n) = std::env::var("DFL_TUTORIAL").ok().and_then(|v| v.parse::<usize>().ok()) {
             ui_state.tutorial = Some(n);
         }
+        // DFL_SPACING=1: two arrivals far too close together on runway 0, the trailing one selected (spacing UI)
+        if std::env::var("DFL_SPACING").is_ok() {
+            ui_state.selected_ac_id = Some(sim.dev_spacing_demo());
+        }
         if let Ok(tab) = std::env::var("DFL_OPENPC") {
             ui_state.atc_app = match tab.as_str() {
                 "strips" => AtcAppTab::Strips,

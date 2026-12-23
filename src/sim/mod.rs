@@ -50,6 +50,10 @@ pub enum AtcCommand {
     /// Send the ARFF fire brigade (fire tenders + ambulance) to an aircraft, or to the newest crash site when `None`.
     DispatchArff { aircraft_id: Option<u32> },
     ShooRunwayPark { },
+    /// Approach speed control for spacing: slow to final approach speed (`slow`) or cancel it.
+    SpeedControl { aircraft_id: u32, slow: bool },
+    /// A right-hand 360 on the approach for spacing (about a minute).
+    Orbit { aircraft_id: u32 },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -190,6 +194,19 @@ pub const LOW_FUEL_MIN_S: f32 = 95.0;
 pub const LOW_FUEL_MAX_S: f32 = 125.0;
 
 /// Wake-turbulence departure gap behind a heavy / super on the same runway, seconds (scaled by difficulty).
+/// Arrival spacing: the runway is busy for about this long after a landing (rollout + vacate), so the next arrival
+/// needs at least this gap at the threshold; more behind a heavy / super (wake).
+pub const SPACING_S: f32 = 45.0;
+pub const SPACING_HEAVY_S: f32 = 15.0;
+pub const SPACING_SUPER_S: f32 = 25.0;
+/// Departure slots (CTOT): the takeoff window opens this long before the slot time and closes this long after it.
+pub const SLOT_EARLY_S: f32 = 30.0;
+pub const SLOT_LATE_S: f32 = 60.0;
+
+/// Duration of a 360 on the approach, and how far out it may start (it must not end up inside final).
+pub const ORBIT_S: f32 = 60.0;
+pub const ORBIT_MIN_DIST_M: f32 = 2600.0;
+
 /// Crosswind limits (kt, dry runway) for light, normal and heavy aircraft; tailwind limits dry / wet.
 pub const WIND_XW_LIGHT_KT: f32 = 15.0;
 pub const WIND_XW_KT: f32 = 25.0;
@@ -505,6 +522,118 @@ impl Simulation {
         for (cs, rw, why, alt) in calls {
             self.state.push_paced_caption(&cs, "APPROACH", CaptionCategory::Radio, format!("{cs}: Tower, with the new wind runway {rw} is {why}, outside our limits — request runway {alt}."), 5.0, true, false);
         }
+    }
+
+    /// Seconds until an airborne arrival reaches its threshold (orbit time included); None for anything else.
+    pub fn arrival_eta_s(&self, a: &Aircraft) -> Option<f32> {
+        if !matches!(a.phase, FlightPhase::InboundApproach | FlightPhase::FinalApproach) {
+            return None;
+        }
+        let ap = self.current_airport();
+        let rw = &ap.runways[a.assigned_runway % ap.runways.len()];
+        let (ta, _) = ap.runway_endpoints(rw);
+        let d = aircraft::dist2d([a.pos[0], a.pos[2]], ta);
+        let v = (a.speed_kts * 0.5144).max(30.0);
+        let v_app = a.aircraft_type.approach_speed_kts() * 0.5144;
+        // outside final the aircraft keeps its speed (or slows under speed control), inside 2.4 km it slows to Vapp
+        let v_out = if a.speed_restrict { v_app + (v - v_app) * 0.3 } else { v };
+        let fin = 2400.0f32.min(d);
+        let eta = (d - fin) / v_out.max(30.0) + fin / ((v.min(v_out) + v_app) * 0.5).max(30.0);
+        Some(eta + a.orbit_s)
+    }
+
+    /// Spacing conflict of an arrival with the one landing ahead of it on the same runway:
+    /// (gap s, needed s, leader callsign) when the gap is too small. A landing still rolling out counts as the leader.
+    pub fn spacing_issue(&self, a: &Aircraft) -> Option<(f32, f32, String)> {
+        if self.state.mode == GameMode::Landing {
+            return None;
+        }
+        let eta = self.arrival_eta_s(a)?;
+        let n = self.current_airport().runways.len();
+        let rw = a.assigned_runway % n;
+        let mut best: Option<(f32, &Aircraft)> = None;
+        for b in &self.aircraft {
+            if b.id == a.id || b.assigned_runway % n != rw {
+                continue;
+            }
+            let be = match b.phase {
+                FlightPhase::LandingRollout => 0.0,
+                _ => match self.arrival_eta_s(b) {
+                    Some(e) => e,
+                    None => continue,
+                },
+            };
+            // only the aircraft immediately ahead
+            if be <= eta && best.map(|(e, _)| be > e).unwrap_or(true) {
+                best = Some((be, b));
+            }
+        }
+        let (be, lead) = best?;
+        let gap = eta - be;
+        let ty = a.aircraft_type;
+        let need = SPACING_S
+            + if lead.aircraft_type.is_super() && !ty.is_super() {
+                SPACING_SUPER_S
+            } else if lead.aircraft_type.is_heavy() && !ty.is_heavy() {
+                SPACING_HEAVY_S
+            } else {
+                0.0
+            };
+        (gap < need).then(|| (gap, need, lead.radio_callsign.clone()))
+    }
+
+    /// Refresh every arrival's spacing conflict; warn once when one appears.
+    fn update_spacing(&mut self) {
+        let found: Vec<(u32, Option<(f32, f32, String)>)> = self.aircraft.iter().map(|a| (a.id, self.spacing_issue(a))).collect();
+        let ap = self.current_airport();
+        let mut warn = Vec::new();
+        for (id, sp) in found {
+            if let Some(a) = self.aircraft.iter_mut().find(|a| a.id == id) {
+                match &sp {
+                    Some((gap, need, lead)) if !a.spacing_warned => {
+                        a.spacing_warned = true;
+                        warn.push((a.radio_callsign.clone(), ap.runways[a.assigned_runway % ap.runways.len()].designator_a, *gap, *need, lead.clone()));
+                    }
+                    None => a.spacing_warned = false,
+                    _ => {}
+                }
+                a.spacing = sp;
+            }
+        }
+        for (cs, rw, gap, need, lead) in warn {
+            self.state.log_event(
+                LogKind::Warning,
+                &cs,
+                format!("Spacing: {cs} is {:.0} s behind {lead} for runway {rw}, needs {:.0} s. Reduce its speed or give it a 360, or it will have to go around.", gap.max(0.0), need),
+            );
+        }
+    }
+
+    /// Dev / screenshot helper (`DFL_SPACING`): clear the traffic and put two arrivals 300 m apart on the approach to
+    /// runway 0; returns the trailing arrival's id.
+    pub fn dev_spacing_demo(&mut self) -> u32 {
+        let ap = self.current_airport();
+        self.aircraft.clear();
+        self.state.wind_dir_deg = ap.runways[0].heading_deg;
+        let r = &ap.runways[0];
+        let (a, _) = ap.runway_endpoints(r);
+        let h = r.heading_deg.to_radians();
+        let mut last = 0;
+        for (k, dist) in [3000.0f32, 3300.0].into_iter().enumerate() {
+            let gate = crate::data::airports::usable_gates(ap, &[])[k * 3].clone();
+            let mut ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, true, 0, gate);
+            self.next_ac_id += 1;
+            ac.aircraft_type = crate::data::airlines::AircraftType::A320;
+            ac.pos = [a[0] - h.sin() * dist, dist * r.steep_approach_deg.to_radians().tan(), a[1] + h.cos() * dist];
+            ac.heading_deg = r.heading_deg;
+            ac.speed_kts = ac.aircraft_type.approach_speed_kts() + 35.0;
+            ac.fuel_s = None;
+            last = ac.id;
+            self.aircraft.push(ac);
+        }
+        self.spawn_timer_s = 1e9;
+        self.update_spacing();
+        last
     }
 
     /// The runway this aircraft should land on in the current wind: its assigned one, or the best alternative.
@@ -1206,10 +1335,53 @@ impl Simulation {
                 self.radio_exchange(&cs, Instr::ClearLand { rwy: rw_name.to_string() }, false);
                 Ok(format!("{} cleared to land {}", cs, rw_name))
             }
+            AtcCommand::SpeedControl { aircraft_id, slow } => {
+                let issue = self.aircraft.iter().find(|a| a.id == aircraft_id).and_then(|a| a.spacing.clone());
+                let ac = self.aircraft.iter_mut().find(|a| a.id == aircraft_id).ok_or_else(|| "Aircraft not found".to_string())?;
+                if !matches!(ac.phase, FlightPhase::InboundApproach | FlightPhase::FinalApproach) {
+                    return Err(format!("{} is not on the approach", ac.radio_callsign));
+                }
+                if ac.speed_restrict == slow {
+                    return Err(format!("{} is already {}", ac.radio_callsign, if slow { "slowing to final approach speed" } else { "at normal approach speed" }));
+                }
+                ac.speed_restrict = slow;
+                if slow && issue.is_some() {
+                    ac.spacing_fix = true;
+                }
+                let cs = ac.radio_callsign.clone();
+                self.radio_exchange(&cs, if slow { Instr::ReduceSpeed } else { Instr::ResumeSpeed }, false);
+                Ok(if slow { format!("{cs} reducing to final approach speed") } else { format!("{cs} speed control cancelled") })
+            }
+            AtcCommand::Orbit { aircraft_id } => {
+                let issue = self.aircraft.iter().find(|a| a.id == aircraft_id).and_then(|a| a.spacing.clone());
+                let ac = self.aircraft.iter_mut().find(|a| a.id == aircraft_id).ok_or_else(|| "Aircraft not found".to_string())?;
+                let rw = &ap.runways[ac.assigned_runway % ap.runways.len()];
+                let d = aircraft::dist2d([ac.pos[0], ac.pos[2]], ap.runway_endpoints(rw).0);
+                if ac.phase != FlightPhase::InboundApproach || d < ORBIT_MIN_DIST_M {
+                    return Err(format!("{} is too close in for a 360 — reduce its speed, or send it around", ac.radio_callsign));
+                }
+                if ac.orbit_s > 0.0 {
+                    return Err(format!("{} is already in a 360", ac.radio_callsign));
+                }
+                if ac.emergency == EmergencyKind::EngineFire {
+                    return Err(format!("{}: negative, we are MAYDAY and need to land now!", ac.radio_callsign));
+                }
+                ac.orbit_s = ORBIT_S;
+                if issue.is_some() {
+                    ac.spacing_fix = true;
+                }
+                let cs = ac.radio_callsign.clone();
+                self.radio_exchange(&cs, Instr::Orbit, false);
+                Ok(format!("{cs} making a right 360 for spacing"))
+            }
             AtcCommand::ClearTakeoff { aircraft_id } => {
                 // below Senior Controller the crew protects you and refuses to roll into fresh wake
                 if self.state.difficulty.level < 0.45 {
                     if let Some(a) = self.aircraft.iter().find(|a| a.id == aircraft_id) {
+                        if let Some(c) = a.ctot_s.filter(|c| *c > SLOT_EARLY_S) {
+                            let w = (c - SLOT_EARLY_S).ceil() as u32;
+                            return Err(format!("{}: unable — our slot window opens in {}:{:02}, we'll hold", a.radio_callsign, w / 60, w % 60));
+                        }
                         if let Some((s, leader)) = self.wake_wait(a) {
                             return Err(format!("{}: unable — wake turbulence behind {leader}, we need another {:.0} seconds", a.radio_callsign, s.ceil()));
                         }
@@ -1400,6 +1572,9 @@ impl Simulation {
                     .ok_or_else(|| "Aircraft not found".to_string())?;
                 ac.phase = FlightPhase::GoAround;
                 ac.cleared_to_land = false;
+                ac.spacing_fix = false;
+                ac.speed_restrict = false;
+                ac.orbit_s = 0.0;
                 let rw_name = ap.runways[ac.assigned_runway].designator_a;
                 let cs = ac.radio_callsign.clone();
                 self.radio_exchange(&cs, Instr::GoAround { rwy: rw_name.to_string() }, false);
@@ -1796,6 +1971,15 @@ impl Simulation {
             if self.state.weather == WeatherType::Snow && !inbound {
                 ac.needs_deice = true;
             }
+            // flow-controlled departures get a takeoff slot (CTOT): turnaround + pushback + an estimate of the taxi
+            // time to the runway + some slack
+            let slot_chance = 0.25 + 0.30 * self.state.difficulty.level + if rush.is_some() { 0.10 } else { 0.0 };
+            if !inbound && self.state.mode != GameMode::Landing && self.rng.gen_bool(slot_chance.clamp(0.0, 0.9) as f64) {
+                let r = &ap.runways[ac.assigned_runway % ap.runways.len()];
+                let to = ap.taxi_nodes.iter().find(|n| n.id == r.node_a).map(|n| n.pos).unwrap_or(r.center);
+                let taxi_s = aircraft::dist2d([ac.pos[0], ac.pos[2]], to) * 1.4 / 7.0;
+                ac.ctot_s = Some(ac.turnaround_timer_s + 45.0 + taxi_s + self.rng.gen_range(25.0..85.0) + if ac.needs_deice { 60.0 } else { 0.0 });
+            }
             // minimum-fuel arrivals: enough reserve for one straight-in approach, not for a go-around
             let fuel_chance = 0.05 + 0.10 * self.state.difficulty.level + if rush.is_some() { 0.05 } else { 0.0 };
             if inbound && self.state.mode != GameMode::Landing && ac.emergency == EmergencyKind::None && self.rng.gen_bool(fuel_chance as f64) {
@@ -1891,6 +2075,12 @@ impl Simulation {
             g.left_s -= dt;
         }
         self.wake.retain(|g| g.left_s > 0.0);
+        self.update_spacing();
+        // arrivals that were re-spaced by the controller and landed without a go-around (sequencing bonus)
+        let mut sequenced: Vec<String> = Vec::new();
+        // departures that missed their slot window / got airborne with a slot (callsign, inside the window)
+        let mut slot_missed: Vec<u32> = Vec::new();
+        let mut slot_flown: Vec<(String, bool)> = Vec::new();
         let player_hazards = self.player.hazards.clone();
         let mut player_hits: Vec<player::Hit> = Vec::new();
         let net = &self.taxinet;
@@ -1923,6 +2113,18 @@ impl Simulation {
 
         for ac in &mut self.aircraft {
             ac.beacon_flash = (ac.beacon_flash + dt * 3.0) % 1.0;
+            // the departure slot clock runs until the aircraft is rolling
+            if let Some(c) = ac.ctot_s.as_mut() {
+                if matches!(
+                    ac.phase,
+                    FlightPhase::AtGateTurnaround | FlightPhase::Pushback | FlightPhase::TaxiToRunway | FlightPhase::TaxiToDeIce | FlightPhase::DeIcing | FlightPhase::HoldShort | FlightPhase::LineUpAndWait
+                ) {
+                    *c -= dt;
+                    if *c < -SLOT_LATE_S && !auto_mode {
+                        slot_missed.push(ac.id);
+                    }
+                }
+            }
             let rw = &ap.runways[ac.assigned_runway % ap.runways.len()];
             let (rw_a, rw_b) = ap.runway_endpoints(rw);
             if let Some(dp) = drone_pos {
@@ -2037,73 +2239,105 @@ impl Simulation {
 
             match ac.phase {
                 FlightPhase::InboundApproach | FlightPhase::FinalApproach => {
-                    let speed_mps = ac.speed_kts * 0.5144;
-                    let dist_to_thresh = dist2d([ac.pos[0], ac.pos[2]], rw_a);
-                    // Auto-clear on landing screen showcase or if cleared
-                    let desired_hdg = if rw.curved_approach && dist_to_thresh > 850.0 {
-                        // Approach Checkerboard Hill waypoint northwest of Kai Tak threshold
-                        let wp = [rw_a[0] - 900.0, rw_a[1] - 180.0];
-                        heading_to([ac.pos[0], ac.pos[2]], wp)
-                    } else {
-                        heading_to([ac.pos[0], ac.pos[2]], rw_a)
-                    };
-                    let prev_hdg = ac.heading_deg;
-                    ac.heading_deg = lerp_angle_deg(ac.heading_deg, desired_hdg, dt * 1.4);
-                    let turn_rate = (ac.heading_deg - prev_hdg + 540.0) % 360.0 - 180.0;
-                    ac.bank_deg = (turn_rate * 2.2).clamp(-28.0, 28.0);
-
-                    let rad = ac.heading_deg.to_radians();
-                    ac.pos[0] += rad.sin() * speed_mps * dt;
-                    ac.pos[2] -= rad.cos() * speed_mps * dt;
-
-                    let glide_rad = rw.steep_approach_deg.to_radians();
-                    // glide to a point just short of the threshold, then flare gently onto the runway (no snap at touchdown)
-                    let target_y = ((dist_to_thresh - 110.0).max(0.0) * glide_rad.tan()).max(0.0);
-                    ac.pos[1] += (target_y - ac.pos[1]) * (dt * 2.0).min(1.0);
-                    let flare = (1.0 - (dist_to_thresh / 420.0).clamp(0.0, 1.0)).powi(2);
-                    let target_pitch = (-rw.steep_approach_deg + 1.5) * (1.0 - flare) + 4.0 * flare;
-                    ac.pitch_deg += (target_pitch - ac.pitch_deg) * (dt * 2.5).min(1.0);
-
-                    if dist_to_thresh < 2400.0 {
-                        ac.phase = FlightPhase::FinalApproach;
-                        ac.speed_kts = (ac.speed_kts - 12.0 * dt).max(ac.aircraft_type.approach_speed_kts());
-                    }
-
-                    if dist_to_thresh < 130.0 {
-                        let fog_ok = self.state.weather != WeatherType::Fog || has_cat3 || auto_mode;
-                        let rwy_blocked = !auto_mode && occupied.iter().any(|(id, ri, _)| *id != ac.id && *ri == ac.assigned_runway);
-                        if rwy_blocked && ac.cleared_to_land {
-                            events.push((LogKind::Warning, ac.radio_callsign.clone(), format!("Runway {} occupied — forced go-around", rw.designator_a)));
-                            rep_delta -= 3.0;
-                            ac.cleared_to_land = false;
+                    let v_app = ac.aircraft_type.approach_speed_kts();
+                    if ac.orbit_s > 0.0 && ac.phase == FlightPhase::InboundApproach {
+                        // a right-hand 360 at the current height: rate one turn scaled to ORBIT_S per circle
+                        ac.orbit_s = (ac.orbit_s - dt).max(0.0);
+                        ac.heading_deg = (ac.heading_deg + 360.0 / ORBIT_S * dt) % 360.0;
+                        ac.bank_deg += (25.0 - ac.bank_deg) * (dt * 2.0).min(1.0);
+                        ac.pitch_deg += (1.0 - ac.pitch_deg) * (dt * 2.0).min(1.0);
+                        if ac.speed_restrict {
+                            ac.speed_kts = (ac.speed_kts - 4.0 * dt).max(v_app);
                         }
-                        if (ac.cleared_to_land || auto_mode) && fog_ok && !rwy_blocked {
-                            ac.phase = FlightPhase::LandingRollout;
-                            if ac.fuel_s.take().is_some() && !auto_mode {
-                                fuel_saves.push(ac.radio_callsign.clone());
-                            }
-                            // keep the last metre of height: the main wheels settle onto the runway in the rollout (touchdown, not a snap)
-                            ac.pos[1] = ac.pos[1].min(1.2);
-                            ac.bank_deg = 0.0;
-                            ac.smoke_timer = 2.4;
+                        let rad = ac.heading_deg.to_radians();
+                        let speed_mps = ac.speed_kts * 0.5144;
+                        ac.pos[0] += rad.sin() * speed_mps * dt;
+                        ac.pos[2] -= rad.cos() * speed_mps * dt;
+                    } else {
+                        let speed_mps = ac.speed_kts * 0.5144;
+                        let dist_to_thresh = dist2d([ac.pos[0], ac.pos[2]], rw_a);
+                        // Auto-clear on landing screen showcase or if cleared
+                        let desired_hdg = if rw.curved_approach && dist_to_thresh > 850.0 {
+                            // Approach Checkerboard Hill waypoint northwest of Kai Tak threshold
+                            let wp = [rw_a[0] - 900.0, rw_a[1] - 180.0];
+                            heading_to([ac.pos[0], ac.pos[2]], wp)
                         } else {
-                            ac.phase = FlightPhase::GoAround;
-                            ac.cleared_to_land = false;
-                            auto_goarounds.push((ac.radio_callsign.clone(), rw.designator_a.to_string()));
-                            if !auto_mode {
-                                ac.go_arounds += 1;
-                                new_go_arounds += 1;
-                                rep_delta -= 2.0;
-                                events.push((LogKind::Warning, ac.radio_callsign.clone(), format!("Going around runway {} (no landing clearance) — go-around #{}", rw.designator_a, ac.go_arounds)));
-                                if let Some(f) = ac.fuel_s {
+                            heading_to([ac.pos[0], ac.pos[2]], rw_a)
+                        };
+                        let prev_hdg = ac.heading_deg;
+                        ac.heading_deg = lerp_angle_deg(ac.heading_deg, desired_hdg, dt * 1.4);
+                        let turn_rate = (ac.heading_deg - prev_hdg + 540.0) % 360.0 - 180.0;
+                        ac.bank_deg = (turn_rate * 2.2).clamp(-28.0, 28.0);
+
+                        let rad = ac.heading_deg.to_radians();
+                        ac.pos[0] += rad.sin() * speed_mps * dt;
+                        ac.pos[2] -= rad.cos() * speed_mps * dt;
+
+                        let glide_rad = rw.steep_approach_deg.to_radians();
+                        // glide to a point just short of the threshold, then flare gently onto the runway (no snap at touchdown)
+                        let target_y = ((dist_to_thresh - 110.0).max(0.0) * glide_rad.tan()).max(0.0);
+                        ac.pos[1] += (target_y - ac.pos[1]) * (dt * 2.0).min(1.0);
+                        let flare = (1.0 - (dist_to_thresh / 420.0).clamp(0.0, 1.0)).powi(2);
+                        let target_pitch = (-rw.steep_approach_deg + 1.5) * (1.0 - flare) + 4.0 * flare;
+                        ac.pitch_deg += (target_pitch - ac.pitch_deg) * (dt * 2.5).min(1.0);
+
+                        if dist_to_thresh < 2400.0 {
+                            ac.phase = FlightPhase::FinalApproach;
+                            ac.speed_kts = (ac.speed_kts - 12.0 * dt).max(ac.aircraft_type.approach_speed_kts());
+                        }
+
+                        if dist_to_thresh < 130.0 {
+                            let fog_ok = self.state.weather != WeatherType::Fog || has_cat3 || auto_mode;
+                            let rwy_blocked = !auto_mode && occupied.iter().any(|(id, ri, _)| *id != ac.id && *ri == ac.assigned_runway);
+                            if rwy_blocked && ac.cleared_to_land {
+                                events.push((LogKind::Warning, ac.radio_callsign.clone(), format!("Runway {} occupied — forced go-around", rw.designator_a)));
+                                rep_delta -= 3.0;
+                                ac.cleared_to_land = false;
+                            }
+                            if (ac.cleared_to_land || auto_mode) && fog_ok && !rwy_blocked {
+                                ac.phase = FlightPhase::LandingRollout;
+                                if ac.fuel_s.take().is_some() && !auto_mode {
+                                    fuel_saves.push(ac.radio_callsign.clone());
+                                }
+                                if std::mem::take(&mut ac.spacing_fix) && !auto_mode {
+                                    sequenced.push(ac.radio_callsign.clone());
+                                }
+                                ac.speed_restrict = false;
+                                // keep the last metre of height: the main wheels settle onto the runway in the rollout (touchdown, not a snap)
+                                ac.pos[1] = ac.pos[1].min(1.2);
+                                ac.bank_deg = 0.0;
+                                ac.smoke_timer = 2.4;
+                            } else {
+                                ac.phase = FlightPhase::GoAround;
+                                ac.cleared_to_land = false;
+                                ac.spacing_fix = false;
+                                ac.speed_restrict = false;
+                                ac.orbit_s = 0.0;
+                                auto_goarounds.push((ac.radio_callsign.clone(), rw.designator_a.to_string()));
+                                if !auto_mode {
+                                    ac.go_arounds += 1;
+                                    new_go_arounds += 1;
                                     rep_delta -= 2.0;
-                                    events.push((LogKind::Warning, ac.radio_callsign.clone(), format!("Minimum-fuel aircraft sent around with {f:.0} s of reserve left")));
+                                    events.push((LogKind::Warning, ac.radio_callsign.clone(), format!("Going around runway {} (no landing clearance) — go-around #{}", rw.designator_a, ac.go_arounds)));
+                                    if let Some(f) = ac.fuel_s {
+                                        rep_delta -= 2.0;
+                                        events.push((LogKind::Warning, ac.radio_callsign.clone(), format!("Minimum-fuel aircraft sent around with {f:.0} s of reserve left")));
+                                    }
+                                    if ac.go_arounds >= 3 {
+                                        events.push((LogKind::Incident, ac.radio_callsign.clone(), "Minimum fuel — diverting to alternate. Airline complaint filed.".to_string()));
+                                        rep_delta -= 8.0;
+                                        ac.phase = FlightPhase::Departed;
+                                    }
                                 }
-                                if ac.go_arounds >= 3 {
-                                    events.push((LogKind::Incident, ac.radio_callsign.clone(), "Minimum fuel — diverting to alternate. Airline complaint filed.".to_string()));
-                                    rep_delta -= 8.0;
-                                    ac.phase = FlightPhase::Departed;
-                                }
+                            }
+                        }
+                
+                        // speed control outside final: slow to Vapp, or back up to the normal approach speed
+                        if ac.phase == FlightPhase::InboundApproach {
+                            if ac.speed_restrict {
+                                ac.speed_kts = (ac.speed_kts - 4.0 * dt).max(v_app);
+                            } else if ac.speed_kts < v_app + 35.0 {
+                                ac.speed_kts = (ac.speed_kts + 3.0 * dt).min(v_app + 35.0);
                             }
                         }
                     }
@@ -2380,6 +2614,11 @@ impl Simulation {
                         ac.gear_down = false;
                         ac.pitch_deg = 13.0;
                         liftoffs.push(ac.id);
+                        if let Some(c) = ac.ctot_s.take() {
+                            if !auto_mode {
+                                slot_flown.push((ac.radio_callsign.clone(), c <= SLOT_EARLY_S));
+                            }
+                        }
                         completed_movements.push((false, ac.radio_callsign.clone(), ac.emergency));
                     }
                 }
@@ -2511,6 +2750,24 @@ impl Simulation {
             }
             for cs in fuel_saves {
                 self.state.game_priority_landing(&cs);
+            }
+            for cs in sequenced {
+                self.state.game_sequenced(&cs);
+            }
+            for (cs, on_time) in slot_flown {
+                self.state.game_slot(&cs, on_time);
+            }
+            for id in slot_missed {
+                let new_slot = self.rng.gen_range(150.0..210.0);
+                if let Some(a) = self.aircraft.iter_mut().find(|a| a.id == id) {
+                    a.ctot_s = Some(new_slot);
+                    a.slot_misses += 1;
+                    let cs = a.radio_callsign.clone();
+                    let s = new_slot as u32;
+                    self.state.lose_reputation(2.0);
+                    self.state.log_event(LogKind::Warning, &cs, format!("Missed its departure slot. Flow control issued a new slot in {}:{:02}.", s / 60, s % 60));
+                    self.state.push_paced_caption(&cs, "SLOT", CaptionCategory::Radio, format!("{cs}: Tower, we've missed our slot. New slot in {} minutes.", (s + 30) / 60), 5.0, true, false);
+                }
             }
             for (k, cs, t) in events {
                 self.state.log_event(k, &cs, t);
@@ -3614,6 +3871,123 @@ mod difficulty_and_disaster_tests {
         // light aircraft have a lower limit than heavies
         assert!(sim.wind_limits(AircraftType::C172).0 < sim.wind_limits(AircraftType::A320).0);
         assert!(sim.wind_limits(AircraftType::A320).0 < sim.wind_limits(AircraftType::B777).0);
+    }
+
+    /// An A320 on the straight-in approach to runway `rw`, `dist` metres from the threshold.
+    fn arrival_at(sim: &mut Simulation, id: u32, rw: usize, dist: f32) {
+        let ap = sim.current_airport();
+        let gate = crate::data::airports::usable_gates(ap, &[])[(id as usize) % 5].clone();
+        let mut ac = spawn_aircraft(&mut sim.rng, id, ap, true, rw, gate);
+        let r = &ap.runways[rw];
+        let (a, _) = ap.runway_endpoints(r);
+        let h = r.heading_deg.to_radians();
+        ac.aircraft_type = crate::data::airlines::AircraftType::A320;
+        ac.radio_callsign = format!("TEST {id}");
+        ac.pos = [a[0] - h.sin() * dist, dist * r.steep_approach_deg.to_radians().tan(), a[1] + h.cos() * dist];
+        ac.heading_deg = r.heading_deg;
+        ac.speed_kts = ac.aircraft_type.approach_speed_kts() + 35.0;
+        ac.phase = FlightPhase::InboundApproach;
+        ac.fuel_s = None;
+        ac.emergency = EmergencyKind::None;
+        sim.aircraft.push(ac);
+    }
+
+    #[test]
+    fn arrivals_too_close_together_can_be_re_spaced_and_pay_a_bonus() {
+        let mut sim = quiet_ksfo();
+        sim.state.wind_dir_deg = sim.current_airport().runways[0].heading_deg;
+        arrival_at(&mut sim, 501, 0, 3000.0);
+        arrival_at(&mut sim, 502, 0, 3300.0);
+        sim.update_spacing();
+        let b = sim.aircraft.iter().find(|a| a.id == 502).unwrap();
+        let (gap, need, lead) = b.spacing.clone().expect("300 m behind is far too close");
+        assert!(gap < 10.0 && need >= SPACING_S && lead == "TEST 501", "{gap} {need} {lead}");
+        assert!(sim.aircraft.iter().find(|a| a.id == 501).unwrap().spacing.is_none(), "the leader has nobody ahead");
+        // too close in for a 360 is refused; the trailing aircraft can orbit
+        assert!(sim.issue_command(AtcCommand::Orbit { aircraft_id: 502 }).is_ok());
+        assert!(sim.issue_command(AtcCommand::Orbit { aircraft_id: 502 }).is_err(), "already orbiting");
+        sim.update_spacing();
+        let b = sim.aircraft.iter().find(|a| a.id == 502).unwrap();
+        assert!(b.spacing.is_none() && b.spacing_fix, "a minute in a 360 is plenty");
+        // speed control slows an aircraft and adds a few seconds to its arrival time
+        arrival_at(&mut sim, 503, 1, 4000.0);
+        let e0 = sim.arrival_eta_s(sim.aircraft.iter().find(|a| a.id == 503).unwrap()).unwrap();
+        sim.issue_command(AtcCommand::SpeedControl { aircraft_id: 503, slow: true }).unwrap();
+        let e1 = sim.arrival_eta_s(sim.aircraft.iter().find(|a| a.id == 503).unwrap()).unwrap();
+        assert!(e1 > e0 + 4.0, "slowing should buy time: {e0} -> {e1}");
+        sim.aircraft.retain(|a| a.id != 503);
+        // fly it: both land, the leader vacates, the re-spaced one lands without a go-around -> bonus
+        for id in [501, 502] {
+            sim.issue_command(AtcCommand::ClearLand { aircraft_id: id, runway_idx: None }).unwrap();
+        }
+        let mut t = 0.0;
+        let mut orbit_seen = false;
+        while t < 260.0 && sim.state.gamify.sequenced == 0 {
+            let ap = sim.current_airport();
+            sim.step_aircraft(ap, 0.05);
+            t += 0.05;
+            if let Some(b) = sim.aircraft.iter().find(|a| a.id == 502) {
+                orbit_seen |= b.orbit_s > 0.0 && b.phase == FlightPhase::InboundApproach;
+                assert!(b.go_arounds == 0, "the re-spaced arrival went around");
+            }
+            let waiting: Vec<u32> = sim.aircraft.iter().filter(|a| a.phase == FlightPhase::TaxiToGate && !a.taxi_cleared).map(|a| a.id).collect();
+            for id in waiting {
+                let _ = sim.issue_command(AtcCommand::TaxiToGate { aircraft_id: id });
+            }
+        }
+        assert!(orbit_seen);
+        assert_eq!(sim.state.gamify.sequenced, 1, "after {t:.0} s");
+        assert_eq!(sim.state.gamify.go_arounds, 0);
+    }
+
+    #[test]
+    fn departure_slots_reward_on_time_takeoffs_and_reissue_missed_ones() {
+        use crate::data::airlines::AircraftType;
+        let mut sim = quiet_ksfo();
+        sim.state.wind_dir_deg = sim.current_airport().runways[0].heading_deg;
+        sim.state.difficulty.level = 0.2;
+        departure(&mut sim, 601, AircraftType::A320, false);
+        sim.aircraft.last_mut().unwrap().ctot_s = Some(100.0);
+        // too early: below Senior Controller the crew holds for its slot
+        let err = sim.issue_command(AtcCommand::ClearTakeoff { aircraft_id: 601 }).unwrap_err();
+        assert!(err.contains("slot window opens in 1:10"), "{err}");
+        // inside the window: off it goes, with a bonus
+        sim.aircraft.last_mut().unwrap().ctot_s = Some(10.0);
+        sim.issue_command(AtcCommand::ClearTakeoff { aircraft_id: 601 }).unwrap();
+        let mut t = 0.0;
+        while t < 60.0 && sim.state.gamify.slots_met == 0 {
+            let ap = sim.current_airport();
+            sim.step_aircraft(ap, 0.05);
+            t += 0.05;
+        }
+        assert_eq!(sim.state.gamify.slots_met, 1, "on-slot departure after {t:.0} s");
+        sim.aircraft.clear();
+        sim.wake.clear();
+        // a slot that runs out while the aircraft waits: reputation hit and a new slot
+        departure(&mut sim, 602, AircraftType::A320, false);
+        sim.aircraft.last_mut().unwrap().ctot_s = Some(-SLOT_LATE_S + 0.5);
+        let rep0 = sim.state.profile.reputation;
+        for _ in 0..20 {
+            let ap = sim.current_airport();
+            sim.step_aircraft(ap, 0.05);
+        }
+        let a = sim.aircraft.iter().find(|a| a.id == 602).unwrap();
+        assert_eq!(a.slot_misses, 1);
+        assert!(a.ctot_s.unwrap() > 120.0, "new slot {:?}", a.ctot_s);
+        assert!(sim.state.profile.reputation < rep0);
+        // at higher difficulty an early departure is allowed but counts against you, without a bonus
+        sim.aircraft.clear();
+        sim.state.difficulty.level = 0.8;
+        departure(&mut sim, 603, AircraftType::A320, false);
+        sim.aircraft.last_mut().unwrap().ctot_s = Some(100.0);
+        sim.issue_command(AtcCommand::ClearTakeoff { aircraft_id: 603 }).unwrap();
+        let rep1 = sim.state.profile.reputation;
+        for _ in 0..1200 {
+            let ap = sim.current_airport();
+            sim.step_aircraft(ap, 0.05);
+        }
+        assert_eq!(sim.state.gamify.slots_met, 1, "an early departure earns no slot bonus");
+        assert!(sim.state.profile.reputation < rep1, "early departure costs reputation");
     }
 
     fn departure(sim: &mut Simulation, id: u32, ty: crate::data::airlines::AircraftType, rolling: bool) {

@@ -139,12 +139,28 @@ pub fn status_of(a: &Aircraft) -> Status {
         }
         FlightPhase::AtGateTurnaround => {
             if a.turnaround_timer_s <= 0.0 && !a.pushback_cleared {
-                mk("READY PUSH", "ready for pushback and start, request taxi clearance", Sev::Alert, true)
+                match a.ctot_s {
+                    Some(c) => {
+                        let s = c.max(0.0) as u32;
+                        mk("READY PUSH", &format!("ready for pushback, slot time in {}:{:02} (window -0:30 / +1:00)", s / 60, s % 60), Sev::Alert, true)
+                    }
+                    None => mk("READY PUSH", "ready for pushback and start, request taxi clearance", Sev::Alert, true),
+                }
             } else if a.pushback_cleared {
                 mk("PUSH", "", Sev::Ok, false)
             } else {
                 let s = a.turnaround_timer_s.max(0.0) as u32;
                 Status { short: format!("TURN {}:{:02}", s / 60, s % 60), long: String::new(), sev: Sev::Info, waiting: false }
+            }
+        }
+        FlightPhase::HoldShort | FlightPhase::LineUpAndWait if !a.cleared_for_takeoff && a.ctot_s.is_some() => {
+            let c = a.ctot_s.unwrap_or(0.0);
+            if c > crate::sim::SLOT_EARLY_S {
+                let w = (c - crate::sim::SLOT_EARLY_S).ceil() as u32;
+                mk(&format!("SLOT {}:{:02}", w / 60, w % 60), &format!("holding for its slot: the takeoff window opens in {}:{:02}", w / 60, w % 60), Sev::Wait, false)
+            } else {
+                let w = (c + crate::sim::SLOT_LATE_S).max(0.0) as u32;
+                mk(&format!("SLOT OPEN {}:{:02}", w / 60, w % 60), &format!("inside its slot window: clear it for takeoff in the next {}:{:02}", w / 60, w % 60), Sev::Alert, true)
             }
         }
         FlightPhase::HoldShort | FlightPhase::LineUpAndWait if !a.cleared_for_takeoff => {
@@ -157,6 +173,20 @@ pub fn status_of(a: &Aircraft) -> Status {
             } else {
                 mk(&format!("MIN FUEL {}:{:02}", f / 60, f % 60), &format!("minimum fuel, {f} s of reserve: clear it to land now or it diverts"), Sev::Alert, true)
             }
+        }
+        FlightPhase::InboundApproach | FlightPhase::FinalApproach if a.spacing.is_some() => {
+            let (gap, need, lead) = a.spacing.clone().unwrap_or_default();
+            let what = if a.orbit_s > 0.0 { "in a 360, still" } else if a.speed_restrict { "slowing, still" } else { "" };
+            mk(
+                &format!("SPACING {:.0}s", gap.max(0.0)),
+                &format!("{what} {:.0} s behind {lead}, needs {:.0} s: reduce speed or make a 360, or it will have to go around", gap.max(0.0), need).trim().to_string(),
+                Sev::Alert,
+                true,
+            )
+        }
+        FlightPhase::InboundApproach if a.orbit_s > 0.0 => {
+            let s = a.orbit_s.ceil() as u32;
+            mk(&format!("360 {}:{:02}", s / 60, s % 60), "making a 360 for spacing", Sev::Wait, !a.cleared_to_land)
         }
         FlightPhase::FinalApproach if !a.cleared_to_land => mk("REQ LAND", "on final, requesting landing clearance", Sev::Alert, true),
         FlightPhase::InboundApproach if !a.cleared_to_land => mk("INBOUND", "", Sev::Info, false),
@@ -187,6 +217,15 @@ fn act(label: impl Into<String>, kind: Kind, act: Act, tip: &str) -> Action {
 /// The takeoff button: shows the wake-turbulence wait behind a heavy that just departed the same runway.
 fn takeoff_action(sim: &Simulation, a: &Aircraft, rw: &str) -> Action {
     let cmd = Act::Cmd(AtcCommand::ClearTakeoff { aircraft_id: a.id });
+    if let Some(c) = a.ctot_s.filter(|c| *c > crate::sim::SLOT_EARLY_S) {
+        let w = (c - crate::sim::SLOT_EARLY_S).ceil() as u32;
+        return act(
+            format!("Takeoff {rw}  slot {}:{:02}", w / 60, w % 60),
+            Kind::Danger,
+            cmd,
+            "Its slot window has not opened yet: departing early costs reputation (crews refuse below Senior Controller). Line it up and wait, or let others go first.",
+        );
+    }
     match sim.wake_wait(a) {
         Some((s, leader)) => {
             let s = s.ceil() as u32;
@@ -239,6 +278,29 @@ pub fn actions_for(sim: &Simulation, a: &Aircraft) -> Vec<Action> {
                         v.push(act(format!("Clear to land {}", rw), Kind::Go, Act::Cmd(AtcCommand::ClearLand { aircraft_id: id, runway_idx: None }), "Cleared to land on the assigned runway"));
                     }
                     v.push(act("Go around", Kind::Danger, Act::Cmd(AtcCommand::GoAround { aircraft_id: id }), "Send the aircraft around"));
+                }
+            }
+            // spacing tools: speed control (about 10 s) and a 360 (about a minute)
+            let tight = a.spacing.is_some();
+            if a.speed_restrict {
+                v.push(act("Cancel speed", Kind::Ghost, Act::Cmd(AtcCommand::SpeedControl { aircraft_id: id, slow: false }), "Let it fly its normal approach speed again"));
+            } else {
+                v.push(act(
+                    "Reduce speed",
+                    if tight { Kind::Primary } else { Kind::Ghost },
+                    Act::Cmd(AtcCommand::SpeedControl { aircraft_id: id, slow: true }),
+                    "Slow to final approach speed: about 10 s more behind the traffic ahead",
+                ));
+            }
+            if a.phase == FlightPhase::InboundApproach && a.orbit_s <= 0.0 {
+                let d = crate::sim::aircraft::dist2d([a.pos[0], a.pos[2]], ap.runway_endpoints(rwy).0);
+                if d >= crate::sim::ORBIT_MIN_DIST_M {
+                    v.push(act(
+                        "360 for spacing",
+                        if tight { Kind::Primary } else { Kind::Ghost },
+                        Act::Cmd(AtcCommand::Orbit { aircraft_id: id }),
+                        "A right-hand 360: about a minute more behind the traffic ahead (only before final)",
+                    ));
                 }
             }
         }

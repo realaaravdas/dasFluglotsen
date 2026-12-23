@@ -96,6 +96,25 @@ pub struct Aircraft {
     /// Minimum-fuel arrival: seconds of fuel reserve left before it must divert (None = normal fuel).
     #[serde(default)]
     pub fuel_s: Option<f32>,
+    /// ATC speed control on approach: slowing to final approach speed for spacing.
+    #[serde(default)]
+    pub speed_restrict: bool,
+    /// Seconds left of a 360 (right-hand orbit) for spacing; 0 = none.
+    #[serde(default)]
+    pub orbit_s: f32,
+    /// The controller acted on a spacing conflict (speed / 360): if it now lands without a go-around, sequencing bonus.
+    #[serde(default)]
+    pub spacing_fix: bool,
+    /// Current spacing conflict with the arrival ahead: (gap s, needed s, leader callsign); refreshed every tick.
+    #[serde(skip)]
+    pub spacing: Option<(f32, f32, String)>,
+    #[serde(default)]
+    pub spacing_warned: bool,
+    /// Departure slot (CTOT): seconds until the calculated takeoff time (None = no slot).
+    #[serde(default)]
+    pub ctot_s: Option<f32>,
+    #[serde(default)]
+    pub slot_misses: u32,
     pub turnaround_total_s: f32,
     pub emergency: EmergencyKind,
     pub squawk: u16,
@@ -331,6 +350,13 @@ pub fn spawn_aircraft<R: Rng>(
             hold_msg: String::new(),
             sep_wait_s: 0.0,
             fuel_s: None,
+            speed_restrict: false,
+            orbit_s: 0.0,
+            spacing_fix: false,
+            spacing: None,
+            spacing_warned: false,
+            ctot_s: None,
+            slot_misses: 0,
             turnaround_total_s: 28.0,
             emergency: EmergencyKind::None,
             squawk,
@@ -395,6 +421,13 @@ pub fn spawn_aircraft<R: Rng>(
             hold_msg: String::new(),
             sep_wait_s: 0.0,
             fuel_s: None,
+            speed_restrict: false,
+            orbit_s: 0.0,
+            spacing_fix: false,
+            spacing: None,
+            spacing_warned: false,
+            ctot_s: None,
+            slot_misses: 0,
             turnaround_total_s: 24.0,
             emergency: EmergencyKind::None,
             squawk,

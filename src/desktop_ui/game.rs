@@ -292,6 +292,12 @@ pub fn draw_report(ctx: &egui::Context, sim: &mut Simulation) -> bool {
                 if r.fuel_saves > 0 {
                     chip(ui, &format!("PRIORITY LANDINGS {}", r.fuel_saves), GREEN);
                 }
+                if r.sequenced > 0 {
+                    chip(ui, &format!("SEQUENCED {}", r.sequenced), GREEN);
+                }
+                if r.slots_met > 0 {
+                    chip(ui, &format!("ON SLOT {}", r.slots_met), GREEN);
+                }
                 if r.banks_cleared > 0 {
                     chip(ui, &format!("RUSH HOURS {}", r.banks_cleared), GREEN);
                 }

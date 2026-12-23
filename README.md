@@ -50,7 +50,9 @@ During a shift, watch for **rush hour** (a wave of arrivals or departures: handl
 out for a bonus) and **minimum fuel** arrivals (shown as `MIN FUEL m:ss`: clear them to land first or they divert). After a Heavy
 departs, lighter aircraft on that runway must wait for the **wake** to settle (the takeoff button counts down). The **wind**
 shifts with the weather: when a runway gets too much tailwind or crosswind, crews ask for another one (the ATIS tab lists
-the wind on each runway).
+the wind on each runway). Two arrivals too close together for one runway show **SPACING**: slow the second one
+down or give it a **360** before final, and land it without a go-around for a bonus. Some departures have a **slot**:
+get them airborne inside the window (30 s before to 60 s after the slot time) for a bonus.
 
 The in-game tutorial (main menu, or **Replay tutorial** in the pause menu) walks through all of it.
 

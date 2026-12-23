@@ -124,8 +124,8 @@ pub const STEPS: &[Step] = &[
     },
     Step {
         title: "Arrivals",
-        body: "An arrival on final shows REQ LAND. Select it and press 'Clear to land'. If the runway is not clear, press 'Go around'. Never clear two aircraft onto the same runway.",
-        hint: "Clear to land  |  Go around",
+        body: "An arrival on final shows REQ LAND. Select it and press 'Clear to land'. If the runway is not clear, press 'Go around'. Two arrivals too close together for the same runway show SPACING: slow the second one with 'Reduce speed' (about 10 s) or, before final, give it a '360 for spacing' (about a minute). Land it without a go-around for a sequencing bonus. If the wind puts a runway outside a crew's limits, they ask for another one.",
+        hint: "Clear to land  |  Reduce speed  |  360  |  Go around",
         wait_computer_open: false,
         goal: Goal::ClearLanding,
     },
@@ -145,7 +145,7 @@ pub const STEPS: &[Step] = &[
     },
     Step {
         title: "Departures",
-        body: "A turned-around aircraft at the gate shows READY PUSH. Route it to the runway threshold the same way. At the runway it holds short: press 'Line up and wait', then 'Cleared for takeoff' once the runway is empty. After a Heavy departs, lighter aircraft on that runway must wait for its wake to settle: the takeoff button turns red and counts down. Use 'De-ice' in winter weather.",
+        body: "A turned-around aircraft at the gate shows READY PUSH. Route it to the runway threshold the same way. At the runway it holds short: press 'Line up and wait', then 'Cleared for takeoff' once the runway is empty. After a Heavy departs, lighter aircraft on that runway must wait for its wake to settle: the takeoff button turns red and counts down. Some departures have a slot (SLOT on the strip): get them airborne between 30 s before and 60 s after the slot time for a bonus; early costs reputation and a missed slot means a new one. Use 'De-ice' in winter weather.",
         hint: "Route taxi  |  Line up and wait  |  Cleared for takeoff",
         wait_computer_open: false,
         goal: Goal::Departure,

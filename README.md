@@ -16,8 +16,9 @@ Status: **alpha**. See `FEATURES.md` for what is shipped, what is still in progr
 cargo run --release --bin das_fluglotsen_desktop
 ```
 
-The game needs a GPU with Vulkan, DirectX 12 or Metal. If you have more than one graphics card you can choose one on
-the start screen or in the pause menu.
+The game needs a GPU with Vulkan, DirectX 12 or Metal. **Settings** (main menu or pause menu) has the graphics card,
+a Low / Medium / High quality preset and a render-scale slider: if the game runs slowly, try Medium or Low and a
+render scale of 75 %.
 
 ## Controls
 
@@ -44,7 +45,8 @@ is open), **A** clicks / uses, **B** goes back, **Y** opens the computer, **X** 
 menu entries 1-4. Linux builds have no gamepad input.
 
 During a shift, watch for **rush hour** (a wave of arrivals or departures: handle enough movements before the timer runs
-out for a bonus) and **minimum fuel** arrivals (shown as `MIN FUEL m:ss`: clear them to land first or they divert).
+out for a bonus) and **minimum fuel** arrivals (shown as `MIN FUEL m:ss`: clear them to land first or they divert). After a Heavy
+departs, lighter aircraft on that runway must wait for the **wake** to settle (the takeoff button counts down).
 
 The in-game tutorial (main menu, or **Replay tutorial** in the pause menu) walks through all of it.
 
@@ -58,7 +60,8 @@ Everything lives in one folder:
 | File | What |
 |---|---|
 | `save.dfl` | your career, autosaved every 10 seconds and on exit (a `DFL1:` save code you can also copy from the Save tab) |
-| `settings.cfg` | difficulty, UI scale, mouse sensitivity, invert Y, graphics card, audio volumes, mute, developer tools, vsync, performance overlay, key bindings |
+| `save.bak` | the previous autosave, loaded automatically if `save.dfl` is damaged |
+| `settings.cfg` | difficulty, UI scale, mouse sensitivity, invert Y, graphics card, audio volumes, mute, developer tools, graphics quality, render scale, vsync, fullscreen, performance overlay, key bindings |
 | `benchmark.txt` | the result of the last `--benchmark` run |
 | `crash.log` | written if the game crashes: please attach it to a bug report |
 

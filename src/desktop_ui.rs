@@ -28,6 +28,7 @@ pub enum LandingTab {
     Story,
     Freeform,
     Load,
+    Settings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,6 +88,13 @@ pub struct DesktopUiState {
     pub gpu_active: String,
     pub gpu_pref: String,
     pub gpu_restart: bool,
+    /// graphics preset chosen (0 Low, 1 Medium, 2 High) and the one the renderer was built with
+    pub gfx_quality: u8,
+    pub gfx_active: u8,
+    /// 3-D scene resolution as a fraction of the window (0.5..1, applied live)
+    pub render_scale: f32,
+    /// borderless fullscreen (remembered between launches)
+    pub fullscreen: bool,
     /// set while drawing: a modal card that needs the pointer is on screen (story ending)
     pub wants_cursor: bool,
     /// toast: (text, ok, expires at egui time)
@@ -141,6 +149,10 @@ impl Default for DesktopUiState {
             gpu_active: String::new(),
             gpu_pref: String::new(),
             gpu_restart: false,
+            gfx_quality: 2,
+            gfx_active: 2,
+            render_scale: 1.0,
+            fullscreen: false,
             wants_cursor: false,
             feedback: None,
             cmd_queue: Vec::new(),
@@ -568,12 +580,12 @@ fn draw_landing_window(
                     ui_state.confirm_new_game = false;
                 }
             }
+            if menu_item(ui, "Settings", "Graphics, audio, controls", ui_state.landing_tab == LandingTab::Settings).clicked() {
+                ui_state.landing_tab = LandingTab::Settings;
+                ui_state.confirm_new_game = false;
+            }
             if menu_item(ui, "Exit to Desktop", "Save and quit", false).clicked() {
                 ui_state.quit_requested = true;
-            }
-            if ui_state.gpu_list.len() >= 2 {
-                ui.add_space(18.0);
-                hud::gpu_picker(ui, ui_state);
             }
         });
 
@@ -615,6 +627,7 @@ fn draw_landing_window(
                         LandingTab::Story => "CAREER STORY",
                         LandingTab::Freeform => "FREE SHIFT",
                         LandingTab::Load => "LOAD GAME",
+                        LandingTab::Settings => "SETTINGS",
                     };
                     ui.label(RichText::new(tracked(heading)).color(AMBER).size(13.0).strong());
                     ui.add_space(8.0);
@@ -745,6 +758,13 @@ fn draw_landing_window(
                             if !ui_state.status_msg.is_empty() {
                                 ui.label(RichText::new(&ui_state.status_msg).color(GREEN));
                             }
+                        }
+                        LandingTab::Settings => {
+                            let h = (ctx.content_rect().height() - 220.0).clamp(300.0, 900.0);
+                            egui::ScrollArea::vertical().id_salt("menu_settings").max_height(h).auto_shrink([false, true]).show(ui, |ui| {
+                                ui.set_width(436.0);
+                                hud::settings_sections(ctx, ui, ui_state);
+                            });
                         }
                     }
                 });

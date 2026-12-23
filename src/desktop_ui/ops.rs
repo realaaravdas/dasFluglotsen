@@ -184,6 +184,23 @@ fn act(label: impl Into<String>, kind: Kind, act: Act, tip: &str) -> Action {
 }
 
 /// Context actions for one aircraft in its current phase (clear to land, taxi, cross, line up, take off, go around...).
+/// The takeoff button: shows the wake-turbulence wait behind a heavy that just departed the same runway.
+fn takeoff_action(sim: &Simulation, a: &Aircraft, rw: &str) -> Action {
+    let cmd = Act::Cmd(AtcCommand::ClearTakeoff { aircraft_id: a.id });
+    match sim.wake_wait(a) {
+        Some((s, leader)) => {
+            let s = s.ceil() as u32;
+            act(
+                format!("Takeoff {rw}  wake {}:{:02}", s / 60, s % 60),
+                Kind::Danger,
+                cmd,
+                &format!("Wake turbulence: {leader} just departed this runway. Wait, or the crew flies into its wake (an incident above Trainee; pilots refuse below Senior Controller)."),
+            )
+        }
+        None => act(format!("Cleared for takeoff {}", rw), Kind::Go, cmd, "Cleared for takeoff (runway must be clear)"),
+    }
+}
+
 pub fn actions_for(sim: &Simulation, a: &Aircraft) -> Vec<Action> {
     let ap = sim.current_airport();
     let rwy = &ap.runways[a.assigned_runway % ap.runways.len()];
@@ -231,12 +248,12 @@ pub fn actions_for(sim: &Simulation, a: &Aircraft) -> Vec<Action> {
                 v.push(act("Line up and wait", Kind::Ghost, Act::Cmd(AtcCommand::LineUpAndWait { aircraft_id: id }), "Enter the runway and hold position"));
             }
             if !a.cleared_for_takeoff {
-                v.push(act(format!("Cleared for takeoff {}", rw), Kind::Go, Act::Cmd(AtcCommand::ClearTakeoff { aircraft_id: id }), "Cleared for takeoff (runway must be clear)"));
+                v.push(takeoff_action(sim, a, rw));
             }
         }
         FlightPhase::LineUpAndWait => {
             if !a.cleared_for_takeoff {
-                v.push(act(format!("Cleared for takeoff {}", rw), Kind::Go, Act::Cmd(AtcCommand::ClearTakeoff { aircraft_id: id }), "Cleared for takeoff (runway must be clear)"));
+                v.push(takeoff_action(sim, a, rw));
             }
         }
         _ => {}

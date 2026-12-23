@@ -41,9 +41,9 @@ fn save_settings(sim: &Simulation, ui: &DesktopUiState, save: &PathBuf) {
     if let Some(parent) = p.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let _ = std::fs::write(
-        p,
-        format!(
+    let _ = write_atomic(
+        &p,
+        &(format!(
             "difficulty={:.3}\nui_scale={:.3}\nmouse_sens={:.3}\ninvert_y={}\ngpu={}\nvol_master={:.3}\nvol_voice={:.3}\nvol_ambience={:.3}\nmuted={}\ndev_mode={}\nvsync={}\nperf_overlay={}\n",
             sim.state.difficulty.level,
             ui.ui_scale,
@@ -57,8 +57,30 @@ fn save_settings(sim: &Simulation, ui: &DesktopUiState, save: &PathBuf) {
             if ui.dev_mode { 1 } else { 0 },
             if ui.perf.vsync { 1 } else { 0 },
             if ui.perf.overlay { 1 } else { 0 }
-        ) + &ui.keymap.to_cfg(),
+        ) + &format!(
+            "gfx_quality={}\nrender_scale={:.2}\nfullscreen={}\n",
+            ui.gfx_quality,
+            ui.render_scale,
+            if ui.fullscreen { 1 } else { 0 }
+        ) + &ui.keymap.to_cfg()),
+        false,
     );
+}
+
+/// Write `data` to `path` without ever leaving a half-written file: write `<path>.tmp`, flush it to disk, keep the
+/// previous file as `<path>.bak` when `backup` is set, then rename the new file into place.
+fn write_atomic(path: &PathBuf, data: &str, backup: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = path.with_extension("tmp");
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(data.as_bytes())?;
+        f.sync_all()?;
+    }
+    if backup && path.exists() {
+        let _ = std::fs::copy(path, path.with_extension("bak"));
+    }
+    std::fs::rename(&tmp, path)
 }
 
 fn load_settings(sim: &mut Simulation, ui: &mut DesktopUiState, save: &PathBuf) {
@@ -84,24 +106,32 @@ fn load_settings(sim: &mut Simulation, ui: &mut DesktopUiState, save: &PathBuf) 
                 ("dev_mode", Ok(v)) => ui.dev_mode = v > 0.5,
                 ("vsync", Ok(v)) => ui.perf.vsync = v > 0.5,
                 ("perf_overlay", Ok(v)) => ui.perf.overlay = v > 0.5,
+                ("gfx_quality", Ok(v)) => ui.gfx_quality = (v.round() as i32).clamp(0, 2) as u8,
+                ("render_scale", Ok(v)) => ui.render_scale = v.clamp(0.5, 1.0),
+                ("fullscreen", Ok(v)) => ui.fullscreen = v > 0.5,
                 _ => {}
             }
         }
     }
 }
 
-fn save_to_disk(sim: &Simulation, path: &PathBuf) -> Result<String, String> {
+pub(crate) fn save_to_disk(sim: &Simulation, path: &PathBuf) -> Result<String, String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("Failed creating save dir: {e}"))?;
     }
     let code = sim.state.export_save_code();
-    std::fs::write(path, code).map_err(|e| format!("Failed writing save file: {e}"))?;
+    write_atomic(path, &code, true).map_err(|e| format!("Failed writing save file: {e}"))?;
     Ok(path.display().to_string())
 }
 
-fn load_from_disk(sim: &mut Simulation, path: &PathBuf) -> Result<(), String> {
+pub(crate) fn load_from_disk(sim: &mut Simulation, path: &PathBuf) -> Result<(), String> {
     let raw = std::fs::read_to_string(path).map_err(|e| format!("No local save found ({e})"))?;
-    sim.state.import_save_code(raw.trim())?;
+    if let Err(e) = sim.state.import_save_code(raw.trim()) {
+        // a damaged save: fall back to the copy kept from the autosave before it
+        let bak = std::fs::read_to_string(path.with_extension("bak")).map_err(|_| e.clone())?;
+        sim.state.import_save_code(bak.trim()).map_err(|_| e)?;
+        eprintln!("save.dfl was damaged; loaded save.bak instead");
+    }
     sim.rebuild_for_current_airport();
     Ok(())
 }
@@ -149,6 +179,8 @@ struct DesktopApp {
     pad_cursor: Option<egui::Pos2>,
     /// A was pressed: click at this point in the next egui pass
     pad_click: Option<egui::Pos2>,
+    /// fullscreen state last applied to the window (the setting is applied once per change)
+    fs_applied: Option<bool>,
     shoot_frames: Option<u32>,
     save_path: PathBuf,
     window: Option<Arc<Window>>,
@@ -261,7 +293,7 @@ impl DesktopApp {
         }
         if let Ok(t) = std::env::var("DFL_MENUTAB") {
             use das_fluglotsen::desktop_ui::LandingTab;
-            ui_state.landing_tab = match t.as_str() { "free" => LandingTab::Freeform, "load" => LandingTab::Load, _ => LandingTab::Story };
+            ui_state.landing_tab = match t.as_str() { "free" => LandingTab::Freeform, "load" => LandingTab::Load, "settings" => LandingTab::Settings, _ => LandingTab::Story };
         }
         // DFL_CCTV=<camera index> starts with the security-camera viewer open on that channel
         if let Some(i) = std::env::var("DFL_CCTV").ok().and_then(|v| v.parse::<usize>().ok()) {
@@ -295,6 +327,7 @@ impl DesktopApp {
             pad_held: (false, false, false),
             pad_cursor: None,
             pad_click: None,
+            fs_applied: None,
             shoot_frames: std::env::args().position(|a| a == "--shoot").and_then(|i| std::env::args().nth(i + 1)).and_then(|v| v.parse().ok()),
             save_path,
             window: None,
@@ -426,7 +459,7 @@ impl DesktopApp {
     }
 
     /// One input command from the keyboard or the gamepad.
-    fn command(&mut self, cmd: Cmd, window: &Window) {
+    fn command(&mut self, cmd: Cmd, _window: &Window) {
             use das_fluglotsen::desktop_ui::keymap::Action as A;
             let (code, act, digit) = match cmd {
                 Cmd::Escape => (Some(KeyCode::Escape), None, None),
@@ -490,10 +523,7 @@ impl DesktopApp {
                         }
                     }
                     Some(A::PerfOverlay) => self.ui_state.perf.overlay = !self.ui_state.perf.overlay,
-                    Some(A::Fullscreen) => {
-                        let fs = if window.fullscreen().is_some() { None } else { Some(Fullscreen::Borderless(None)) };
-                        window.set_fullscreen(fs);
-                    }
+                    Some(A::Fullscreen) => self.ui_state.fullscreen = !self.ui_state.fullscreen,
                     _ => {}
                 }
             }
@@ -760,12 +790,14 @@ impl DesktopApp {
             self.sim.state.push_caption("Graphics", "GPU", das_fluglotsen::state::captions::CaptionCategory::System, "Could not restart automatically - the new graphics card is used next time you start the game", 5.0);
         }
         if toggle_fs {
-            let fs = if window.fullscreen().is_some() {
-                None
-            } else {
-                Some(Fullscreen::Borderless(None))
-            };
-            window.set_fullscreen(fs);
+            self.ui_state.fullscreen = !self.ui_state.fullscreen;
+        }
+        // the setting drives the window (pause menu checkbox, F11, saved between launches); smoke tests stay windowed
+        if !self.smoke_test && self.fs_applied != Some(self.ui_state.fullscreen) {
+            self.fs_applied = Some(self.ui_state.fullscreen);
+            if self.ui_state.fullscreen != window.fullscreen().is_some() {
+                window.set_fullscreen(if self.ui_state.fullscreen { Some(Fullscreen::Borderless(None)) } else { None });
+            }
         }
 
         if self.look_grabbed {
@@ -852,13 +884,15 @@ impl DesktopApp {
             renderer.render_with_overlay(&self.sim, elapsed, overlay);
         }
         self.ui_state.perf.render_ms = smooth(self.ui_state.perf.render_ms, t_render.elapsed().as_secs_f32() * 1000.0);
-        self.ui_state.perf.size = renderer.surface_size();
+        self.ui_state.perf.size = renderer.scene_size();
+        renderer.set_render_scale(self.ui_state.render_scale);
         if self.bench.is_none() && renderer.vsync() != self.ui_state.perf.vsync {
             renderer.set_vsync(self.ui_state.perf.vsync);
         }
         if self.bench.as_ref().map(|b| b.done()).unwrap_or(false) {
             let b = self.bench.take().unwrap();
-            let report = bench_report(&b, &self.sim.backend_name, renderer.surface_size(), self.sim.aircraft.len());
+            let q = das_fluglotsen::render::QualityProfile::PRESET_NAMES[self.ui_state.gfx_active.min(2) as usize];
+            let report = bench_report(&b, &self.sim.backend_name, renderer.surface_size(), renderer.scene_size(), q, self.sim.aircraft.len());
             let path = desktop_save_path().with_file_name("benchmark.txt");
             if let Some(parent) = path.parent() {
                 let _ = std::fs::create_dir_all(parent);
@@ -1070,9 +1104,17 @@ impl ApplicationHandler for DesktopApp {
 
         // DFL_GPU=<name> overrides the saved choice (testing); a saved card that has gone away falls back to automatic
         let gpu_pref = std::env::var("DFL_GPU").ok().unwrap_or_else(|| self.ui_state.gpu_pref.clone());
+        // DFL_QUALITY=0|1|2 overrides the saved preset (testing)
+        if let Some(q) = std::env::var("DFL_QUALITY").ok().and_then(|v| v.parse::<u8>().ok()) {
+            self.ui_state.gfx_quality = q.min(2);
+        }
+        self.ui_state.gfx_active = self.ui_state.gfx_quality;
+        if let Some(s) = std::env::var("DFL_RSCALE").ok().and_then(|v| v.parse::<f32>().ok()) {
+            self.ui_state.render_scale = s.clamp(0.5, 1.0);
+        }
         let renderer = pollster::block_on(Renderer::new_native(
             window.clone(),
-            QualityProfile::desktop_ultra(),
+            QualityProfile::preset(self.ui_state.gfx_active),
             Some(gpu_pref.as_str()),
         ))
         .expect("Failed initializing native GPU renderer");
@@ -1247,13 +1289,15 @@ impl ApplicationHandler for DesktopApp {
     }
 }
 
-fn bench_report(b: &Bench, gpu: &str, size: (u32, u32), aircraft: usize) -> String {
+fn bench_report(b: &Bench, gpu: &str, size: (u32, u32), scene: (u32, u32), quality: &str, aircraft: usize) -> String {
     let s = das_fluglotsen::desktop_ui::perf::FrameStats::of(b.samples.iter().copied());
     format!(
-        "dasFluglotsen {} benchmark\nGPU: {gpu}\nresolution: {}x{}  vsync off\nscene: KSFO cab 17:15, {aircraft} aircraft, 360-degree pan over {:.0} s\nframes: {}\naverage: {:.1} fps ({:.2} ms)\n1% low: {:.1} fps\nframe time p50 {:.2} ms  p95 {:.2} ms  p99 {:.2} ms  max {:.2} ms\n",
+        "dasFluglotsen {} benchmark\nGPU: {gpu}\nresolution: {}x{} (3-D view {}x{})  quality {quality}  vsync off\nscene: KSFO cab 17:15, {aircraft} aircraft, 360-degree pan over {:.0} s\nframes: {}\naverage: {:.1} fps ({:.2} ms)\n1% low: {:.1} fps\nframe time p50 {:.2} ms  p95 {:.2} ms  p99 {:.2} ms  max {:.2} ms\n",
         env!("CARGO_PKG_VERSION"),
         size.0,
         size.1,
+        scene.0,
+        scene.1,
         b.secs,
         s.frames,
         s.avg_fps(),
@@ -1321,4 +1365,31 @@ pub fn run() {
 fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     desktop_app::run();
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod save_file_tests {
+    use super::desktop_app::*;
+    use das_fluglotsen::sim::Simulation;
+
+    #[test]
+    fn atomic_writes_keep_a_backup_and_a_damaged_save_falls_back_to_it() {
+        let dir = std::env::temp_dir().join(format!("dfl_save_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("save.dfl");
+        let mut sim = Simulation::new();
+        sim.state.profile.xp = 1234;
+        save_to_disk(&sim, &path).unwrap();
+        sim.state.profile.xp = 5678;
+        save_to_disk(&sim, &path).unwrap();
+        assert!(path.with_extension("bak").exists(), "previous save kept");
+        assert!(!path.with_extension("tmp").exists(), "no temp file left behind");
+        // damage the save: the backup (xp 1234) is loaded instead
+        std::fs::write(&path, "DFL1:garbage").unwrap();
+        let mut fresh = Simulation::new();
+        load_from_disk(&mut fresh, &path).unwrap();
+        assert_eq!(fresh.state.profile.xp, 1234);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

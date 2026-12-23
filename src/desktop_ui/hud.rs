@@ -567,6 +567,62 @@ fn controls_panel(ui: &mut egui::Ui, st: &mut DesktopUiState) {
 }
 
 
+/// Interface, graphics, audio and controls: shared by the pause menu and the main menu's Settings item.
+pub fn settings_sections(ctx: &egui::Context, ui: &mut egui::Ui, st: &mut DesktopUiState) {
+    section_label(ui, "Interface");
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("UI scale").color(TEXT_DIM));
+        let mut auto = st.ui_scale <= 0.01;
+        if ui.checkbox(&mut auto, "Auto").changed() {
+            st.ui_scale = if auto { 0.0 } else { ctx.zoom_factor().max(1.0) };
+        }
+        if !auto {
+            ui.add(egui::Slider::new(&mut st.ui_scale, 0.75..=2.5).fixed_decimals(2));
+        } else {
+            muted(ui, "scales for 1080p / 4K");
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Mouse sensitivity").color(TEXT_DIM));
+        ui.add(egui::Slider::new(&mut st.mouse_sens, 0.2..=3.0).fixed_decimals(2));
+        ui.checkbox(&mut st.invert_y, "Invert Y");
+    });
+    rule(ui);
+    section_label(ui, "Graphics");
+    ui.add_space(4.0);
+    if !st.gpu_list.is_empty() {
+        gpu_picker(ui, st);
+    }
+    graphics_settings(ui, st);
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut st.perf.vsync, "VSync");
+        ui.checkbox(&mut st.fullscreen, "Fullscreen  [F11]");
+        ui.checkbox(&mut st.perf.overlay, "Performance overlay  [F3]");
+    });
+    rule(ui);
+    section_label(ui, "Audio");
+    ui.add_space(4.0);
+    egui::Grid::new("audio_grid").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+        for (label, v) in [
+            ("Master", &mut st.audio.master),
+            ("Radio and voices", &mut st.audio.voice),
+            ("Ambience and effects", &mut st.audio.ambience),
+        ] {
+            ui.label(RichText::new(label).color(TEXT_DIM));
+            let mut pct = (*v * 100.0).round();
+            if ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).suffix(" %").fixed_decimals(0)).changed() {
+                *v = pct / 100.0;
+            }
+            ui.end_row();
+        }
+    });
+    ui.checkbox(&mut st.audio.muted, "Mute all audio  [M]");
+    rule(ui);
+    controls_panel(ui, st);
+    rule(ui);
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn pause_panel(
     ctx: &egui::Context,
@@ -574,7 +630,7 @@ pub fn pause_panel(
     st: &mut DesktopUiState,
     snap: &UiSnapshot,
     save_disk_fn: &mut dyn FnMut(&Simulation) -> Result<String, String>,
-    toggle_fullscreen_req: &mut bool,
+    _toggle_fullscreen_req: &mut bool,
 ) {
     let screen = ctx.content_rect();
     // dim the world
@@ -600,62 +656,13 @@ pub fn pause_panel(
             ui.add_space(8.0);
             muted(ui, "Applies immediately. Raising it adds traffic and removes automatic taxi, runway crossing and hold-short handling.");
             rule(ui);
-            section_label(ui, "Interface");
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("UI scale").color(TEXT_DIM));
-                let mut auto = st.ui_scale <= 0.01;
-                if ui.checkbox(&mut auto, "Auto").changed() {
-                    st.ui_scale = if auto { 0.0 } else { ctx.zoom_factor().max(1.0) };
-                }
-                if !auto {
-                    ui.add(egui::Slider::new(&mut st.ui_scale, 0.75..=2.5).fixed_decimals(2));
-                } else {
-                    muted(ui, "scales for 1080p / 4K");
-                }
-            });
-            if !st.gpu_list.is_empty() {
-                gpu_picker(ui, st);
-            }
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut st.perf.vsync, "VSync");
-                ui.checkbox(&mut st.perf.overlay, "Performance overlay  [F3]");
-            });
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Mouse sensitivity").color(TEXT_DIM));
-                ui.add(egui::Slider::new(&mut st.mouse_sens, 0.2..=3.0).fixed_decimals(2));
-                ui.checkbox(&mut st.invert_y, "Invert Y");
-            });
-            rule(ui);
-            section_label(ui, "Audio");
-            ui.add_space(4.0);
-            egui::Grid::new("audio_grid").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
-                for (label, v) in [
-                    ("Master", &mut st.audio.master),
-                    ("Radio and voices", &mut st.audio.voice),
-                    ("Ambience and effects", &mut st.audio.ambience),
-                ] {
-                    ui.label(RichText::new(label).color(TEXT_DIM));
-                    let mut pct = (*v * 100.0).round();
-                    if ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).suffix(" %").fixed_decimals(0)).changed() {
-                        *v = pct / 100.0;
-                    }
-                    ui.end_row();
-                }
-            });
-            ui.checkbox(&mut st.audio.muted, "Mute all audio  [M]");
-            rule(ui);
-            controls_panel(ui, st);
-            rule(ui);
+            settings_sections(ctx, ui, st);
             section_label(ui, "Gameplay");
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let sw = snap.swearing_enabled;
                 if btn(ui, if sw { "Pilot language: spicy" } else { "Pilot language: clean" }, Kind::Ghost).clicked() {
                     sim.toggle_swearing();
-                }
-                if btn(ui, "Fullscreen  [F11]", Kind::Ghost).clicked() {
-                    *toggle_fullscreen_req = true;
                 }
             });
             ui.checkbox(&mut st.dev_mode, "Developer tools (time, weather and emergency controls in the ATIS tab)");
@@ -702,6 +709,41 @@ fn _p(_: Pos2) {}
 
 /// Graphics-card choice (pause menu, and the start screen when the machine has two or more). The renderer is built
 /// once per process, so a different card takes effect after a quick restart that the window loop performs.
+/// Quality preset (applied by restarting, like a card change) and the live render-scale slider.
+pub fn graphics_settings(ui: &mut egui::Ui, st: &mut DesktopUiState) {
+    use crate::render::QualityProfile;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Quality").color(TEXT_DIM));
+        for (i, name) in QualityProfile::PRESET_NAMES.iter().enumerate() {
+            let on = st.gfx_quality == i as u8;
+            let b = egui::Button::new(RichText::new(*name).size(12.0).color(if on { INK } else { TEXT }))
+                .fill(if on { AMBER } else { rgba(TEXT_MUTE, 30) })
+                .min_size(vec2(70.0, 22.0));
+            if ui.add(b).clicked() {
+                st.gfx_quality = i as u8;
+            }
+        }
+    });
+    let q = QualityProfile::preset(st.gfx_quality);
+    muted(ui, &format!("Shadows {} px, {}x MSAA, {}x anisotropic filtering{}", q.shadow_res, q.msaa_samples, q.anisotropy, if q.post_lite { ", light post-processing" } else { "" }));
+    if st.gfx_quality != st.gfx_active {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("Running on {}", QualityProfile::PRESET_NAMES[st.gfx_active.min(2) as usize])).size(11.0).color(AMBER_SOFT));
+            if btn(ui, "Restart to apply", Kind::Primary).clicked() {
+                st.gpu_restart = true;
+            }
+        });
+    }
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Render scale").color(TEXT_DIM));
+        let mut pct = (st.render_scale * 100.0).round();
+        if ui.add(egui::Slider::new(&mut pct, 50.0..=100.0).step_by(5.0).fixed_decimals(0).suffix(" %")).changed() {
+            st.render_scale = pct / 100.0;
+        }
+    });
+    muted(ui, "Lower render scale draws the 3-D view at fewer pixels and upscales it; menus stay sharp.");
+}
+
 pub fn gpu_picker(ui: &mut egui::Ui, st: &mut DesktopUiState) {
     ui.horizontal(|ui| {
         ui.label(RichText::new("Graphics card").color(TEXT_DIM));

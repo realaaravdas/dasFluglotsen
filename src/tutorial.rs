@@ -71,7 +71,7 @@ pub const STEPS: &[Step] = &[
     },
     Step {
         title: "Departures",
-        body: "A turned-around aircraft at the gate shows READY PUSH. Route it to the runway threshold the same way. At the runway it holds short: press 'Line up and wait', then 'Cleared for takeoff' once the runway is empty. Use 'De-ice' in winter weather.",
+        body: "A turned-around aircraft at the gate shows READY PUSH. Route it to the runway threshold the same way. At the runway it holds short: press 'Line up and wait', then 'Cleared for takeoff' once the runway is empty. After a Heavy departs, lighter aircraft on that runway must wait for its wake to settle: the takeoff button turns red and counts down. Use 'De-ice' in winter weather.",
         hint: "Route taxi  |  Line up and wait  |  Cleared for takeoff",
         wait_computer_open: false,
     },

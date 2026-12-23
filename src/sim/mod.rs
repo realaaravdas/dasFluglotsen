@@ -189,6 +189,21 @@ pub struct ArffJob {
 pub const LOW_FUEL_MIN_S: f32 = 95.0;
 pub const LOW_FUEL_MAX_S: f32 = 125.0;
 
+/// Wake-turbulence departure gap behind a heavy / super on the same runway, seconds (scaled by difficulty).
+pub const WAKE_HEAVY_S: f32 = 60.0;
+pub const WAKE_SUPER_S: f32 = 90.0;
+
+/// A heavy (or super) has just lifted off: lighter traffic departing the same runway must wait for the wake to decay.
+#[derive(Debug, Clone)]
+pub struct WakeGap {
+    pub runway: usize,
+    pub left_s: f32,
+    pub total_s: f32,
+    pub leader: String,
+    /// left by an A380: everything except another super must wait
+    pub super_: bool,
+}
+
 pub struct Simulation {
     pub crash_sites: Vec<CrashSite>,
     pub arff: Option<ArffJob>,
@@ -200,6 +215,8 @@ pub struct Simulation {
     pub active_disaster: Option<ActiveDisaster>,
     pub next_ac_id: u32,
     pub incursion_cd: f32,
+    /// wake-turbulence gaps on the runways (departures)
+    pub wake: Vec<WakeGap>,
     pub drone_cd: f32,
     pub taxinet: taxinet::TaxiNet,
     pub relief: colleague::ReliefState,
@@ -225,6 +242,7 @@ impl Simulation {
             active_disaster: None,
             next_ac_id: 1,
             incursion_cd: 0.0,
+            wake: Vec::new(),
             drone_cd: 0.0,
             taxinet: taxinet::TaxiNet::default(),
             relief: colleague::ReliefState::default(),
@@ -365,6 +383,22 @@ impl Simulation {
             self.aircraft.push(ac);
         }
         self.spawn_timer_s = 6.0;
+        self.wake.clear();
+    }
+
+    /// Seconds (and the leader's callsign) this aircraft still has to wait before departing behind a heavy / super's
+    /// wake on its runway; None when it is free to go or not affected (a heavy behind a heavy is fine).
+    pub fn wake_wait(&self, a: &Aircraft) -> Option<(f32, String)> {
+        let ty = a.aircraft_type;
+        self.wake
+            .iter()
+            .filter(|g| g.runway == a.assigned_runway && g.left_s > 0.0 && g.leader != a.radio_callsign)
+            .filter(|g| if g.super_ { !ty.is_super() } else { !ty.is_heavy() })
+            .map(|g| (g.left_s, g.leader.clone()))
+            .fold(None, |acc: Option<(f32, String)>, g| match acc {
+                Some(a) if a.0 >= g.0 => Some(a),
+                _ => Some(g),
+            })
     }
 
     /// Wipe the career (profile, story progress, log, stats) and begin chapter 1 with the entry cinematic.
@@ -1031,6 +1065,14 @@ impl Simulation {
                 Ok(format!("{} cleared to land {}", cs, rw_name))
             }
             AtcCommand::ClearTakeoff { aircraft_id } => {
+                // below Senior Controller the crew protects you and refuses to roll into fresh wake
+                if self.state.difficulty.level < 0.45 {
+                    if let Some(a) = self.aircraft.iter().find(|a| a.id == aircraft_id) {
+                        if let Some((s, leader)) = self.wake_wait(a) {
+                            return Err(format!("{}: unable — wake turbulence behind {leader}, we need another {:.0} seconds", a.radio_callsign, s.ceil()));
+                        }
+                    }
+                }
                 let ac = self
                     .aircraft
                     .iter_mut()
@@ -1689,6 +1731,12 @@ impl Simulation {
         // minimum-fuel arrivals that touched down (priority bonus) / ran dry and diverted (incident)
         let mut fuel_saves: Vec<String> = Vec::new();
         let mut fuel_diverts = 0u32;
+        // departures that lifted off this step (wake turbulence bookkeeping after the loop)
+        let mut liftoffs: Vec<u32> = Vec::new();
+        for g in self.wake.iter_mut() {
+            g.left_s -= dt;
+        }
+        self.wake.retain(|g| g.left_s > 0.0);
         let player_hazards = self.player.hazards.clone();
         let mut player_hits: Vec<player::Hit> = Vec::new();
         let net = &self.taxinet;
@@ -2177,6 +2225,7 @@ impl Simulation {
                         ac.phase = FlightPhase::Climbout;
                         ac.gear_down = false;
                         ac.pitch_deg = 13.0;
+                        liftoffs.push(ac.id);
                         completed_movements.push((false, ac.radio_callsign.clone(), ac.emergency));
                     }
                 }
@@ -2282,6 +2331,30 @@ impl Simulation {
             self.state.stats.delays_s += delay_acc;
             self.state.stats.go_arounds += new_go_arounds;
             self.state.stats.incidents += fuel_diverts;
+            for id in liftoffs {
+                let Some(a) = self.aircraft.iter().find(|a| a.id == id) else { continue };
+                let (cs, ty, rwy) = (a.radio_callsign.clone(), a.aircraft_type, a.assigned_runway);
+                if let Some((s, leader)) = self.wake_wait(a) {
+                    // rolled into the wake: a nasty roll upset just after lift-off
+                    let serious = self.state.difficulty.level >= 0.2;
+                    if serious {
+                        self.state.stats.incidents += 1;
+                    }
+                    self.state.lose_reputation(if serious { 3.0 } else { 1.0 });
+                    self.state.log_event(
+                        if serious { LogKind::Incident } else { LogKind::Warning },
+                        &cs,
+                        format!("Wake turbulence encounter: departed {:.0} s too soon behind {leader}", s.ceil()),
+                    );
+                    self.state.push_paced_caption(&cs, "WAKE", CaptionCategory::Radio, format!("Tower, {cs}, we hit heavy wake right after rotation — that was rough. Give us more spacing behind the heavies."), 5.5, true, false);
+                }
+                if ty.is_heavy() || ty.is_super() {
+                    let k = 0.6 + 0.6 * self.state.difficulty.level;
+                    let total = if ty.is_super() { WAKE_SUPER_S } else { WAKE_HEAVY_S } * k;
+                    self.wake.retain(|g| g.runway != rwy);
+                    self.wake.push(WakeGap { runway: rwy, left_s: total, total_s: total, leader: cs, super_: ty.is_super() });
+                }
+            }
             for cs in fuel_saves {
                 self.state.game_priority_landing(&cs);
             }
@@ -3334,6 +3407,56 @@ mod difficulty_and_disaster_tests {
         ac.fuel_s = Some(fuel);
         sim.aircraft.push(ac);
         4242
+    }
+
+    fn departure(sim: &mut Simulation, id: u32, ty: crate::data::airlines::AircraftType, rolling: bool) {
+        let ap = sim.current_airport();
+        let gate = crate::data::airports::usable_gates(ap, &[])[0].clone();
+        let mut ac = spawn_aircraft(&mut sim.rng, id, ap, false, 0, gate);
+        ac.aircraft_type = ty;
+        ac.radio_callsign = format!("TEST {id}");
+        ac.assigned_runway = 0;
+        ac.cleared_for_takeoff = rolling;
+        ac.phase = if rolling { FlightPhase::TakeoffRoll } else { FlightPhase::HoldShort };
+        ac.speed_kts = if rolling { 144.0 } else { 0.0 };
+        sim.aircraft.push(ac);
+    }
+
+    #[test]
+    fn departing_behind_a_heavy_needs_wake_separation() {
+        use crate::data::airlines::AircraftType;
+        let mut sim = quiet_ksfo();
+        sim.state.difficulty.level = 0.3;
+        departure(&mut sim, 1, AircraftType::B777, true);
+        departure(&mut sim, 2, AircraftType::A320, false);
+        departure(&mut sim, 3, AircraftType::B787, false);
+        for _ in 0..5 {
+            sim.tick(0.1);
+        }
+        assert_eq!(sim.wake.len(), 1, "the heavy left a wake on runway 0");
+        let medium = sim.aircraft.iter().find(|a| a.id == 2).unwrap();
+        assert!(sim.wake_wait(medium).is_some(), "a medium has to wait");
+        let heavy = sim.aircraft.iter().find(|a| a.id == 3).unwrap();
+        assert!(sim.wake_wait(heavy).is_none(), "a heavy behind a heavy is fine");
+        // the crew refuses below Senior Controller
+        assert!(sim.issue_command(AtcCommand::ClearTakeoff { aircraft_id: 2 }).is_err());
+        // above it the clearance is accepted and rolling into the wake is an incident
+        sim.state.difficulty.level = 0.6;
+        assert!(sim.issue_command(AtcCommand::ClearTakeoff { aircraft_id: 2 }).is_ok());
+        let inc = sim.state.stats.incidents;
+        if let Some(a) = sim.aircraft.iter_mut().find(|a| a.id == 2) {
+            a.phase = FlightPhase::TakeoffRoll;
+            a.speed_kts = 144.0;
+        }
+        for _ in 0..5 {
+            sim.tick(0.1);
+        }
+        assert_eq!(sim.state.stats.incidents, inc + 1, "wake encounter");
+        // the gap runs out
+        for _ in 0..1200 {
+            sim.tick(0.1);
+        }
+        assert!(sim.wake.is_empty());
     }
 
     #[test]

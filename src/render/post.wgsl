@@ -33,7 +33,7 @@ struct PostParams {
     high_tint: vec4<f32>,    // rgb, w = amount
     screen: vec4<f32>,       // w, h, 1/w, 1/h
     cctv: vec4<f32>,         // x = security-camera filter on, y = signal (0 = static), z = camera seed, w = indoor (1) / outdoor (0)
-    cctv2: vec4<f32>,        // x = glitch rate scale, y = rain on lens, z/w spare
+    cctv2: vec4<f32>,        // x = glitch rate scale, y = rain on lens, z = concourse polish, w = render scale (0 = 1)
 };
 @group(0) @binding(3) var<uniform> pp: PostParams;
 @group(0) @binding(4) var t_depth: texture_depth_2d;
@@ -775,12 +775,29 @@ fn ldr_at(p: vec2<i32>, o: vec2<i32>, dims: vec2<i32>) -> vec3<f32> {
     return textureLoad(t0, clamp(p + o, vec2<i32>(0), dims - vec2<i32>(1)), 0).rgb;
 }
 
+// window pixel -> scene pixel when the scene renders below window resolution (render scale)
+fn rscale() -> f32 {
+    return select(1.0, pp.cctv2.w, pp.cctv2.w > 0.01 && pp.cctv2.w < 0.999);
+}
+
+// bilinear fetch at a fractional scene-pixel position q (pixel centres at +0.5), offset by o texels
+fn ldr_bi(q: vec2<f32>, o: vec2<i32>, dims: vec2<i32>) -> vec3<f32> {
+    let b = q - vec2<f32>(0.5);
+    let i = vec2<i32>(floor(b));
+    let f = b - floor(b);
+    let c00 = ldr_at(i, o, dims);
+    let c10 = ldr_at(i, o + vec2<i32>(1, 0), dims);
+    let c01 = ldr_at(i, o + vec2<i32>(0, 1), dims);
+    let c11 = ldr_at(i, o + vec2<i32>(1, 1), dims);
+    return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // security-camera look (found-footage CCTV): barrel lens, green-teal mono grade, scanlines, line jitter, noise bars,
 // RGB split, occasional signal glitch, vignette and night-vision grain.  Text overlays are drawn by the UI.
 // ---------------------------------------------------------------------------------------------------------------
 fn cctv_final(in: PostOut) -> vec4<f32> {
-    let pix = in.clip_pos.xy;
+    let pix = in.clip_pos.xy * rscale();
     let dims = pp.screen.xy;
     var uv = pix * pp.screen.zw;
     let t = pp.misc.x;
@@ -877,17 +894,41 @@ fn fs_final(in: PostOut) -> @location(0) vec4<f32> {
     if (pp.cctv.x > 0.5) {
         return cctv_final(in);
     }
-    let p = vec2<i32>(in.clip_pos.xy);
+    let rs = rscale();
+    let q = in.clip_pos.xy * rs;
+    let p = vec2<i32>(q);
     let dims = vec2<i32>(textureDimensions(t0));
-    let e = ldr_at(p, vec2<i32>(0, 0), dims);
-    let b = ldr_at(p, vec2<i32>(0, -1), dims);
-    let d = ldr_at(p, vec2<i32>(-1, 0), dims);
-    let f = ldr_at(p, vec2<i32>(1, 0), dims);
-    let h = ldr_at(p, vec2<i32>(0, 1), dims);
-    let a = ldr_at(p, vec2<i32>(-1, -1), dims);
-    let c = ldr_at(p, vec2<i32>(1, -1), dims);
-    let g = ldr_at(p, vec2<i32>(-1, 1), dims);
-    let i = ldr_at(p, vec2<i32>(1, 1), dims);
+    var e: vec3<f32>;
+    var b: vec3<f32>;
+    var d: vec3<f32>;
+    var f: vec3<f32>;
+    var h: vec3<f32>;
+    var a: vec3<f32>;
+    var c: vec3<f32>;
+    var g: vec3<f32>;
+    var i: vec3<f32>;
+    if (rs < 0.999) {
+        // upscaling: bilinear taps on the scene grid, then the same contrast-adaptive sharpening
+        e = ldr_bi(q, vec2<i32>(0, 0), dims);
+        b = ldr_bi(q, vec2<i32>(0, -1), dims);
+        d = ldr_bi(q, vec2<i32>(-1, 0), dims);
+        f = ldr_bi(q, vec2<i32>(1, 0), dims);
+        h = ldr_bi(q, vec2<i32>(0, 1), dims);
+        a = ldr_bi(q, vec2<i32>(-1, -1), dims);
+        c = ldr_bi(q, vec2<i32>(1, -1), dims);
+        g = ldr_bi(q, vec2<i32>(-1, 1), dims);
+        i = ldr_bi(q, vec2<i32>(1, 1), dims);
+    } else {
+        e = ldr_at(p, vec2<i32>(0, 0), dims);
+        b = ldr_at(p, vec2<i32>(0, -1), dims);
+        d = ldr_at(p, vec2<i32>(-1, 0), dims);
+        f = ldr_at(p, vec2<i32>(1, 0), dims);
+        h = ldr_at(p, vec2<i32>(0, 1), dims);
+        a = ldr_at(p, vec2<i32>(-1, -1), dims);
+        c = ldr_at(p, vec2<i32>(1, -1), dims);
+        g = ldr_at(p, vec2<i32>(-1, 1), dims);
+        i = ldr_at(p, vec2<i32>(1, 1), dims);
+    }
     let mn1 = min(min(min(d, e), min(f, b)), h);
     let mn2 = min(min(min(mn1, a), min(c, g)), i);
     let mx1 = max(max(max(d, e), max(f, b)), h);

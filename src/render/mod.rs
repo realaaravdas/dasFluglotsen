@@ -30,6 +30,8 @@ mod gpu {
         pub msaa_samples: u32,
         pub anisotropy: u16,
         pub downlevel_limits: bool,
+        /// cheaper post-processing: half-rate SSAO/GI and no motion blur (the Low preset)
+        pub post_lite: bool,
     }
 
     impl QualityProfile {
@@ -40,6 +42,7 @@ mod gpu {
                 msaa_samples: 1,
                 anisotropy: 1,
                 downlevel_limits: true,
+                post_lite: true,
             }
         }
 
@@ -50,8 +53,31 @@ mod gpu {
                 msaa_samples: 4,
                 anisotropy: 16,
                 downlevel_limits: false,
+                post_lite: false,
             }
         }
+
+        /// Player-facing presets: 0 Low, 1 Medium, 2 High (= `desktop_ultra`).
+        pub fn preset(level: u8) -> Self {
+            let mut q = Self::desktop_ultra();
+            match level {
+                0 => {
+                    q.shadow_res = 1024;
+                    q.msaa_samples = 1;
+                    q.anisotropy = 4;
+                    q.post_lite = true;
+                }
+                1 => {
+                    q.shadow_res = 2048;
+                    q.msaa_samples = 1;
+                    q.anisotropy = 8;
+                }
+                _ => {}
+            }
+            q
+        }
+
+        pub const PRESET_NAMES: [&'static str; 3] = ["Low", "Medium", "High"];
     }
 
     #[repr(C)]
@@ -299,6 +325,8 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
         post_sampler: wgpu::Sampler,
         post_params_buf: wgpu::Buffer,
         post_targets: PostTargets,
+        /// 3-D scene resolution as a fraction of the window (0.5..1); the final pass upscales, the UI stays native
+        render_scale: f32,
         post_pipes: PostPipelines,
         exp_idx: usize,
         last_time_s: f32,
@@ -1211,6 +1239,7 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                 post_sampler,
                 post_params_buf,
                 post_targets,
+                render_scale: 1.0,
                 post_pipes,
                 exp_idx: 0,
                 last_time_s: -1.0,
@@ -1360,15 +1389,29 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
             (self.config.width, self.config.height)
         }
 
-        pub fn resize(&mut self, width: u32, height: u32) {
-            let w = width.max(1);
-            let h = height.max(1);
-            if self.config.width == w && self.config.height == h {
+        /// Size of the 3-D scene targets (window size times the render scale).
+        pub fn scene_size(&self) -> (u32, u32) {
+            let s = self.render_scale;
+            (((self.config.width as f32 * s).round() as u32).max(1), ((self.config.height as f32 * s).round() as u32).max(1))
+        }
+
+        pub fn render_scale(&self) -> f32 {
+            self.render_scale
+        }
+
+        /// Render the 3-D scene at `s` (0.5..1) of the window resolution; takes effect next frame.
+        pub fn set_render_scale(&mut self, s: f32) {
+            let s = (s * 20.0).round() / 20.0;
+            let s = s.clamp(0.5, 1.0);
+            if (s - self.render_scale).abs() < 1e-3 {
                 return;
             }
-            self.config.width = w;
-            self.config.height = h;
-            self.surface.configure(&self.device, &self.config);
+            self.render_scale = s;
+            self.rebuild_scene_targets();
+        }
+
+        fn rebuild_scene_targets(&mut self) {
+            let (w, h) = self.scene_size();
             self.depth_view = create_depth_view(&self.device, w, h, self.quality.msaa_samples);
             self.post_targets = create_post_targets(
                 &self.device,
@@ -1381,7 +1424,31 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                 &self.depth_view,
             );
             self.prev_view_proj = None;
-            self.thumbs.scratch = make_thumb_tex(&self.device, self.config.format, "thumb_scratch", w, h);
+        }
+
+        pub fn resize(&mut self, width: u32, height: u32) {
+            let w = width.max(1);
+            let h = height.max(1);
+            if self.config.width == w && self.config.height == h {
+                return;
+            }
+            self.config.width = w;
+            self.config.height = h;
+            self.surface.configure(&self.device, &self.config);
+            let (w, h) = self.scene_size();
+            self.depth_view = create_depth_view(&self.device, w, h, self.quality.msaa_samples);
+            self.post_targets = create_post_targets(
+                &self.device,
+                &self.post_bgl,
+                &self.post_sampler,
+                &self.post_params_buf,
+                w,
+                h,
+                self.quality.msaa_samples,
+                &self.depth_view,
+            );
+            self.prev_view_proj = None;
+            self.thumbs.scratch = make_thumb_tex(&self.device, self.config.format, "thumb_scratch", self.config.width, self.config.height);
         }
 
         /// Views of the live CCTV thumbnail textures (`THUMB_COUNT` of `THUMB_W`x`THUMB_H`, surface format).
@@ -1636,9 +1703,9 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                 let post_off: f32 = std::env::var("DFL_POST_OFF").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0) as f32;
                 #[cfg(target_arch = "wasm32")]
                 let post_off: f32 = 0.0;
-                let hq = if self.quality.downlevel_limits { 0.5f32 } else { 1.0 };
+                let hq = if self.quality.downlevel_limits || self.quality.post_lite { 0.5f32 } else { 1.0 };
                 let dof = if sim.state.mode == GameMode::Landing { 1.0f32 } else { 0.10 };
-                let mblur = if self.quality.downlevel_limits { 0.0f32 } else { 0.45 };
+                let mblur = if self.quality.downlevel_limits || self.quality.post_lite { 0.0f32 } else { 0.45 };
                 let prev_vp = self.prev_view_proj.unwrap_or(view_proj);
                 self.prev_view_proj = Some(view_proj);
                 let cols = view.to_cols_array_2d();
@@ -1647,7 +1714,7 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                     [cols[0][1], cols[1][1], cols[2][1]],
                     [-cols[0][2], -cols[1][2], -cols[2][2]],
                 );
-                let (sw, sh) = (self.config.width as f32, self.config.height as f32);
+                let (sw, sh) = { let (w, h) = self.scene_size(); (w as f32, h as f32) };
                 let ap_polish = sim.current_airport().icao == "KSFO" && crate::render::scene::interior::cam_in_concourse(sim.current_airport(), glam::Vec3::from(cam_pos));
                 let post = PostUniforms {
                     prev_vp: prev_vp.to_cols_array_2d(),
@@ -1673,7 +1740,7 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                         sim.tower.cctv_seed,
                         if sim.tower.cctv_indoor { 1.0 } else { 0.0 },
                     ],
-                    cctv2: [1.0, 0.0, if ap_polish { 1.0 } else { 0.0 }, 0.0],
+                    cctv2: [1.0, 0.0, if ap_polish { 1.0 } else { 0.0 }, self.render_scale],
                 };
                 self.queue.write_buffer(&self.post_params_buf, 0, bytemuck::bytes_of(&post));
             }

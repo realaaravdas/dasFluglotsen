@@ -3,7 +3,7 @@
 //! Files (looked up in `$DFL_ASSETS`, `<exe dir>/assets`, then `./assets`):
 //!   `real/<ICAO>.geo`      vector geometry (polygons, polylines, points)
 //!   `real/<ICAO>_lc.png`   RGBA8 land cover  (R forest, G water, B built-up, A farmland)
-//!   `real/<ICAO>_dem.png`  16-bit terrain    (height_m = v / 40 - 200)
+//!   `real/<ICAO>_dem.png`  16-bit terrain    (height_m = v / 16 - 500)
 //! Map data (c) OpenStreetMap contributors (ODbL).
 
 use std::path::PathBuf;
@@ -181,7 +181,7 @@ pub fn load_dem(icao: &str) -> Option<Dem> {
     }
     let heights = buf
         .chunks_exact(2)
-        .map(|c| u16::from_be_bytes([c[0], c[1]]) as f32 / 40.0 - 200.0)
+        .map(|c| u16::from_be_bytes([c[0], c[1]]) as f32 / 16.0 - 500.0)
         .collect();
     Some(Dem { size: info.width, heights })
 }

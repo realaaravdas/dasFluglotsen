@@ -207,6 +207,18 @@ pub const SLOT_LATE_S: f32 = 60.0;
 pub const ORBIT_S: f32 = 60.0;
 pub const ORBIT_MIN_DIST_M: f32 = 2600.0;
 
+/// Spacing an arrival needs behind the one landing ahead of it (s): more behind a heavy or a super.
+pub fn spacing_need(lead: crate::data::airlines::AircraftType, ty: crate::data::airlines::AircraftType) -> f32 {
+    SPACING_S
+        + if lead.is_super() && !ty.is_super() {
+            SPACING_SUPER_S
+        } else if lead.is_heavy() && !ty.is_heavy() {
+            SPACING_HEAVY_S
+        } else {
+            0.0
+        }
+}
+
 /// Crosswind limits (kt, dry runway) for light, normal and heavy aircraft; tailwind limits dry / wet.
 pub const WIND_XW_LIGHT_KT: f32 = 15.0;
 pub const WIND_XW_KT: f32 = 25.0;
@@ -270,6 +282,8 @@ pub struct Simulation {
     pub player: player::PlayerWorld,
     pub ground_conflict_cd: f32,
     pub spawn_timer_s: f32,
+    /// Approach control is holding the next arrival back for spacing (the rush-hour spawn cap does not cut the wait short).
+    pub spawn_hold: bool,
     pub disaster_timer_s: f32,
     pub weather_cycle_s: f32,
     pub rng: StdRng,
@@ -296,6 +310,7 @@ impl Simulation {
             player: player::PlayerWorld::new(),
             ground_conflict_cd: 0.0,
             spawn_timer_s: 2.0,
+            spawn_hold: false,
             disaster_timer_s: 55.0,
             weather_cycle_s: 95.0,
             rng: StdRng::seed_from_u64(42_1337),
@@ -334,7 +349,12 @@ impl Simulation {
         // 1. Short Final Approach + Active Midfield Landing Rollout right in front of the cab window!
         {
             let gid = take_gate(ap, &mut used_gates);
-            let rw_idx = if ap.runways.len() > 2 { 2 } else { 0 };
+            // not the runway the rollout below is on: a short final right behind it would start with a spacing conflict
+            let rw_idx = match ap.runways.len() {
+                0 | 1 => 0,
+                2 => 1,
+                _ => 2,
+            };
             let rw = &ap.runways[rw_idx % ap.runways.len()];
             let (a_pt, _) = ap.runway_endpoints(rw);
             let mut ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, true, rw_idx, gid);
@@ -353,8 +373,9 @@ impl Simulation {
             self.aircraft.push(ac);
         }
 
-        // 1b. Active Landing Rollout along Primary Runway Center right in front of the Tower!
-        {
+        // 1b. Active Landing Rollout along Primary Runway Center right in front of the Tower! (not at a single-runway
+        // airport, where the short final above is already using the runway)
+        if ap.runways.len() > 1 {
             let gid = take_gate(ap, &mut used_gates);
             let rw = &ap.runways[0];
             let mut ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, true, 0, gid);
@@ -368,13 +389,21 @@ impl Simulation {
             self.aircraft.push(ac);
         }
 
-        // 2. Mid Inbound Approach
+        // 2. Mid Inbound Approach, fed by approach control onto a runway with room for it (none: no mid arrival)
         {
             let gid = take_gate(ap, &mut used_gates);
             let rw_idx = 1 % ap.runways.len();
-            let ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, true, rw_idx, gid);
-            self.next_ac_id += 1;
-            self.aircraft.push(ac);
+            let mut ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, true, rw_idx, gid.clone());
+            let all: Vec<usize> = (0..ap.runways.len()).collect();
+            if let Some((r, _)) = self.arrival_eta_s(&ac).and_then(|eta| self.arrival_feed_runway(&all, eta, ac.aircraft_type)) {
+                if r != rw_idx {
+                    ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, true, r, gid);
+                }
+            }
+            if self.spacing_issue(&ac).is_none() {
+                self.next_ac_id += 1;
+                self.aircraft.push(ac);
+            }
         }
 
         // 3. Active Taxiing Departure moving along visible apron/taxiway toward Runway 0
@@ -570,16 +599,32 @@ impl Simulation {
         }
         let (be, lead) = best?;
         let gap = eta - be;
-        let ty = a.aircraft_type;
-        let need = SPACING_S
-            + if lead.aircraft_type.is_super() && !ty.is_super() {
-                SPACING_SUPER_S
-            } else if lead.aircraft_type.is_heavy() && !ty.is_heavy() {
-                SPACING_HEAVY_S
-            } else {
-                0.0
-            };
+        let need = spacing_need(lead.aircraft_type, a.aircraft_type);
         (gap < need).then(|| (gap, need, lead.radio_callsign.clone()))
+    }
+
+    /// Approach control's feed: (runway, gap − needed spacing in s) for a new arrival with this ETA and type, on the
+    /// candidate runway with the most room behind the last arrival already on it.
+    fn arrival_feed_runway(&self, cands: &[usize], eta: f32, ty: crate::data::airlines::AircraftType) -> Option<(usize, f32)> {
+        let n = self.current_airport().runways.len();
+        let mut best: Option<(usize, f32)> = None;
+        for &r in cands {
+            let mut slack = f32::INFINITY;
+            for b in self.aircraft.iter().filter(|b| b.assigned_runway % n == r) {
+                let be = match b.phase {
+                    FlightPhase::LandingRollout => 0.0,
+                    _ => match self.arrival_eta_s(b) {
+                        Some(e) => e,
+                        None => continue,
+                    },
+                };
+                slack = slack.min(eta - be - spacing_need(b.aircraft_type, ty));
+            }
+            if best.map(|(_, s)| slack > s).unwrap_or(true) {
+                best = Some((r, slack));
+            }
+        }
+        best
     }
 
     /// Refresh every arrival's spacing conflict; warn once when one appears.
@@ -1939,77 +1984,102 @@ impl Simulation {
         } else {
             ((7.0 * traffic).round() as usize + if rush.is_some() { 4 } else { 0 }).clamp(3, 17)
         };
-        if rush.is_some() {
+        if rush.is_some() && !self.spawn_hold {
             self.spawn_timer_s = self.spawn_timer_s.min(5.0);
         }
         if self.spawn_timer_s <= 0.0 && self.aircraft.len() < max_ac {
-            self.spawn_timer_s = self.rng.gen_range(10.0..18.0) / if self.state.mode == GameMode::Landing { 1.0 } else { traffic } / if rush.is_some() { 2.2 } else { 1.0 };
-            let used: Vec<String> = self.aircraft.iter().map(|a| a.assigned_gate_id.clone()).collect();
-            let gates: Vec<_> = crate::data::airports::usable_gates(ap, &used);
-            let gid = gates[self.rng.gen_range(0..gates.len())].clone();
-            let mut rw = self.rng.gen_range(0..ap.runways.len());
-            let inbound = self.rng.gen_bool(match rush {
-                Some(true) => 0.8,
-                Some(false) => 0.25,
-                None => 0.55,
-            });
-            let mut ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, inbound, rw, gid);
-            // runway in use: the tower plans traffic onto runways inside the type's wind limits
-            if self.state.mode != GameMode::Landing {
-                let ok: Vec<usize> = (0..ap.runways.len()).filter(|&r| self.wind_excess(ac.aircraft_type, r).is_none()).collect();
-                if !ok.is_empty() && !ok.contains(&rw) {
-                    rw = ok[self.rng.gen_range(0..ok.len())];
-                    if inbound {
-                        // a fresh arrival on the new runway's approach (the approach geometry depends on the runway)
-                        let gate = ac.assigned_gate_id.clone();
-                        ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, true, rw, gate);
+            'spawn: {
+                self.spawn_hold = false;
+                self.spawn_timer_s = self.rng.gen_range(10.0..18.0) / if self.state.mode == GameMode::Landing { 1.0 } else { traffic } / if rush.is_some() { 2.2 } else { 1.0 };
+                let used: Vec<String> = self.aircraft.iter().map(|a| a.assigned_gate_id.clone()).collect();
+                let gates: Vec<_> = crate::data::airports::usable_gates(ap, &used);
+                let gid = gates[self.rng.gen_range(0..gates.len())].clone();
+                let mut rw = self.rng.gen_range(0..ap.runways.len());
+                let inbound = self.rng.gen_bool(match rush {
+                    Some(true) => 0.8,
+                    Some(false) => 0.25,
+                    None => 0.55,
+                });
+                let mut ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, inbound, rw, gid);
+                // runway in use: the tower plans traffic onto runways inside the type's wind limits
+                if self.state.mode != GameMode::Landing {
+                    let ok: Vec<usize> = (0..ap.runways.len()).filter(|&r| self.wind_excess(ac.aircraft_type, r).is_none()).collect();
+                    // approach control feeds each arrival onto the runway with the most room behind the last one, and holds
+                    // it back when there is no room; only some arrive tight (more at higher difficulty and in a rush)
+                    let feed = if inbound {
+                        let cands: Vec<usize> = if ok.is_empty() { (0..ap.runways.len()).collect() } else { ok.clone() };
+                        self.arrival_eta_s(&ac).and_then(|eta| self.arrival_feed_runway(&cands, eta, ac.aircraft_type))
                     } else {
-                        ac.assigned_runway = rw;
+                        None
+                    };
+                    if let Some((best, slack)) = feed {
+                        // a held arrival is re-tried once there should be room, so keep the per-try chance low; and
+                        // never hand over anything worse than 20 s short (speed control or one 360 still fixes that)
+                        let tight = (0.06 + 0.16 * self.state.difficulty.level + if rush.is_some() { 0.08 } else { 0.0 }).clamp(0.0, 0.4);
+                        if slack < 0.0 && (slack < -20.0 || !self.rng.gen_bool(tight as f64)) {
+                            self.spawn_timer_s = (-slack).clamp(3.0, 20.0);
+                            self.spawn_hold = true;
+                            break 'spawn;
+                        }
+                        if best != rw {
+                            rw = best;
+                            let gate = ac.assigned_gate_id.clone();
+                            ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, true, rw, gate);
+                        }
+                    } else if !ok.is_empty() && !ok.contains(&rw) {
+                        rw = ok[self.rng.gen_range(0..ok.len())];
+                        if inbound {
+                            // a fresh arrival on the new runway's approach (the approach geometry depends on the runway)
+                            let gate = ac.assigned_gate_id.clone();
+                            ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, true, rw, gate);
+                        } else {
+                            ac.assigned_runway = rw;
+                        }
                     }
                 }
-            }
-            if self.state.weather == WeatherType::Snow && !inbound {
-                ac.needs_deice = true;
-            }
-            // flow-controlled departures get a takeoff slot (CTOT): turnaround + pushback + an estimate of the taxi
-            // time to the runway + some slack
-            let slot_chance = 0.25 + 0.30 * self.state.difficulty.level + if rush.is_some() { 0.10 } else { 0.0 };
-            if !inbound && self.state.mode != GameMode::Landing && self.rng.gen_bool(slot_chance.clamp(0.0, 0.9) as f64) {
-                let r = &ap.runways[ac.assigned_runway % ap.runways.len()];
-                let to = ap.taxi_nodes.iter().find(|n| n.id == r.node_a).map(|n| n.pos).unwrap_or(r.center);
-                let taxi_s = aircraft::dist2d([ac.pos[0], ac.pos[2]], to) * 1.4 / 7.0;
-                ac.ctot_s = Some(ac.turnaround_timer_s + 45.0 + taxi_s + self.rng.gen_range(25.0..85.0) + if ac.needs_deice { 60.0 } else { 0.0 });
-            }
-            // minimum-fuel arrivals: enough reserve for one straight-in approach, not for a go-around
-            let fuel_chance = 0.05 + 0.10 * self.state.difficulty.level + if rush.is_some() { 0.05 } else { 0.0 };
-            if inbound && self.state.mode != GameMode::Landing && ac.emergency == EmergencyKind::None && self.rng.gen_bool(fuel_chance as f64) {
-                ac.fuel_s = Some(self.rng.gen_range(LOW_FUEL_MIN_S..LOW_FUEL_MAX_S));
-            }
-            let low_fuel = ac.fuel_s.is_some();
-            self.next_ac_id += 1;
-            let cs = ac.radio_callsign.clone();
-            let rw_name = ap.runways[ac.assigned_runway].designator_a;
-            let atis = self.state.atis_letter;
-            let alt = self.state.altimeter_inhg;
-            let weather = self.state.weather;
-            let sqk = ac.squawk;
-            let needs_deice = ac.needs_deice;
-            let gate_id = ac.assigned_gate_id.clone();
-            if self.state.mode != GameMode::Landing {
-                let do_interrupt = false;
-                if low_fuel {
-                    let msg = format!("Tower, {cs}, declaring minimum fuel. Request priority landing runway {rw_name}, we cannot accept a go-around.");
-                    self.state.push_paced_caption(&cs, "MIN FUEL", CaptionCategory::Radio, msg, 6.0, true, do_interrupt);
-                    self.state.log_event(LogKind::Warning, &cs, "Minimum fuel declared: clear it to land before anything else");
-                } else if inbound {
-                    let msg = self.state.chat_engine.gen_inbound_checkin(&mut self.rng, ap, &cs, rw_name, atis, alt, weather, sqk);
-                    self.state.push_paced_caption(&cs, "APPROACH", CaptionCategory::Radio, msg, 5.5, false, do_interrupt);
-                } else {
-                    let msg = self.state.chat_engine.gen_ramp_ready(&mut self.rng, ap, &cs, &gate_id, atis, needs_deice);
-                    self.state.push_paced_caption(&cs, "RAMP", CaptionCategory::Radio, msg, 5.0, false, do_interrupt);
+                if self.state.weather == WeatherType::Snow && !inbound {
+                    ac.needs_deice = true;
                 }
+                // flow-controlled departures get a takeoff slot (CTOT): turnaround + pushback + an estimate of the taxi
+                // time to the runway + some slack
+                let slot_chance = 0.25 + 0.30 * self.state.difficulty.level + if rush.is_some() { 0.10 } else { 0.0 };
+                if !inbound && self.state.mode != GameMode::Landing && self.rng.gen_bool(slot_chance.clamp(0.0, 0.9) as f64) {
+                    let r = &ap.runways[ac.assigned_runway % ap.runways.len()];
+                    let to = ap.taxi_nodes.iter().find(|n| n.id == r.node_a).map(|n| n.pos).unwrap_or(r.center);
+                    let taxi_s = aircraft::dist2d([ac.pos[0], ac.pos[2]], to) * 1.4 / 7.0;
+                    ac.ctot_s = Some(ac.turnaround_timer_s + 45.0 + taxi_s + self.rng.gen_range(25.0..85.0) + if ac.needs_deice { 60.0 } else { 0.0 });
+                }
+                // minimum-fuel arrivals: enough reserve for one straight-in approach, not for a go-around
+                let fuel_chance = 0.05 + 0.10 * self.state.difficulty.level + if rush.is_some() { 0.05 } else { 0.0 };
+                if inbound && self.state.mode != GameMode::Landing && ac.emergency == EmergencyKind::None && self.rng.gen_bool(fuel_chance as f64) {
+                    ac.fuel_s = Some(self.rng.gen_range(LOW_FUEL_MIN_S..LOW_FUEL_MAX_S));
+                }
+                let low_fuel = ac.fuel_s.is_some();
+                self.next_ac_id += 1;
+                let cs = ac.radio_callsign.clone();
+                let rw_name = ap.runways[ac.assigned_runway].designator_a;
+                let atis = self.state.atis_letter;
+                let alt = self.state.altimeter_inhg;
+                let weather = self.state.weather;
+                let sqk = ac.squawk;
+                let needs_deice = ac.needs_deice;
+                let gate_id = ac.assigned_gate_id.clone();
+                if self.state.mode != GameMode::Landing {
+                    let do_interrupt = false;
+                    if low_fuel {
+                        let msg = format!("Tower, {cs}, declaring minimum fuel. Request priority landing runway {rw_name}, we cannot accept a go-around.");
+                        self.state.push_paced_caption(&cs, "MIN FUEL", CaptionCategory::Radio, msg, 6.0, true, do_interrupt);
+                        self.state.log_event(LogKind::Warning, &cs, "Minimum fuel declared: clear it to land before anything else");
+                    } else if inbound {
+                        let msg = self.state.chat_engine.gen_inbound_checkin(&mut self.rng, ap, &cs, rw_name, atis, alt, weather, sqk);
+                        self.state.push_paced_caption(&cs, "APPROACH", CaptionCategory::Radio, msg, 5.5, false, do_interrupt);
+                    } else {
+                        let msg = self.state.chat_engine.gen_ramp_ready(&mut self.rng, ap, &cs, &gate_id, atis, needs_deice);
+                        self.state.push_paced_caption(&cs, "RAMP", CaptionCategory::Radio, msg, 5.0, false, do_interrupt);
+                    }
+                }
+                self.aircraft.push(ac);
             }
-            self.aircraft.push(ac);
         }
 
         // Step aircraft simulation
@@ -3890,6 +3960,73 @@ mod difficulty_and_disaster_tests {
         ac.fuel_s = None;
         ac.emergency = EmergencyKind::None;
         sim.aircraft.push(ac);
+    }
+
+    #[test]
+    fn approach_control_feeds_arrivals_onto_the_runway_with_room() {
+        use crate::data::airlines::AircraftType;
+        let mut sim = quiet_ksfo();
+        sim.state.wind_dir_deg = sim.current_airport().runways[0].heading_deg;
+        arrival_at(&mut sim, 601, 0, 3000.0);
+        arrival_at(&mut sim, 602, 1, 0.0);
+        sim.aircraft.iter_mut().find(|a| a.id == 602).unwrap().phase = FlightPhase::LandingRollout;
+        arrival_at(&mut sim, 603, 2, 3600.0);
+        let eta = sim.arrival_eta_s(sim.aircraft.iter().find(|a| a.id == 601).unwrap()).unwrap() + 20.0;
+        // 20 s behind the arrival on runway 0: no room there
+        let (r, slack) = sim.arrival_feed_runway(&[0], eta, AircraftType::A320).unwrap();
+        assert!(r == 0 && (slack - (20.0 - SPACING_S)).abs() < 0.01, "{r} {slack}");
+        // runway 1's arrival is rolling out, runway 2's is ahead by only a little; runway 3 is empty
+        let (r, s1) = sim.arrival_feed_runway(&[0, 1, 2], eta, AircraftType::A320).unwrap();
+        assert!(r == 1 && (s1 - (eta - SPACING_S)).abs() < 0.01, "{r} {s1}");
+        let (r, slack) = sim.arrival_feed_runway(&[0, 1, 2, 3], eta, AircraftType::A320).unwrap();
+        assert!(r == 3 && slack.is_infinite(), "{r} {slack}");
+        // more room is needed behind a heavy
+        sim.aircraft.iter_mut().find(|a| a.id == 602).unwrap().aircraft_type = AircraftType::B777;
+        let (_, s2) = sim.arrival_feed_runway(&[1], eta, AircraftType::A320).unwrap();
+        assert!((s1 - s2 - SPACING_HEAVY_S).abs() < 0.01, "{s1} {s2}");
+        // a busy single-runway airport: approach control holds most arrivals back, so few start with a conflict
+        let mut sim = Simulation::new();
+        sim.start_freeform("EGLC", Some(12.0), Some(WeatherType::Clear));
+        sim.tower.cutscene = CutsceneKind::None;
+        sim.disaster_timer_s = 1e9;
+        sim.state.wind_dir_deg = sim.current_airport().runways[0].heading_deg;
+        let (mut arrivals, mut tight) = (0, 0);
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..(1200.0 / 0.1) as usize {
+            sim.tick(0.1);
+            sim.active_disaster = None;
+            for a in &sim.aircraft {
+                if a.phase == FlightPhase::InboundApproach && seen.insert(a.id) {
+                    arrivals += 1;
+                    tight += usize::from(a.spacing.is_some());
+                }
+            }
+            // a perfect tower: arrivals are cleared to land at once and vacate straight away
+            let ids: Vec<u32> = sim.aircraft.iter().filter(|a| a.phase == FlightPhase::InboundApproach && !a.cleared_to_land).map(|a| a.id).collect();
+            for id in ids {
+                let _ = sim.issue_command(AtcCommand::ClearLand { aircraft_id: id, runway_idx: None });
+            }
+            sim.aircraft.retain(|a| matches!(a.phase, FlightPhase::InboundApproach | FlightPhase::FinalApproach | FlightPhase::LandingRollout));
+        }
+        assert!(arrivals >= 8, "approach control should still feed arrivals: {arrivals}");
+        assert!((tight as f32) < arrivals as f32 * 0.3, "{tight} of {arrivals} arrivals started too close");
+    }
+
+    #[test]
+    fn a_new_shift_starts_without_spacing_conflicts_at_every_airport() {
+        for ap in crate::data::airports::all_airports() {
+            for seed_run in 0..3 {
+                let mut sim = Simulation::new();
+                sim.start_freeform(ap.icao, Some(12.0 + seed_run as f32), Some(WeatherType::Clear));
+                sim.update_spacing();
+                let bad: Vec<String> = sim
+                    .aircraft
+                    .iter()
+                    .filter_map(|a| a.spacing.as_ref().map(|(g, n, l)| format!("{} {g:.0}/{n:.0}s behind {l}", a.radio_callsign)))
+                    .collect();
+                assert!(bad.is_empty(), "{}: {bad:?}", ap.icao);
+            }
+        }
     }
 
     #[test]

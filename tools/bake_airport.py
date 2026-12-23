@@ -13,7 +13,8 @@ Sources (all open data):
 Outputs:
   assets/real/<ICAO>.geo      binary vector geometry (see src/data/real/mod.rs for reader)
   assets/real/<ICAO>_lc.png   RGBA8 land cover  (R forest, G water, B built-up, A farmland)
-  assets/real/<ICAO>_dem.png  16-bit gray terrain: height_m = v/40 - 200
+  assets/real/<ICAO>_dem.png  16-bit gray terrain: height_m = v/16 - 500  (-500..3595 m, 6 cm steps; the old
+                              v/40 - 200 encoding saturated at 1438 m, which flattened Denver)
   src/data/real/<icao>.rs     generated sim data (AirportDef)
 """
 import argparse, csv, io, json, math, os, struct, sys
@@ -30,6 +31,11 @@ L_TAXIWAY, L_TAXILANE, L_ROAD_MAJOR, L_ROAD_MINOR, L_RAIL, L_JETBRIDGE, L_SERVIC
 PT_HOLD, PT_WINDSOCK, PT_PAPI, PT_TREE, PT_LAMP, PT_GATE = 0, 1, 2, 3, 4, 5
 
 def main():
+    # set/dict iteration over strings follows the per-process hash seed: pin it so two bakes of the same cached
+    # data write byte-identical files (otherwise the generated taxi graph comes out in a different order every run)
+    if os.environ.get("PYTHONHASHSEED") != "0":
+        os.environ["PYTHONHASHSEED"] = "0"
+        os.execv(sys.executable, [sys.executable] + sys.argv)
     ap_ = argparse.ArgumentParser()
     ap_.add_argument("icao")
     ap_.add_argument("--radius-km", type=float, default=6.0)
@@ -653,7 +659,9 @@ def bake_dem(icao, lat0, lon0, size_m, outdir):
     tx_ = np.clip(gx - x0i, 0, 1); ty_ = np.clip(gy - y0i, 0, 1)
     h = (mosaic[y0i, x0i] * (1 - tx_) * (1 - ty_) + mosaic[y0i, x0i + 1] * tx_ * (1 - ty_) +
          mosaic[y0i + 1, x0i] * (1 - tx_) * ty_ + mosaic[y0i + 1, x0i + 1] * tx_ * ty_)
-    enc = np.clip((h + 200.0) * 40.0, 0, 65535).astype(np.uint16)
+    # no-data holes in the ocean tiles read as kilometres deep (KJFK -19.7 km): nothing below -200 m is ever visible
+    h = np.maximum(h, -200.0)
+    enc = np.clip(np.round((h + 500.0) * 16.0), 0, 65535).astype(np.uint16)
     Image.fromarray(enc).save(os.path.join(outdir, icao + "_dem.png"))
     print("dem: range %.1f..%.1f m, %d px over %.0f km" % (h.min(), h.max(), N, size_m / 1000))
 

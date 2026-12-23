@@ -996,10 +996,21 @@ impl Simulation {
         }
     }
 
+    /// Runway index closed by debris (dropped-bag FOD) until the ops jeep has cleared it.
+    pub fn fod_runway(&self) -> Option<usize> {
+        self.active_disaster.as_ref().filter(|d| d.kind == DisasterKind::DroppedBagRunway && d.remaining_s > 0.0).map(|_| 0)
+    }
+
     fn issue_command_inner(&mut self, cmd: AtcCommand) -> Result<String, String> {
         let ap = self.current_airport();
+        let fod = self.fod_runway();
         match cmd {
             AtcCommand::ClearLand { aircraft_id, runway_idx } => {
+                if let (Some(f), Some(a)) = (fod, self.aircraft.iter().find(|a| a.id == aircraft_id)) {
+                    if runway_idx.map(|ri| ri % ap.runways.len()).unwrap_or(a.assigned_runway) == f {
+                        return Err(format!("Runway {} is closed: debris reported, the ops jeep is on it. Use another runway or send {} around.", ap.runways[f].name, a.radio_callsign));
+                    }
+                }
                 let ac = self
                     .aircraft
                     .iter_mut()
@@ -1022,6 +1033,9 @@ impl Simulation {
                     .ok_or_else(|| "Aircraft not found".to_string())?;
                 if matches!(ac.emergency, EmergencyKind::EngineFire | EmergencyKind::MedicalEmergency) {
                     return Err(format!("{} has an emergency on board — send the fire brigade, not a takeoff clearance", ac.radio_callsign));
+                }
+                if fod == Some(ac.assigned_runway) {
+                    return Err(format!("Runway {} is closed: debris reported, the ops jeep is clearing it. Hold {} short.", ap.runways[ac.assigned_runway].name, ac.radio_callsign));
                 }
                 ac.cleared_for_takeoff = true;
                 ac.hold_short = false;
@@ -3210,6 +3224,29 @@ mod difficulty_and_disaster_tests {
         });
         sim.tick(0.1);
         assert!(sim.active_disaster.is_none());
+    }
+
+    #[test]
+    fn debris_closes_its_runway_until_it_is_cleared() {
+        let mut sim = Simulation::new();
+        sim.start_freeform("KSFO", Some(12.0), Some(WeatherType::Clear));
+        sim.tower.cutscene = CutsceneKind::None;
+        for _ in 0..600 {
+            if !sim.aircraft.is_empty() {
+                break;
+            }
+            sim.tick(0.1);
+        }
+        let id = sim.aircraft[0].id;
+        sim.aircraft[0].assigned_runway = 0;
+        sim.trigger_disaster(DisasterKind::DroppedBagRunway);
+        assert_eq!(sim.fod_runway(), Some(0));
+        assert!(sim.issue_command(AtcCommand::ClearTakeoff { aircraft_id: id }).is_err());
+        assert!(sim.issue_command(AtcCommand::ClearLand { aircraft_id: id, runway_idx: Some(0) }).is_err());
+        for _ in 0..300 {
+            sim.tick(0.1);
+        }
+        assert_eq!(sim.fod_runway(), None, "the ops jeep clears it after 28 s");
     }
 
     #[test]

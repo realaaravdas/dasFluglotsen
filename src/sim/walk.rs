@@ -261,7 +261,7 @@ impl StaticWorld {
             bounds: [-1.0, -1.0, 1.0, 1.0],
             podiums: ap.towers.iter().map(tower_podium).collect(),
         };
-        let mut push_poly = |list: &mut Vec<Footprint>, grid: &mut Grid, pts: Vec<[f32; 2]>, h: f32| {
+        let push_poly = |list: &mut Vec<Footprint>, grid: &mut Grid, pts: Vec<[f32; 2]>, h: f32| {
             if pts.len() < 3 {
                 return;
             }

@@ -254,7 +254,7 @@ impl Simulation {
 
         // Populate initial lively traffic: 1 Close Final + 1 Mid Approach + 1 Active Taxiing + 1 Takeoff Hold/Roll + 3 Parked Jets
         let mut used_gates: Vec<String> = Vec::new();
-        let mut take_gate = |ap: &AirportDef, used: &mut Vec<String>| -> String {
+        let take_gate = |ap: &AirportDef, used: &mut Vec<String>| -> String {
             let g = crate::data::airports::usable_gates(ap, used);
             let id = g[(used.len() * 7 + 1) % g.len()].clone();
             used.push(id.clone());

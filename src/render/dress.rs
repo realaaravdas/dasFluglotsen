@@ -147,7 +147,7 @@ fn build(ap: &AirportDef, g: &GeoData) -> Dress {
     let blds: Vec<Bld> = cand.into_iter().map(|c| c.1).collect();
 
     let concrete = [0.62, 0.62, 0.60];
-    let grey = [0.62, 0.65, 0.68];
+    let _grey = [0.62, 0.65, 0.68];
     for bl in &blds {
         let n = bl.pts.len();
         let a = area(&bl.pts);

@@ -56,7 +56,7 @@ pub fn draw_hud(ctx: &egui::Context, sim: &Simulation) {
     let g = &sim.state.gamify;
     let now = ctx.input(|i| i.time) as f32;
     if sim.tower.tracking_ac.is_none() {
-        egui::Area::new(egui::Id::new("game_strip")).anchor(Align2::CENTER_TOP, vec2(0.0, 46.0)).order(egui::Order::Middle).interactable(false).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("game_strip")).anchor(Align2::CENTER_TOP, vec2(0.0, 46.0)).order(egui::Order::Middle).interactable(false).show(ctx, |ui| {
             glass_frame().inner_margin(egui::Margin::symmetric(14, 6)).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 14.0;
@@ -112,8 +112,8 @@ pub fn draw_hud(ctx: &egui::Context, sim: &Simulation) {
     }
 
     // objectives card, stacked under the tower-controls card on the right
-    let top = ctx.memory(|m| m.area_rect(egui::Id::new("hud_top_right"))).map(|r| r.bottom() + 8.0 - ctx.content_rect().top()).unwrap_or(150.0);
-    egui::Area::new(egui::Id::new("game_objectives")).anchor(Align2::RIGHT_TOP, vec2(-14.0, top)).order(egui::Order::Middle).interactable(false).show(ctx, |ui| {
+    let top = ctx.memory(|m| m.area_rect(egui::Id::unique("hud_top_right"))).map(|r| r.bottom() + 8.0 - ctx.content_rect().top()).unwrap_or(150.0);
+    egui::Area::new(egui::Id::unique("game_objectives")).anchor(Align2::RIGHT_TOP, vec2(-14.0, top)).order(egui::Order::Middle).interactable(false).show(ctx, |ui| {
         let fr = glass_frame().inner_margin(egui::Margin::same(10)).show(ui, |ui| {
             ui.set_width(300.0);
             ui.horizontal(|ui| {
@@ -172,7 +172,7 @@ pub fn draw_hud(ctx: &egui::Context, sim: &Simulation) {
 /// except menus, also while the ATC computer is open.
 /// Last frame's rect of an Area, only if that Area was actually drawn last frame (egui keeps stale rects).
 pub(crate) fn shown_area_rect(ctx: &egui::Context, order: egui::Order, id: &str) -> Option<egui::Rect> {
-    let id = egui::Id::new(id);
+    let id = egui::Id::unique(id);
     ctx.memory(|m| if m.areas().visible_last_frame(&egui::LayerId::new(order, id)) { m.area_rect(id) } else { None })
 }
 
@@ -184,7 +184,7 @@ pub fn draw_feedback(ctx: &egui::Context, sim: &Simulation) {
         .filter(|r| r.top() < screen.center().y)
         .map(|r| (r.bottom() - screen.top() + 12.0).max(176.0))
         .unwrap_or(176.0);
-    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("game_popups")));
+    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("game_popups")));
     let n = g.popups.len();
     for (i, pu) in g.popups.iter().enumerate() {
         let t = pu.age_s / POPUP_S;
@@ -213,7 +213,7 @@ pub fn draw_feedback(ctx: &egui::Context, sim: &Simulation) {
             BannerKind::RankUp => PURPLE,
             BannerKind::StreakTier => AMBER,
         };
-        egui::Area::new(egui::Id::new("game_banner")).anchor(Align2::CENTER_TOP, vec2(0.0, below.max(236.0) + slide)).order(egui::Order::Tooltip).interactable(false).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("game_banner")).anchor(Align2::CENTER_TOP, vec2(0.0, below.max(236.0) + slide)).order(egui::Order::Tooltip).interactable(false).show(ctx, |ui| {
             let fr = egui::Frame::NONE
                 .fill(Color32::from_rgba_unmultiplied(6, 10, 17, (236.0 * a) as u8))
                 .stroke(Stroke::new(1.2, rgba(col, (200.0 * a) as u8)))
@@ -233,7 +233,7 @@ pub fn draw_feedback(ctx: &egui::Context, sim: &Simulation) {
 pub fn draw_report(ctx: &egui::Context, sim: &mut Simulation) -> bool {
     let Some(r) = sim.state.gamify.report.clone() else { return false };
     let mut close = false;
-    egui::Area::new(egui::Id::new("game_report")).anchor(Align2::CENTER_CENTER, vec2(0.0, -20.0)).order(egui::Order::Foreground).show(ctx, |ui| {
+    egui::Area::new(egui::Id::unique("game_report")).anchor(Align2::CENTER_CENTER, vec2(0.0, -20.0)).order(egui::Order::Foreground).show(ctx, |ui| {
         glass_frame().inner_margin(egui::Margin::same(22)).show(ui, |ui| {
             ui.set_width(460.0);
             ui.label(RichText::new(tracked("SHIFT REPORT")).color(AMBER).strong().size(12.0));

@@ -81,7 +81,7 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
     let screen = ctx.content_rect();
     let center = screen.center();
     {
-        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::new("crosshair")));
+        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("crosshair")));
         let c = Color32::from_rgba_unmultiplied(255, 255, 255, 210);
         p.circle_stroke(center, 4.5, Stroke::new(1.3, c));
         p.circle_filled(center, 1.2, c);
@@ -111,7 +111,7 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
         let emg = a.emergency != EmergencyKind::None;
         let edge = if emg { RED } else if status.waiting { status.sev.color() } else if is_sel { CYAN } else { Color32::from_rgba_unmultiplied(150, 180, 200, 140) };
         let px = pos2(screen.left() + sx * screen.width(), screen.top() + sy * screen.height());
-        egui::Area::new(egui::Id::new(("world_ac_tag", a.id)))
+        egui::Area::new(egui::Id::unique(("world_ac_tag", a.id)))
             .fixed_pos(pos2(px.x - 46.0, px.y - 38.0))
             .order(egui::Order::Middle)
             .show(ctx, |ui| {
@@ -136,7 +136,7 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
     if let Some(sel) = st.selected_ac_id.and_then(|id| ops::find_ac(sim, id)) {
         let sa = snap.aircraft.iter().find(|x| x.id == sel.id);
         let status = ops::status_of(sel);
-        egui::Area::new(egui::Id::new("world_direct_atc_bar"))
+        egui::Area::new(egui::Id::unique("world_direct_atc_bar"))
             .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -26.0))
             .order(egui::Order::Middle)
             .show(ctx, |ui| {
@@ -188,7 +188,7 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
         let hs = d.vel[0].hypot(d.vel[2]);
         let dist = (d.pos[0] - d.home[0]).hypot(d.pos[2] - d.home[2]);
         let blink = (sim.state.time_of_day_hours * 3600.0 * 2.5).fract() < 0.6;
-        egui::Area::new(egui::Id::new("drone_hud")).anchor(Align2::LEFT_BOTTOM, vec2(14.0, -14.0)).order(egui::Order::Foreground).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("drone_hud")).anchor(Align2::LEFT_BOTTOM, vec2(14.0, -14.0)).order(egui::Order::Foreground).show(ctx, |ui| {
             glass_frame().inner_margin(egui::Margin::symmetric(14, 8)).show(ui, |ui| {
                 let mode = if d.boost { "SPORT" } else { "NORMAL" };
                 let bc = if d.battery < 0.15 { RED } else if d.battery < 0.3 { AMBER } else { GREEN };
@@ -232,7 +232,7 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
             });
         });
     } else if sim.tower.drone.lost_cd > 0.0 && sim.state.mode != GameMode::Landing {
-        egui::Area::new(egui::Id::new("drone_lost")).anchor(Align2::LEFT_BOTTOM, vec2(14.0, -14.0)).order(egui::Order::Middle).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("drone_lost")).anchor(Align2::LEFT_BOTTOM, vec2(14.0, -14.0)).order(egui::Order::Middle).show(ctx, |ui| {
             glass_frame().inner_margin(egui::Margin::symmetric(14, 6)).show(ui, |ui| {
                 ui.label(RichText::new(format!("DRONE LOST — replacement ready in {:.0} s", sim.tower.drone.lost_cd)).monospace().strong().color(AMBER));
             });
@@ -241,7 +241,7 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
 
     // tracking chip
     if sim.tower.tracking_ac.is_some() {
-        egui::Area::new(egui::Id::new("stop_tracking")).anchor(Align2::CENTER_TOP, vec2(0.0, 48.0)).order(egui::Order::Middle).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("stop_tracking")).anchor(Align2::CENTER_TOP, vec2(0.0, 48.0)).order(egui::Order::Middle).show(ctx, |ui| {
             if btn(ui, "Stop tracking  [X]", Kind::Primary).clicked() {
                 st.requests.push(UiReq::StopTracking);
             }
@@ -261,8 +261,8 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
             let worst = waiting.iter().map(|w| w.0.wait_s).fold(0.0_f32, f32::max);
             let col = if worst > 120.0 { RED } else if worst > 45.0 { AMBER } else { CYAN };
             // stacked under the status card (its height changes with the rank bar / emergency badge)
-            let att_y = ctx.memory(|m| m.area_rect(egui::Id::new("hud_top_left"))).map(|r| r.bottom() + 8.0 - screen.top()).unwrap_or(256.0).max(200.0);
-            egui::Area::new(egui::Id::new("hud_attention")).anchor(Align2::LEFT_TOP, vec2(14.0, att_y)).order(egui::Order::Middle).show(ctx, |ui| {
+            let att_y = ctx.memory(|m| m.area_rect(egui::Id::unique("hud_top_left"))).map(|r| r.bottom() + 8.0 - screen.top()).unwrap_or(256.0).max(200.0);
+            egui::Area::new(egui::Id::unique("hud_attention")).anchor(Align2::LEFT_TOP, vec2(14.0, att_y)).order(egui::Order::Middle).show(ctx, |ui| {
                 let fr = rail_frame(col, 12).show(ui, |ui| {
                     ui.set_width(318.0);
                     ui.horizontal(|ui| {
@@ -297,7 +297,7 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
             } else {
                 ("Nothing needs you right now. Aircraft are following their instructions".to_string(), GREEN)
             };
-            egui::Area::new(egui::Id::new("hud_objective")).anchor(Align2::CENTER_TOP, vec2(0.0, 124.0)).order(egui::Order::Middle).interactable(false).show(ctx, |ui| {
+            egui::Area::new(egui::Id::unique("hud_objective")).anchor(Align2::CENTER_TOP, vec2(0.0, 124.0)).order(egui::Order::Middle).interactable(false).show(ctx, |ui| {
                 let fr = rail_frame(col, 12).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         if !waiting.is_empty() || snap.active_disaster.is_some() {
@@ -320,7 +320,7 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
             Some(r) => ("E", r.trim().to_string()),
             None => ("", clean.clone()),
         };
-        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("interact_prompt")));
+        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("interact_prompt")));
         let g = p.layout_no_wrap(rest, FontId::new(16.0, FontFamily::Proportional), Color32::WHITE);
         let kw = if key.is_empty() { 0.0 } else { 34.0 };
         let w = g.size().x + kw + 28.0;
@@ -336,7 +336,7 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
     }
 
     // top-left status card
-    egui::Area::new(egui::Id::new("hud_top_left")).anchor(Align2::LEFT_TOP, vec2(14.0, 48.0)).order(egui::Order::Middle).show(ctx, |ui| {
+    egui::Area::new(egui::Id::unique("hud_top_left")).anchor(Align2::LEFT_TOP, vec2(14.0, 48.0)).order(egui::Order::Middle).show(ctx, |ui| {
         glass_frame().inner_margin(egui::Margin::same(12)).show(ui, |ui| {
             ui.set_width(318.0);
             ui.horizontal(|ui| {
@@ -382,7 +382,7 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
     });
 
     // top-right tower actions
-    egui::Area::new(egui::Id::new("hud_top_right")).anchor(Align2::RIGHT_TOP, vec2(-14.0, 48.0)).order(egui::Order::Middle).show(ctx, |ui| {
+    egui::Area::new(egui::Id::unique("hud_top_right")).anchor(Align2::RIGHT_TOP, vec2(-14.0, 48.0)).order(egui::Order::Middle).show(ctx, |ui| {
         glass_frame().inner_margin(egui::Margin::same(10)).show(ui, |ui| {
             ui.set_max_width(300.0);
             ui.horizontal(|ui| {
@@ -460,7 +460,7 @@ pub fn captions(ctx: &egui::Context, snap: &UiSnapshot) {
     }
     let screen = ctx.content_rect();
     let cap_y = if snap.cutscene != CutsceneKind::None { -84.0 } else if snap.computer_open { -6.0 } else { -92.0 };
-    egui::Area::new(egui::Id::new("captions_overlay"))
+    egui::Area::new(egui::Id::unique("captions_overlay"))
         .anchor(Align2::CENTER_BOTTOM, vec2(0.0, cap_y))
         .order(egui::Order::Tooltip)
         .interactable(false)
@@ -504,7 +504,7 @@ pub fn toast(ctx: &egui::Context, st: &mut DesktopUiState) {
         }
         let col = if *ok { GREEN } else { RED };
         let a = ((*until - now).min(0.5) / 0.5).clamp(0.0, 1.0);
-        egui::Area::new(egui::Id::new("toast")).anchor(Align2::CENTER_TOP, vec2(0.0, 48.0)).order(egui::Order::Tooltip).interactable(false).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("toast")).anchor(Align2::CENTER_TOP, vec2(0.0, 48.0)).order(egui::Order::Tooltip).interactable(false).show(ctx, |ui| {
             let fr = egui::Frame::NONE
                 .fill(Color32::from_rgba_unmultiplied(6, 10, 17, (232.0 * a as f32) as u8))
                 .stroke(Stroke::new(1.0, rgba(col, (180.0 * a as f32) as u8)))
@@ -530,8 +530,8 @@ pub fn pause_panel(
 ) {
     let screen = ctx.content_rect();
     // dim the world
-    ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::new("pause_dim"))).rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(2, 4, 8, 150));
-    egui::Area::new(egui::Id::new("pause_panel")).anchor(Align2::CENTER_CENTER, Vec2::ZERO).order(egui::Order::Foreground).show(ctx, |ui| {
+    ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("pause_dim"))).rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(2, 4, 8, 150));
+    egui::Area::new(egui::Id::unique("pause_panel")).anchor(Align2::CENTER_CENTER, Vec2::ZERO).order(egui::Order::Foreground).show(ctx, |ui| {
         glass_frame().inner_margin(egui::Margin::same(22)).show(ui, |ui| {
             ui.set_width(480.0);
             egui::ScrollArea::vertical().max_height((screen.height() - 80.0).max(240.0)).min_scrolled_height((screen.height() - 80.0).max(240.0)).auto_shrink([false, true]).show(ui, |ui| {

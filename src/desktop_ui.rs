@@ -309,7 +309,7 @@ pub fn draw_desktop_ui(
     if sim.tower.stair_menu_open && snap.cutscene == CutsceneKind::None && !ui_state.pause_open {
         ui_state.wants_cursor = true;
         let mut close = false;
-        egui::Area::new(egui::Id::new("stair_menu")).anchor(egui::Align2::CENTER_CENTER, Vec2::new(0.0, -30.0)).order(egui::Order::Foreground).show(&ctx, |ui| {
+        egui::Area::new(egui::Id::unique("stair_menu")).anchor(egui::Align2::CENTER_CENTER, Vec2::new(0.0, -30.0)).order(egui::Order::Foreground).show(&ctx, |ui| {
             glass_frame().inner_margin(egui::Margin::same(18)).show(ui, |ui| {
                 ui.set_width(340.0);
                 ui.label(RichText::new(tracked("STAIRWELL")).color(AMBER).strong().size(12.0));
@@ -337,7 +337,7 @@ pub fn draw_desktop_ui(
         }
     }
     if snap.story_ending_triggered && !ui_state.ending_dismissed {
-        egui::Area::new(egui::Id::new("ending_modal")).anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO).order(egui::Order::Foreground).show(&ctx, |ui| {
+        egui::Area::new(egui::Id::unique("ending_modal")).anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO).order(egui::Order::Foreground).show(&ctx, |ui| {
             glass_frame().inner_margin(egui::Margin::same(24)).show(ui, |ui| {
                 ui.set_width(520.0);
                 ui.label(RichText::new(tracked("CAREER COMPLETE")).color(AMBER).strong().size(12.0));
@@ -390,7 +390,7 @@ fn draw_cutscene(root_ui: &mut egui::Ui, ctx: &egui::Context, sim: &mut Simulati
 
     // Fullscreen dip-to-black veil drawn on Background layer so it fades the 3D world under the letterbox bars
     if snap.cutscene_fade > 0.01 {
-        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("cutscene_fade_veil")));
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::unique("cutscene_fade_veil")));
         let alpha = (snap.cutscene_fade.clamp(0.0, 1.0) * 255.0) as u8;
         painter.rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(4, 6, 10, alpha));
     }
@@ -497,7 +497,7 @@ fn draw_landing_window(
     let screen = ctx.content_rect();
     // cinematic vignette: dark on the left where the menu sits, soft top/bottom bars
     {
-        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("menu_vignette")));
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::unique("menu_vignette")));
         let mut mesh = egui::Mesh::default();
         let (l, r, t, b) = (screen.min.x, screen.min.x + screen.width() * 0.62, screen.min.y, screen.max.y);
         let c0 = Color32::from_rgba_unmultiplied(4, 7, 12, 235);
@@ -529,7 +529,7 @@ fn draw_landing_window(
     }
 
     // wordmark + menu column
-    egui::Area::new(egui::Id::new("menu_column"))
+    egui::Area::new(egui::Id::unique("menu_column"))
         .anchor(egui::Align2::LEFT_CENTER, Vec2::new(56.0, -30.0))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
@@ -569,7 +569,7 @@ fn draw_landing_window(
 
     // difficulty column (story + free shift)
     if matches!(ui_state.landing_tab, LandingTab::NewGame | LandingTab::Story | LandingTab::Freeform) {
-        egui::Area::new(egui::Id::new("menu_difficulty"))
+        egui::Area::new(egui::Id::unique("menu_difficulty"))
             .anchor(egui::Align2::LEFT_CENTER, Vec2::new(940.0, -30.0))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
@@ -588,7 +588,7 @@ fn draw_landing_window(
     }
 
     // detail panel
-    egui::Area::new(egui::Id::new("menu_detail"))
+    egui::Area::new(egui::Id::unique("menu_detail"))
         .anchor(egui::Align2::LEFT_CENTER, Vec2::new(430.0, -30.0))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
@@ -754,7 +754,7 @@ fn draw_globe_layer(ctx: &egui::Context, ui_state: &mut DesktopUiState, snap: &U
     }
     let flying = ui_state.globe.fly.is_some();
     let sel_before = ui_state.globe.selected;
-    egui::Area::new(egui::Id::new("globe_area"))
+    egui::Area::new(egui::Id::unique("globe_area"))
         .order(egui::Order::Background)
         .fixed_pos(rect.min)
         .show(ctx, |ui| {
@@ -866,7 +866,7 @@ fn airport_card(ui: &mut egui::Ui, ap: &crate::data::airports::AirportDef) {
 fn draw_globe_panel(ctx: &egui::Context, sim: &mut Simulation, ui_state: &mut DesktopUiState, snap: &UiSnapshot) {
     let _ = sim;
     let airports = all_airports();
-    egui::Area::new(egui::Id::new("globe_panel"))
+    egui::Area::new(egui::Id::unique("globe_panel"))
         .anchor(egui::Align2::RIGHT_CENTER, Vec2::new(-18.0, 10.0))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
@@ -966,7 +966,7 @@ fn tracked_text(
 
 /// Film look + per-shot graphics: vignette, grain, heat haze, title card, lower third, end card, skip hint.
 fn draw_cutscene_fx(ctx: &egui::Context, snap: &crate::sim::UiSnapshot, screen: egui::Rect, bar_h: f32, now: f32) {
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("cutscene_fx")));
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("cutscene_fx")));
     let view = egui::Rect::from_min_max(
         Pos2::new(screen.left(), screen.top() + bar_h),
         Pos2::new(screen.right(), screen.bottom() - bar_h),

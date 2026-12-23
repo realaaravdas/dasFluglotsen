@@ -1,5 +1,5 @@
 use super::*;
-use crate::data::airlines::RegionTag::{Germany, Sweden, Switzerland, UK};
+use crate::data::airlines::RegionTag::Germany;
 use crate::{lmark, rw, tedge, term, tnode, tower};
 use LandmarkKind::*;
 use SpecialFeature::*;

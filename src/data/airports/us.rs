@@ -1,10 +1,4 @@
 use super::*;
-use crate::data::airlines::RegionTag::US;
-use crate::{lmark, rw, tedge, term, tnode, tower};
-use LandmarkKind::*;
-use SpecialFeature::*;
-use TaxiNodeKind::*;
-use TerminalStyle::*;
 
 pub static US_AIRPORTS: &[AirportDef] = &[
     // 1. KSFO — generated from real survey data (see tools/bake_airport.py)

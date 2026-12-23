@@ -189,16 +189,6 @@ fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)]
 }
 
-#[inline]
-fn quad_bezier3(p0: [f32; 3], p1: [f32; 3], p2: [f32; 3], t: f32) -> [f32; 3] {
-    let u = 1.0 - t;
-    [
-        u * u * p0[0] + 2.0 * u * t * p1[0] + t * t * p2[0],
-        u * u * p0[1] + 2.0 * u * t * p1[1] + t * t * p2[1],
-        u * u * p0[2] + 2.0 * u * t * p1[2] + t * t * p2[2],
-    ]
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InteractableId {
     CoffeeMachine,
@@ -1331,7 +1321,6 @@ enum Info {
     Runways,
     Conditions,
     Tower,
-    Terminal,
     Gates,
 }
 
@@ -1374,7 +1363,9 @@ struct Ctx<'a> {
     /// Linear 0..1 within the shot, and its smootherstep.
     k: f32,
     ks: f32,
+    #[allow(dead_code)]
     dur: f32,
+    #[allow(dead_code)]
     start: f32,
     idx: usize,
 }
@@ -1542,9 +1533,9 @@ impl Solids {
                     continue;
                 }
                 let m = if q.kind == P_APRON { 8.0 } else { 1.5 };
-                let (mut x, mut z) = (bb[0] - m, bb[1] - m);
+                let mut z = bb[1] - m;
                 while z <= bb[3] + m {
-                    x = bb[0] - m;
+                    let mut x = bb[0] - m;
                     while x <= bb[2] + m {
                         if point_in_poly([x, z], &q.pts) {
                             stamp([x, z], m);
@@ -1647,6 +1638,7 @@ fn solids_for(ap: &AirportDef) -> Arc<Solids> {
 const SUN_AZ: f32 = 330.0;
 
 /// Key airport geometry the camera rigs are laid out against (all derived from the AirportDef).
+#[allow(dead_code)] // a few fields are kept for shot tables that are not wired up yet
 struct Stage {
     icao: &'static str,
     tw: V3,
@@ -2391,7 +2383,6 @@ fn info_lines(c: &Ctx, info: &[Info]) -> Vec<String> {
                 }
             }
             Info::Tower => out.push(format!("{}   CAB {:.0} m AGL   RADIUS {:.1} m", c.t.name, c.t.cab_height_m, c.t.cab_radius_m)),
-            Info::Terminal => out.push(format!("{}   {:.0} m CONCOURSE   {} TERMINALS", c.st.term_name, c.st.term_len, ap.terminals.len())),
             Info::Gates => out.push(format!("{} STANDS ON FIELD   {} TAXI NODES", c.st.gate_count, ap.taxi_nodes.len())),
         }
     }
@@ -2596,7 +2587,7 @@ fn entry_apron(c: &Ctx) -> CamPose {
     let u = [-f[1], f[0]];
     const STANDS: [f32; 6] = [78.0, 60.0, 100.0, -78.0, -60.0, 130.0];
     let cam = |i: usize, run: f32| p3(xz_add(xz_add(st.gate, f, STANDS[i]), u, run), 3.0);
-    let aim_at = |i: usize, run: f32| xz_add(xz_add(st.gate, f, -14.0), u, run * 0.45 + 30.0);
+    let aim_at = |_i: usize, run: f32| xz_add(xz_add(st.gate, f, -14.0), u, run * 0.45 + 30.0);
     let i = st.pick(4, STANDS.len(), &|i| {
         [-80.0f32, -40.0, 0.0, 40.0, 80.0]
             .iter()

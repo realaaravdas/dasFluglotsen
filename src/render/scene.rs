@@ -1,5 +1,5 @@
 use crate::data::airports::{AirportDef, LandmarkKind, TerminalStyle};
-use crate::render::mesh::{inst, inst_tex, make_transform, InstanceRaw, MeshKind, MESH_COUNT};
+use crate::render::mesh::{inst, inst_tex, make_transform, InstanceRaw, MeshKind};
 use crate::sim::aircraft::{Aircraft, EmergencyKind};
 use crate::sim::environment::AmbientKind;
 use crate::sim::ground::{GroundVehicleKind, PersonRole};
@@ -4029,7 +4029,6 @@ fn push_tower_cab_interior(batches: &mut SceneBatches, sim: &Simulation, tx: f32
 }
 
 
-use crate::sim::ground::VehJob;
 fn push_ground_vehicle(batches: &mut SceneBatches, v: &crate::sim::ground::GroundVehicle, time_s: f32) {
     let pos = Vec3::new(v.pos[0], 0.0, v.pos[2]);
     let (size, col) = match v.kind {

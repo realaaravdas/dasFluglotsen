@@ -1,5 +1,5 @@
 use super::*;
-use crate::data::airlines::RegionTag::{ChinaHK, India};
+use crate::data::airlines::RegionTag::ChinaHK;
 use crate::{lmark, rw, tedge, term, tnode, tower};
 use LandmarkKind::*;
 use SpecialFeature::*;

@@ -189,7 +189,7 @@ pub fn draw(ctx: &egui::Context, sim: &mut Simulation, st: &mut super::DesktopUi
         let width = if tiles { 330.0 } else { 330.0 };
         let top = 86.0;
         let area_h = (screen.height() - top - 70.0).max(200.0);
-        egui::Area::new(Id::new("cctv_channels"))
+        egui::Area::new(Id::unique("cctv_channels"))
             .order(Order::Foreground)
             .fixed_pos(pos2(screen.right() - width - 22.0, screen.top() + top))
             .show(ctx, |u| {
@@ -269,7 +269,7 @@ pub fn draw(ctx: &egui::Context, sim: &mut Simulation, st: &mut super::DesktopUi
     let subject = subject_line(&cam, &sim.aircraft);
 
     // ---- on-screen display
-    let p = ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("cctv_osd")));
+    let p = ctx.layer_painter(LayerId::new(Order::Foreground, Id::unique("cctv_osd")));
     let white = Color32::from_rgb(236, 255, 244);
     let m = 24.0;
     let r = screen.shrink(m);

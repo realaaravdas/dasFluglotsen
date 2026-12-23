@@ -6,7 +6,7 @@ use crate::render::mesh::{inst, make_transform, InstanceRaw, MeshKind};
 use crate::render::models::{self, Anim, Ch, J_ABDL, J_ABDR, J_ARML, J_ARMR, J_ELBL, J_ELBR, J_HEAD, J_KNEEL, J_KNEER, J_LEGL, J_LEGR, J_STEER, J_TORSO, N_JOINTS};
 use crate::render::scene::{push_veh_model, SceneBatches};
 use crate::sim::aircraft::{dist2d, heading_to, Aircraft, FlightPhase};
-use crate::sim::ground::{self, BagStage, ChockStage, FuelPhase, FuelStage, GroundVehicle, GroundVehicleKind, PersonRole, VehJob};
+use crate::sim::ground::{self, BagStage, ChockStage, FuelPhase, FuelStage, GroundVehicleKind, PersonRole, VehJob};
 use crate::sim::Simulation;
 use glam::{Mat4, Vec3};
 use std::cell::Cell;

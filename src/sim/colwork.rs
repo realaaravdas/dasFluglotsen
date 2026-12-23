@@ -59,11 +59,6 @@ fn dir(deg: f32) -> [f32; 2] {
     [a.sin(), -a.cos()]
 }
 
-fn rot_local(yaw_deg: f32, lx: f32, lz: f32) -> [f32; 2] {
-    let (s, c) = yaw_deg.to_radians().sin_cos();
-    [lx * c - lz * s, lx * s + lz * c]
-}
-
 /// Console bay angle of controller `who` (0 = ground, 1 = local).
 fn bay_deg(who: usize) -> f32 {
     if who == 0 {

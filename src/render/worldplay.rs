@@ -7,14 +7,6 @@ use crate::sim::player::{Buggy, ItemKind, PlayerLocation, RidePhase};
 use crate::sim::Simulation;
 use glam::{Mat4, Vec3};
 
-fn slab(b: &mut SceneBatches, c: Vec3, size: Vec3, rgb: [f32; 3], emi: f32, rough: f32, metal: f32, unlit: bool) {
-    b.push(
-        MeshKind::Box,
-        inst(make_transform(c, 0.0, 0.0, 0.0, size), rgb, 1.0, rgb, emi, rough, metal, 0.0, unlit),
-        false,
-    );
-}
-
 fn lamp_box(b: &mut SceneBatches, c: Vec3, size: Vec3, rgb: [f32; 3], emi: f32) {
     b.push(MeshKind::Box, inst(make_transform(c, 0.0, 0.0, 0.0, size), rgb, 1.0, rgb, emi, 0.5, 0.0, 0.0, true), false);
 }

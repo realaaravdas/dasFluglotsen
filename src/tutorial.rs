@@ -137,7 +137,7 @@ pub fn draw(ctx: &egui::Context, step: &mut Option<usize>, computer_open: bool) 
             .unwrap_or(52.0);
         (Align2::CENTER_TOP, vec2(0.0, top), 500.0)
     };
-    egui::Area::new(egui::Id::new("tutorial_card")).anchor(anchor, off).order(egui::Order::Foreground).show(ctx, |ui| {
+    egui::Area::new(egui::Id::unique("tutorial_card")).anchor(anchor, off).order(egui::Order::Foreground).show(ctx, |ui| {
         egui::Frame::NONE
             .fill(Color32::from_rgba_unmultiplied(6, 10, 17, 238))
             .stroke(Stroke::new(1.0, AMBER))

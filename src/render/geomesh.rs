@@ -488,31 +488,6 @@ fn add_box(acc: &mut Acc, c: [f32; 3], sx: f32, sy: f32, sz: f32, yaw_deg: f32) 
     acc.quad([[corners[0][0], y1, corners[0][1]], [corners[1][0], y1, corners[1][1]], [corners[2][0], y1, corners[2][1]], [corners[3][0], y1, corners[3][1]]], [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], Vec3::Y);
 }
 
-/// Low-poly canopy: apex, two rings, bottom apex with smooth radial normals.
-fn add_blob(acc: &mut Acc, c: [f32; 3], rx: f32, ry: f32, seed: f32) {
-    const SEG: usize = 7;
-    let rot = seed * std::f32::consts::TAU;
-    let ring = |y: f32, r: f32, k: usize| -> [f32; 3] {
-        let a = rot + k as f32 / SEG as f32 * std::f32::consts::TAU;
-        [c[0] + a.cos() * r, y, c[2] + a.sin() * r]
-    };
-    let top = [c[0], c[1] + ry, c[2]];
-    let bot = [c[0], c[1] - ry * 0.55, c[2]];
-    let vtx = |p: [f32; 3]| {
-        let n = Vec3::new(p[0] - c[0], (p[1] - c[1]) * 0.8, p[2] - c[2]).normalize_or_zero();
-        Vertex { pos: p, normal: n.to_array(), uv: [p[0] * 0.3, p[2] * 0.3] }
-    };
-    for k in 0..SEG {
-        let k2 = (k + 1) % SEG;
-        let (a1, b1) = (ring(c[1] + ry * 0.35, rx * 0.85, k), ring(c[1] + ry * 0.35, rx * 0.85, k2));
-        let (a2, b2) = (ring(c[1] - ry * 0.15, rx, k), ring(c[1] - ry * 0.15, rx, k2));
-        acc.tri(vtx(top), vtx(a1), vtx(b1), Vec3::new(a1[0] - c[0], 1.0, a1[2] - c[2]));
-        acc.tri(vtx(a1), vtx(a2), vtx(b2), Vec3::new(a1[0] - c[0], 0.2, a1[2] - c[2]));
-        acc.tri(vtx(a1), vtx(b2), vtx(b1), Vec3::new(a1[0] - c[0], 0.2, a1[2] - c[2]));
-        acc.tri(vtx(bot), vtx(b2), vtx(a2), Vec3::new(a2[0] - c[0], -1.0, a2[2] - c[2]));
-    }
-}
-
 fn add_cone(acc: &mut Acc, c: [f32; 3], r: f32, h: f32, yaw_deg: f32) {
     const SEG: usize = 8;
     let apex = [c[0], c[1] + h, c[2]];
@@ -951,7 +926,7 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
             let sgn = if sgn_sum >= 0.0 { 1.0f32 } else { -1.0 };
             let fence_off = hw + if urban { 3.2 } else { 2.0 } + 2.5;
             let mut run: Vec<[f32; 2]> = Vec::new();
-            let mut flush = |run: &mut Vec<[f32; 2]>, out: &mut Vec<Vec<[f32; 2]>>| {
+            let flush = |run: &mut Vec<[f32; 2]>, out: &mut Vec<Vec<[f32; 2]>>| {
                 if run.len() >= 4 {
                     out.push(std::mem::take(run));
                 } else {
@@ -1196,7 +1171,7 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
                 }
             }
         }
-        let mut lamps = Acc::default();
+        let lamps = Acc::default();
         let mut lamp_heads = Acc::default();
         let mut poles = Acc::default();
         let mut socks = Acc::default();

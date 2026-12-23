@@ -14,11 +14,10 @@ pub mod worldplay;
 pub mod textures;
 
 mod gpu {
-    use crate::render::mesh::{build_all_meshes, InstanceRaw, MeshData, Vertex, MESH_COUNT};
+    use crate::render::mesh::{build_all_meshes, InstanceRaw, MeshData, Vertex};
     use crate::render::scene::{build_scene, SceneBatches};
     use crate::render::textures::{generate_pbr_texture_arrays, TEX_LAYERS};
     use crate::sim::Simulation;
-    use crate::state::story::WeatherType;
     use crate::state::GameMode;
     use bytemuck::{Pod, Zeroable};
     use glam::{Mat4, Vec3};

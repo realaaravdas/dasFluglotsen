@@ -447,7 +447,7 @@ pub fn draw_radar_tab(ui: &mut Ui, sim: &Simulation, st: &mut DesktopUiState, sn
     let (full, _) = ui.allocate_exact_size(avail, Sense::hover());
     let scope_rect = Rect::from_min_size(full.min, vec2(scope_w, avail.y));
     let side_rect = Rect::from_min_size(pos2(scope_rect.right() + gap, full.top()), vec2(side_w.min(full.right() - scope_rect.right() - gap).max(200.0), avail.y));
-    let resp = ui.interact(scope_rect, ui.id().with("radar_scope"), Sense::click_and_drag());
+    let resp = ui.interact(scope_rect, ui.scope_id().with("radar_scope"), Sense::click_and_drag());
     draw_scope(ui, scope_rect, resp, sim, st, snap);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(side_rect).layout(egui::Layout::top_down(egui::Align::Min)));
     child.set_clip_rect(side_rect.expand2(vec2(0.0, 2.0)));
@@ -485,7 +485,7 @@ pub fn route_destination(sim: &Simulation, a: &Aircraft) -> Option<(String, Stri
 
 // ------------------------------------------------------------------ scope
 fn draw_scope(ui: &mut Ui, rect: Rect, resp: egui::Response, sim: &Simulation, st: &mut DesktopUiState, snap: &UiSnapshot) {
-    let mut map = st.radar.map.take().expect("radar map");
+    let map = st.radar.map.take().expect("radar map");
     let net = &sim.taxinet;
     let time = ui.input(|i| i.time) as f32;
 

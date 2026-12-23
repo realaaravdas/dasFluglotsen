@@ -485,7 +485,7 @@ impl PlayerWorld {
         let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-4);
         let dir = [d[0] / l, d[1] / l, d[2] / l];
         // low battery: slightly flickering lantern look
-        let mut k = 1.0;
+        let mut k;
         if self.battery < 0.2 {
             let t = self.clock;
             let fl = (t * 23.0).sin() * (t * 7.3).cos();
@@ -1149,8 +1149,8 @@ impl Simulation {
 
     /// Debug / test helper: put the player somewhere ("terminal", "apron", "buggy", "elevator", "cab").
     pub fn debug_place_player(&mut self, place: &str) {
-        let ap = self.current_airport();
-        let tidx = self.state.current_tower_idx;
+        let _ap = self.current_airport();
+        let _tidx = self.state.current_tower_idx;
         self.tower.cutscene = super::tower::CutsceneKind::None;
         match place {
             "apron" | "ground" => self.arrive_at(Level::Ground),
@@ -1695,7 +1695,7 @@ impl Simulation {
         let ap = self.current_airport();
         let pw = &self.player;
         let mut best: Option<(f32, Focus, String)> = None;
-        let mut consider = |score: f32, f: Focus, text: String, best: &mut Option<(f32, Focus, String)>| {
+        let consider = |score: f32, f: Focus, text: String, best: &mut Option<(f32, Focus, String)>| {
             if best.as_ref().map_or(true, |b| score < b.0) {
                 *best = Some((score, f, text));
             }
@@ -1942,7 +1942,7 @@ impl Simulation {
     fn step_elevator(&mut self, dt: f32, input: &PlayerInput) {
         let ap = self.current_airport();
         let tidx = self.state.current_tower_idx;
-        let tw = &ap.towers[tidx % ap.towers.len()];
+        let _tw = &ap.towers[tidx % ap.towers.len()];
         let Some(mut ride) = self.player.ride else {
             self.player.location = PlayerLocation::Cab;
             return;

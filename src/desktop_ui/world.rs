@@ -42,14 +42,14 @@ pub fn draw(ctx: &egui::Context, sim: &mut Simulation, snap: &UiSnapshot) {
         draw_fids(ctx, sim);
     }
     if sim.player.fade > 0.003 {
-        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("world_fade")));
+        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("world_fade")));
         p.rect_filled(screen, CornerRadius::ZERO, Color32::from_black_alpha((sim.player.fade.clamp(0.0, 1.0) * 255.0) as u8));
     }
 }
 
 // -----------------------------------------------------------------------------------------------------------------
 fn draw_reticle(ctx: &egui::Context, sim: &Simulation, c: egui::Pos2) {
-    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::new("world_reticle")));
+    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("world_reticle")));
     let hot = sim.player.prompt.is_some();
     let col = if hot { Color32::from_rgba_unmultiplied(255, 214, 120, 235) } else { Color32::from_rgba_unmultiplied(255, 255, 255, 150) };
     p.circle_filled(c, if hot { 2.6 } else { 1.7 }, col);
@@ -63,7 +63,7 @@ fn draw_prompt(ctx: &egui::Context, prompt: &str, center: egui::Pos2) {
         Some(r) => ("E", r.trim().to_string()),
         None => ("", prompt.to_string()),
     };
-    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("world_prompt")));
+    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("world_prompt")));
     let g = p.layout_no_wrap(rest, FontId::new(16.0, FontFamily::Proportional), Color32::WHITE);
     let kw = if key.is_empty() { 0.0 } else { 34.0 };
     let w = g.size().x + kw + 28.0;
@@ -83,7 +83,7 @@ fn draw_vignette(ctx: &egui::Context, sim: &Simulation) {
     let tired = (1.0 - pw.stamina).clamp(0.0, 1.0);
     let k = (0.10 + tired.powf(1.4) * 0.80 + if pw.exhausted { 0.15 } else { 0.0 } + (pw.blast * 0.3).min(0.3)).clamp(0.0, 1.0);
     let screen = ctx.content_rect();
-    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("world_vignette")));
+    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::unique("world_vignette")));
     // desaturating grey wash + dark rim made of an outer rectangle ring
     if tired > 0.25 {
         p.rect_filled(screen, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(70, 76, 84, ((tired - 0.25) * 70.0) as u8));
@@ -126,7 +126,7 @@ fn draw_status(ctx: &egui::Context, sim: &Simulation, snap: &UiSnapshot, time: f
     let pw = &sim.player;
     let screen = ctx.content_rect();
     // location label under the menubar
-    egui::Area::new(egui::Id::new("world_loc"))
+    egui::Area::new(egui::Id::unique("world_loc"))
         .anchor(Align2::LEFT_TOP, vec2(16.0, 48.0))
         .order(egui::Order::Middle)
         .interactable(false)
@@ -140,7 +140,7 @@ fn draw_status(ctx: &egui::Context, sim: &Simulation, snap: &UiSnapshot, time: f
                 }
             });
         });
-    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::new("world_bars")));
+    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("world_bars")));
     // stamina bar (only when it matters)
     if pw.location == PlayerLocation::OnFoot && (pw.stamina < 0.985 || pw.sprinting) {
         let w = 190.0;
@@ -200,7 +200,7 @@ fn draw_cheat_sheet(ctx: &egui::Context, sim: &Simulation) {
         PlayerLocation::Elevator => &["1 / 2  choose a level", "Esc  step out"],
         _ => &["Mouse  look   Alt  free cursor", "WASD  walk (1.6 m/s)", "Shift  sprint (stamina)", "C / Ctrl  crouch", "E / click  interact / pick up", "F  flashlight   G  drop item", "R  handheld radio", "Elevator at the tower base takes you home"],
     };
-    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::new("world_cheat")));
+    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("world_cheat")));
     let screen = ctx.content_rect();
     let mut y = screen.bottom() - 18.0 - 15.0 * (lines.len() as f32 - 1.0);
     for l in lines {
@@ -218,7 +218,7 @@ fn draw_relief(ctx: &egui::Context, sim: &Simulation, time: f32) {
         return;
     }
     let name = sim.tower.colleagues.get(r.colleague).map(|c| c.name).unwrap_or("Colleague");
-    egui::Area::new(egui::Id::new("world_relief"))
+    egui::Area::new(egui::Id::unique("world_relief"))
         .anchor(Align2::RIGHT_TOP, vec2(-16.0, 48.0))
         .order(egui::Order::Middle)
         .interactable(false)
@@ -254,7 +254,7 @@ fn draw_elevator(ctx: &egui::Context, sim: &mut Simulation, time: f32) {
     match ride.phase {
         RidePhase::Menu => {
             let mut pick: Option<Level> = None;
-            egui::Area::new(egui::Id::new("world_elevator_menu"))
+            egui::Area::new(egui::Id::unique("world_elevator_menu"))
                 .anchor(Align2::CENTER_CENTER, vec2(0.0, -40.0))
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
@@ -285,7 +285,7 @@ fn draw_elevator(ctx: &egui::Context, sim: &mut Simulation, time: f32) {
             }
         }
         RidePhase::Moving => {
-            let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::new("world_elevator_hud")));
+            let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("world_elevator_hud")));
             let c = ctx.content_rect().center();
             let to = match ride.to {
                 Level::Cab => "TOWER CAB",
@@ -304,7 +304,7 @@ fn draw_elevator(ctx: &egui::Context, sim: &mut Simulation, time: f32) {
 fn draw_radio(ctx: &egui::Context, sim: &mut Simulation) {
     let opts = sim.radio_options();
     let mut chosen: Option<usize> = None;
-    egui::Area::new(egui::Id::new("world_radio"))
+    egui::Area::new(egui::Id::unique("world_radio"))
         .anchor(Align2::LEFT_CENTER, vec2(24.0, 0.0))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
@@ -332,7 +332,7 @@ fn draw_radio(ctx: &egui::Context, sim: &mut Simulation) {
 fn draw_fids(ctx: &egui::Context, sim: &mut Simulation) {
     let rows = sim.departures_board();
     let mut close = false;
-    egui::Area::new(egui::Id::new("world_fids"))
+    egui::Area::new(egui::Id::unique("world_fids"))
         .anchor(Align2::CENTER_CENTER, vec2(0.0, -20.0))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {

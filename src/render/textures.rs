@@ -270,6 +270,7 @@ fn sample_layer_pbr(layer: u32, u: f32, v: f32) -> TexelPbr {
         // v runs round the fuselage from the crown (0) over the belly (0.5) and back, so h = |v-0.5| is 0 at the belly.
         11..=14 => {
             let h = (v - 0.5).abs();
+            #[allow(unused_assignments)]
             let (mut r, mut g, mut b) = (0.0f32, 0.0f32, 0.0f32);
             let sm = |e0: f32, e1: f32, x: f32| ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
             // grey belly on every scheme
@@ -306,7 +307,7 @@ fn sample_layer_pbr(layer: u32, u: f32, v: f32) -> TexelPbr {
         15 => {
             let (du, dv) = (u - 0.55, v - 0.58);
             let disc: f32 = if (du * du * 1.6 + dv * dv) < 0.045 { 1.0 } else { 0.0 };
-            let band: f32 = if (u + v * 0.35 > 0.62 && u + v * 0.35 < 0.74) { 1.0 } else { 0.0 };
+            let band: f32 = if u + v * 0.35 > 0.62 && u + v * 0.35 < 0.74  { 1.0 } else { 0.0 };
             let tip: f32 = if v > 0.93 { 1.0 } else { 0.0 };
             TexelPbr { albedo: [0.0, disc.max(band), tip, 1.0], height: 0.5, roughness: 0.3, ao: 1.0, normal_strength: 0.0 }
         }

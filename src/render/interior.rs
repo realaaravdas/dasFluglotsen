@@ -754,6 +754,7 @@ impl Frame {
     }
 }
 
+#[allow(dead_code)]
 struct E<'a> {
     b: &'a mut SceneBatches,
     f: Frame,
@@ -1222,7 +1223,7 @@ fn land_bay(e: &mut E, st: &Style, tier: u8) {
         e.bxm(0.0, fy + 1.0, 3.4, len * 0.94, 0.05, 0.9, [0.12, 0.12, 0.14], 0.2, 0.3);
         e.bxm(0.0, fy + 0.4, 2.55, len * 0.92, 0.3, 0.7, [0.18, 0.18, 0.20], 0.7, 0.4);
         let acol = SIGNS[(hash(sd / 7) % 8) as usize];
-        e.em(0.0, (if st.vault { 4.4 } else { hh - 0.7 }), 3.2, len * 0.9, 0.55, 0.08, acol, 1.8);
+        e.em(0.0, if st.vault { 4.4 } else { hh - 0.7 }, 3.2, len * 0.9, 0.55, 0.08, acol, 1.8);
         if tier == 0 {
             for (i, xx) in [-1.8f32, 1.8].iter().enumerate() {
                 e.bxm(*xx, fy + 1.25, 3.15, 0.5, 0.32, 0.05, [0.05, 0.05, 0.07], 0.3, 0.2);
@@ -1230,7 +1231,7 @@ fn land_bay(e: &mut E, st: &Style, tier: u8) {
                 e.bxm(*xx + 0.5, fy + 1.12, 3.5, 0.3, 0.18, 0.28, [0.20, 0.20, 0.22], 0.4, 0.3);
                 e.pax(*xx, fy, 2.75, 0.0, PaxPose::Stand, sd + 100 + i as u32, 0.0);
             }
-            e.text("CHECK IN", 0.0, (if st.vault { 4.1 } else { hh - 1.2 }) , 3.15, 0.32, [1.0, 1.0, 1.0], 2.2);
+            e.text("CHECK IN", 0.0, if st.vault { 4.1 } else { hh - 1.2 } , 3.15, 0.32, [1.0, 1.0, 1.0], 2.2);
         }
         // queue rails and the queue
         let qz = 5.3;

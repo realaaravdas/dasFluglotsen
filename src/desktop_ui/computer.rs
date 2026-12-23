@@ -41,7 +41,7 @@ pub fn draw_atc_computer(
         if a <= 0.01 {
             return;
         }
-        egui::Area::new(egui::Id::new("atc_computer"))
+        egui::Area::new(egui::Id::unique("atc_computer"))
             .order(egui::Order::Foreground)
             .fixed_pos(m.min)
             .show(ctx, |ui| {
@@ -60,7 +60,7 @@ pub fn draw_atc_computer(
     } else {
         let w = (screen.width() - if docked { 410.0 } else { 36.0 }).clamp(640.0, 1680.0);
         let h = (screen.height() - 120.0).clamp(420.0, 940.0);
-        egui::Area::new(egui::Id::new("atc_computer"))
+        egui::Area::new(egui::Id::unique("atc_computer"))
             .order(egui::Order::Foreground)
             .anchor(if docked { egui::Align2::LEFT_CENTER } else { egui::Align2::CENTER_CENTER }, vec2(if docked { 14.0 } else { 0.0 }, -8.0))
             .show(ctx, |ui| {
@@ -100,7 +100,7 @@ fn tab_body(
 /// The monitor's glass over the desktop: faint scanlines, a soft reflection of the cab's ceiling lights in the top
 /// corner and darkened edges, so the UI reads as a picture on a real screen.
 fn monitor_glass(ctx: &egui::Context, m: egui::Rect, a: f32) {
-    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("pc_glass")));
+    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("pc_glass")));
     let k = |v: f32| (v * a).clamp(0.0, 255.0) as u8;
     let mut y = m.top();
     while y < m.bottom() {

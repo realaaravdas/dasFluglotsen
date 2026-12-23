@@ -157,7 +157,7 @@ impl Simulation {
                 FlightPhase::InboundApproach | FlightPhase::FinalApproach if !a.cleared_to_land => {
                     let d = super::aircraft::dist2d(pos, ap.runway_endpoints(&ap.runways[rw % ap.runways.len()]).0);
                     if d < 5200.0 && (careless || !self.runway_busy(rw, id)) {
-                        Some(AtcCommand::ClearLand { aircraft_id: id, runway_idx: None })
+                        Some(AtcCommand::ClearLand { aircraft_id: id, runway_idx: Some(self.wind_runway(a)) })
                     } else {
                         None
                     }

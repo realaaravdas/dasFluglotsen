@@ -211,10 +211,36 @@ pub fn actions_for(sim: &Simulation, a: &Aircraft) -> Vec<Action> {
     let hm = a.hold_msg.as_str();
     match a.phase {
         FlightPhase::InboundApproach | FlightPhase::FinalApproach => {
-            if !a.cleared_to_land {
-                v.push(act(format!("Clear to land {}", rw), Kind::Go, Act::Cmd(AtcCommand::ClearLand { aircraft_id: id, runway_idx: None }), "Cleared to land on the assigned runway"));
+            let wind = if a.cleared_to_land { None } else { sim.wind_runway_issue(a, a.assigned_runway) };
+            match wind {
+                // the assigned runway is outside the crew's wind limits: offer the runway they ask for, or (on final,
+                // too late to switch) a go-around
+                Some((why, alt)) => {
+                    let alt_n = ap.runways[alt].designator_a;
+                    if a.phase == FlightPhase::InboundApproach {
+                        v.push(act(
+                            format!("Clear to land {alt_n}  (wind)"),
+                            Kind::Go,
+                            Act::Cmd(AtcCommand::ClearLand { aircraft_id: id, runway_idx: Some(alt) }),
+                            &format!("Runway {rw}: {why}, outside this crew's limits. They request runway {alt_n}."),
+                        ));
+                        v.push(act("Go around", Kind::Danger, Act::Cmd(AtcCommand::GoAround { aircraft_id: id }), "Send the aircraft around"));
+                    } else {
+                        v.push(act(
+                            format!("Go around  ({rw}: {why})"),
+                            Kind::Danger,
+                            Act::Cmd(AtcCommand::GoAround { aircraft_id: id }),
+                            &format!("Runway {rw} is outside this crew's wind limits and they are too close in to switch: send them around, then clear runway {alt_n} on the next approach."),
+                        ));
+                    }
+                }
+                None => {
+                    if !a.cleared_to_land {
+                        v.push(act(format!("Clear to land {}", rw), Kind::Go, Act::Cmd(AtcCommand::ClearLand { aircraft_id: id, runway_idx: None }), "Cleared to land on the assigned runway"));
+                    }
+                    v.push(act("Go around", Kind::Danger, Act::Cmd(AtcCommand::GoAround { aircraft_id: id }), "Send the aircraft around"));
+                }
             }
-            v.push(act("Go around", Kind::Danger, Act::Cmd(AtcCommand::GoAround { aircraft_id: id }), "Send the aircraft around"));
         }
         FlightPhase::TaxiToGate | FlightPhase::TaxiToRunway | FlightPhase::TaxiToDeIce => {
             if hm.contains("cross") {

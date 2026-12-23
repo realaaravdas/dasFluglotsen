@@ -239,6 +239,14 @@ impl DesktopApp {
             if let Some(w) = std::env::var("DFL_WX_TO").ok().and_then(parse_wx) {
                 sim.state.weather = w;
             }
+            // DFL_WIND=dir,speed: set the wind (runway wind limits)
+            if let Ok(v) = std::env::var("DFL_WIND") {
+                let v: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                if v.len() >= 2 {
+                    sim.state.wind_dir_deg = v[0];
+                    sim.state.wind_speed_kts = v[1];
+                }
+            }
             // DFL_DRONE=x,y,z,yaw,gimbal: start flying the camera drone there (screenshots of the drone view)
             if let Ok(v) = std::env::var("DFL_DRONE") {
                 let v: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
@@ -949,7 +957,7 @@ impl DesktopApp {
                     let mut t = 0.0;
                     while t < 4000.0 {
                         let cmds: Vec<C> = self.sim.aircraft.iter().filter_map(|a| match a.phase {
-                            P::InboundApproach | P::FinalApproach if !a.cleared_to_land => Some(C::ClearLand { aircraft_id: a.id, runway_idx: None }),
+                            P::InboundApproach | P::FinalApproach if !a.cleared_to_land => Some(C::ClearLand { aircraft_id: a.id, runway_idx: Some(self.sim.wind_runway(a)) }),
                             P::LineUpAndWait | P::HoldShort if !a.cleared_for_takeoff => Some(C::ClearTakeoff { aircraft_id: a.id }),
                             P::TaxiToGate if !a.taxi_cleared => Some(C::TaxiToGate { aircraft_id: a.id }),
                             P::TaxiToRunway if !a.taxi_cleared => Some(C::TaxiToRunway { aircraft_id: a.id, runway_idx: a.assigned_runway }),

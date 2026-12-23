@@ -190,6 +190,36 @@ pub const LOW_FUEL_MIN_S: f32 = 95.0;
 pub const LOW_FUEL_MAX_S: f32 = 125.0;
 
 /// Wake-turbulence departure gap behind a heavy / super on the same runway, seconds (scaled by difficulty).
+/// Crosswind limits (kt, dry runway) for light, normal and heavy aircraft; tailwind limits dry / wet.
+pub const WIND_XW_LIGHT_KT: f32 = 15.0;
+pub const WIND_XW_KT: f32 = 25.0;
+pub const WIND_XW_HEAVY_KT: f32 = 28.0;
+pub const WIND_TW_DRY_KT: f32 = 10.0;
+pub const WIND_TW_WET_KT: f32 = 5.0;
+
+/// Mean wind speed (kt) for a weather type.
+pub fn wind_speed_for(w: WeatherType) -> f32 {
+    match w {
+        WeatherType::Thunderstorm => 26.0,
+        WeatherType::WindShear => 20.0,
+        WeatherType::Rain => 17.0,
+        WeatherType::Snow => 14.0,
+        _ => 9.0,
+    }
+}
+
+/// The wind an airport is laid out for: the length-weighted mean heading of its runways (in the direction the sim
+/// operates them), so the default wind is a headwind on the runways in use.
+pub fn prevailing_wind_deg(ap: &AirportDef) -> f32 {
+    let (mut sx, mut sy) = (0.0f32, 0.0f32);
+    for r in ap.runways {
+        let h = r.heading_deg.to_radians();
+        sx += h.sin() * r.length_m;
+        sy += h.cos() * r.length_m;
+    }
+    (sx.atan2(sy).to_degrees() + 360.0) % 360.0
+}
+
 pub const WAKE_HEAVY_S: f32 = 60.0;
 pub const WAKE_SUPER_S: f32 = 90.0;
 
@@ -384,6 +414,102 @@ impl Simulation {
         }
         self.spawn_timer_s = 6.0;
         self.wake.clear();
+        // the wind starts close to what the runways are built for
+        self.state.wind_dir_deg = (prevailing_wind_deg(ap) + self.rng.gen_range(-20.0..20.0) + 360.0) % 360.0;
+        self.state.wind_speed_kts = wind_speed_for(self.state.weather);
+    }
+
+    /// Head- and crosswind components (kt) on runway `ri` in its operating direction: head > 0 is a headwind,
+    /// < 0 a tailwind; cross is unsigned.
+    pub fn runway_wind(&self, ri: usize) -> (f32, f32) {
+        let ap = self.current_airport();
+        let rw = &ap.runways[ri % ap.runways.len()];
+        let a = (self.state.wind_dir_deg - rw.heading_deg).to_radians();
+        let ws = self.state.wind_speed_kts;
+        (ws * a.cos(), (ws * a.sin()).abs())
+    }
+
+    /// (crosswind, tailwind) limits in knots for an aircraft type in the current weather: wet runways cut the
+    /// crosswind limit by 3 kt and the tailwind limit to 5 kt; snow (contaminated) cuts the crosswind limit by 7 kt.
+    pub fn wind_limits(&self, ty: crate::data::airlines::AircraftType) -> (f32, f32) {
+        use crate::data::airlines::AircraftType as T;
+        let mut xw = if ty == T::C172 { WIND_XW_LIGHT_KT } else if ty.is_heavy() { WIND_XW_HEAVY_KT } else { WIND_XW_KT };
+        let w = self.state.weather;
+        let wet = matches!(w, WeatherType::Rain | WeatherType::Thunderstorm | WeatherType::Snow | WeatherType::WindShear);
+        if w == WeatherType::Snow {
+            xw -= 7.0;
+        } else if wet {
+            xw -= 3.0;
+        }
+        (xw, if wet { WIND_TW_WET_KT } else { WIND_TW_DRY_KT })
+    }
+
+    /// Why runway `ri` is outside this type's wind limits ("tailwind 7 kt"), or None.
+    fn wind_excess(&self, ty: crate::data::airlines::AircraftType, ri: usize) -> Option<String> {
+        let (head, cross) = self.runway_wind(ri);
+        let (xl, tl) = self.wind_limits(ty);
+        if -head > tl {
+            Some(format!("tailwind {:.0} kt", -head))
+        } else if cross > xl {
+            Some(format!("crosswind {:.0} kt", cross))
+        } else {
+            None
+        }
+    }
+
+    /// When runway `ri` is outside the aircraft's wind limits AND another open runway is within them: the reason and
+    /// the best alternative (most headwind). None when the runway is fine, or when nothing better exists (the crew
+    /// then accepts what it gets, so the wind can never lock an airport up).
+    pub fn wind_runway_issue(&self, a: &Aircraft, ri: usize) -> Option<(String, usize)> {
+        if self.state.mode == GameMode::Landing {
+            return None;
+        }
+        let n = self.current_airport().runways.len();
+        let ri = ri % n;
+        let why = self.wind_excess(a.aircraft_type, ri)?;
+        let fod = self.fod_runway();
+        let best = (0..n)
+            .filter(|&r| r != ri && Some(r) != fod && self.wind_excess(a.aircraft_type, r).is_none())
+            .max_by(|&x, &y| self.runway_wind(x).0.total_cmp(&self.runway_wind(y).0))?;
+        Some((why, best))
+    }
+
+    /// After a wind change: arrivals whose runway is now outside their limits ask for another one, and departures
+    /// still at the gate are re-planned onto a runway inside their limits (pre-departure clearance, no call needed).
+    fn wind_shift_calls(&mut self, w: &WeatherType) {
+        if self.state.mode == GameMode::Landing {
+            return;
+        }
+        let ap = self.current_airport();
+        let mut calls = Vec::new();
+        let mut replan = Vec::new();
+        for a in &self.aircraft {
+            if let Some((why, alt)) = self.wind_runway_issue(a, a.assigned_runway) {
+                match a.phase {
+                    FlightPhase::InboundApproach | FlightPhase::FinalApproach | FlightPhase::GoAround if !a.cleared_to_land => {
+                        calls.push((a.radio_callsign.clone(), ap.runways[a.assigned_runway % ap.runways.len()].designator_a, why, ap.runways[alt].designator_a));
+                    }
+                    FlightPhase::AtGateTurnaround if !a.pushback_cleared => replan.push((a.id, alt)),
+                    _ => {}
+                }
+            }
+        }
+        for (id, alt) in replan {
+            if let Some(a) = self.aircraft.iter_mut().find(|a| a.id == id) {
+                a.assigned_runway = alt;
+            }
+        }
+        if !calls.is_empty() {
+            self.state.log_event(LogKind::Warning, ap.icao, &format!("Wind shift ({w:?}, {:03}/{:.0}): {} arrival(s) need another runway", self.state.wind_dir_deg as i32, self.state.wind_speed_kts, calls.len()));
+        }
+        for (cs, rw, why, alt) in calls {
+            self.state.push_paced_caption(&cs, "APPROACH", CaptionCategory::Radio, format!("{cs}: Tower, with the new wind runway {rw} is {why}, outside our limits — request runway {alt}."), 5.0, true, false);
+        }
+    }
+
+    /// The runway this aircraft should land on in the current wind: its assigned one, or the best alternative.
+    pub fn wind_runway(&self, a: &Aircraft) -> usize {
+        self.wind_runway_issue(a, a.assigned_runway).map(|(_, b)| b).unwrap_or(a.assigned_runway % self.current_airport().runways.len())
     }
 
     /// Seconds (and the leader's callsign) this aircraft still has to wait before departing behind a heavy / super's
@@ -808,6 +934,7 @@ impl Simulation {
             DisasterKind::Microburst => {
                 self.state.weather = WeatherType::WindShear;
                 self.state.wind_speed_kts = 34.0;
+                self.wind_shift_calls(&WeatherType::WindShear);
                 let msg = self.state.chat_engine.gen_emergency_callout(&mut self.rng, "MICROBURST", "ATIS", ap.runways[0].designator_a);
                 self.state.push_caption(
                     "ATIS Weather",
@@ -1048,6 +1175,21 @@ impl Simulation {
                 if let (Some(f), Some(a)) = (fod, self.aircraft.iter().find(|a| a.id == aircraft_id)) {
                     if runway_idx.map(|ri| ri % ap.runways.len()).unwrap_or(a.assigned_runway) == f {
                         return Err(format!("Runway {} is closed: debris reported, the ops jeep is on it. Use another runway or send {} around.", ap.runways[f].name, a.radio_callsign));
+                    }
+                }
+                if let Some(a) = self.aircraft.iter().find(|a| a.id == aircraft_id) {
+                    let target = runway_idx.unwrap_or(a.assigned_runway) % ap.runways.len();
+                    if let Some((why, alt)) = self.wind_runway_issue(a, target) {
+                        return Err(format!(
+                            "{}: unable runway {}, {why} — request runway {}",
+                            a.radio_callsign, ap.runways[target].designator_a, ap.runways[alt].designator_a
+                        ));
+                    }
+                    if target != a.assigned_runway % ap.runways.len() && a.phase == FlightPhase::FinalApproach && self.state.mode != GameMode::Landing {
+                        return Err(format!(
+                            "{} is on final for {} — too late to change runway. Send them around and clear the new runway on the next approach.",
+                            a.radio_callsign, ap.runways[a.assigned_runway % ap.runways.len()].designator_a
+                        ));
                     }
                 }
                 let ac = self
@@ -1416,12 +1558,10 @@ impl Simulation {
                     };
                     let next_w = options[self.rng.gen_range(0..options.len())];
                     self.state.weather = next_w;
-                    self.state.wind_speed_kts = match next_w {
-                        WeatherType::Thunderstorm => 26.0,
-                        WeatherType::Rain => 17.0,
-                        WeatherType::Snow => 14.0,
-                        _ => 9.0,
-                    };
+                    // the wind veers with the weather (staying within 60 degrees of what the airport is built for)
+                    self.state.wind_dir_deg = (prevailing_wind_deg(ap) + self.rng.gen_range(-60.0..60.0) + 360.0) % 360.0;
+                    self.wind_shift_calls(&next_w);
+                    self.state.wind_speed_kts = wind_speed_for(next_w);
                     self.state.advance_atis();
                     let atis = self.state.atis_letter;
                     let alt = self.state.altimeter_inhg;
@@ -1632,13 +1772,27 @@ impl Simulation {
             let used: Vec<String> = self.aircraft.iter().map(|a| a.assigned_gate_id.clone()).collect();
             let gates: Vec<_> = crate::data::airports::usable_gates(ap, &used);
             let gid = gates[self.rng.gen_range(0..gates.len())].clone();
-            let rw = self.rng.gen_range(0..ap.runways.len());
+            let mut rw = self.rng.gen_range(0..ap.runways.len());
             let inbound = self.rng.gen_bool(match rush {
                 Some(true) => 0.8,
                 Some(false) => 0.25,
                 None => 0.55,
             });
             let mut ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, inbound, rw, gid);
+            // runway in use: the tower plans traffic onto runways inside the type's wind limits
+            if self.state.mode != GameMode::Landing {
+                let ok: Vec<usize> = (0..ap.runways.len()).filter(|&r| self.wind_excess(ac.aircraft_type, r).is_none()).collect();
+                if !ok.is_empty() && !ok.contains(&rw) {
+                    rw = ok[self.rng.gen_range(0..ok.len())];
+                    if inbound {
+                        // a fresh arrival on the new runway's approach (the approach geometry depends on the runway)
+                        let gate = ac.assigned_gate_id.clone();
+                        ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, true, rw, gate);
+                    } else {
+                        ac.assigned_runway = rw;
+                    }
+                }
+            }
             if self.state.weather == WeatherType::Snow && !inbound {
                 ac.needs_deice = true;
             }
@@ -2891,6 +3045,7 @@ mod tests {
         sim.tower.cutscene = tower::CutsceneKind::None;
         sim.aircraft.clear();
         sim.state.wind_speed_kts = 10.0;
+        sim.state.wind_dir_deg = 280.0; // the drone drifts with the wind: keep it fixed for the numbers below
         sim.toggle_drone();
         assert!(sim.tower.drone.active);
         sim
@@ -3235,7 +3390,7 @@ mod taxi_flow_tests {
                     cmds.push(AtcCommand::DispatchArff { aircraft_id: Some(id) });
                 }
                 match a.phase {
-                    FlightPhase::InboundApproach | FlightPhase::FinalApproach if !a.cleared_to_land => cmds.push(AtcCommand::ClearLand { aircraft_id: id, runway_idx: None }),
+                    FlightPhase::InboundApproach | FlightPhase::FinalApproach if !a.cleared_to_land => cmds.push(AtcCommand::ClearLand { aircraft_id: id, runway_idx: Some(sim.wind_runway(a)) }),
                     FlightPhase::HoldShort | FlightPhase::LineUpAndWait if !a.cleared_for_takeoff => cmds.push(AtcCommand::ClearTakeoff { aircraft_id: id }),
                     FlightPhase::TaxiToGate | FlightPhase::TaxiToRunway | FlightPhase::TaxiToDeIce => {
                         if hm.contains("cross") {
@@ -3407,6 +3562,58 @@ mod difficulty_and_disaster_tests {
         ac.fuel_s = Some(fuel);
         sim.aircraft.push(ac);
         4242
+    }
+
+    #[test]
+    fn arrivals_refuse_a_runway_outside_their_wind_limits() {
+        use crate::data::airlines::AircraftType;
+        let mut sim = quiet_ksfo();
+        let ap = sim.current_airport();
+        // the default wind is a headwind on every runway the sim uses
+        for ri in 0..ap.runways.len() {
+            assert!(sim.runway_wind(ri).0 > 0.0, "runway {} starts with a tailwind", ap.runways[ri].designator_a);
+        }
+        let (r10, r1) = (0, 2);
+        assert_eq!(ap.runways[r1].designator_a, "1L");
+        // a thunderstorm blowing straight across 1L/1R, straight down 10L/10R
+        sim.state.weather = WeatherType::Thunderstorm;
+        sim.state.wind_speed_kts = 26.0;
+        sim.state.wind_dir_deg = ap.runways[r10].heading_deg;
+        let (head, cross) = sim.runway_wind(r1);
+        assert!(head.abs() < 1.0 && (cross - 26.0).abs() < 0.5, "{head} {cross}");
+        let id = low_fuel_arrival(&mut sim, 1e6);
+        {
+            let a = sim.aircraft.iter_mut().find(|a| a.id == id).unwrap();
+            a.fuel_s = None;
+            a.aircraft_type = AircraftType::A320;
+            a.assigned_runway = r1;
+            a.phase = FlightPhase::InboundApproach;
+        }
+        let a = sim.aircraft.iter().find(|a| a.id == id).unwrap().clone();
+        let (why, alt) = sim.wind_runway_issue(&a, r1).expect("26 kt across a wet runway is outside the limit");
+        assert!(why.contains("crosswind"), "{why}");
+        assert!(alt < 2, "the alternative must be a 10 runway, got {}", ap.runways[alt].designator_a);
+        // clearing the assigned runway is refused, clearing the requested one works
+        let err = sim.issue_command(AtcCommand::ClearLand { aircraft_id: id, runway_idx: None }).unwrap_err();
+        assert!(err.contains("unable runway 1L") && err.contains("request runway 10"), "{err}");
+        assert!(sim.issue_command(AtcCommand::ClearLand { aircraft_id: id, runway_idx: Some(alt) }).is_ok());
+        assert_eq!(sim.aircraft.iter().find(|a| a.id == id).unwrap().assigned_runway, alt);
+        // a crew on final cannot be switched any more
+        let id2 = 4343;
+        let mut b = a.clone();
+        b.id = id2;
+        b.phase = FlightPhase::FinalApproach;
+        b.cleared_to_land = false;
+        sim.aircraft.push(b);
+        assert!(sim.issue_command(AtcCommand::ClearLand { aircraft_id: id2, runway_idx: Some(alt) }).unwrap_err().contains("too late"));
+        // with no runway inside the limits the crew takes what it gets (the wind never locks the airport)
+        sim.state.wind_speed_kts = 60.0;
+        sim.state.wind_dir_deg = (ap.runways[r10].heading_deg + 135.0) % 360.0;
+        let a = sim.aircraft.iter().find(|a| a.id == id2).unwrap().clone();
+        assert!(sim.wind_runway_issue(&a, r1).is_none());
+        // light aircraft have a lower limit than heavies
+        assert!(sim.wind_limits(AircraftType::C172).0 < sim.wind_limits(AircraftType::A320).0);
+        assert!(sim.wind_limits(AircraftType::A320).0 < sim.wind_limits(AircraftType::B777).0);
     }
 
     fn departure(sim: &mut Simulation, id: u32, ty: crate::data::airlines::AircraftType, rolling: bool) {

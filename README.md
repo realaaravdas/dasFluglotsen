@@ -48,7 +48,9 @@ menu entries 1-4. Linux builds have no gamepad input.
 
 During a shift, watch for **rush hour** (a wave of arrivals or departures: handle enough movements before the timer runs
 out for a bonus) and **minimum fuel** arrivals (shown as `MIN FUEL m:ss`: clear them to land first or they divert). After a Heavy
-departs, lighter aircraft on that runway must wait for the **wake** to settle (the takeoff button counts down).
+departs, lighter aircraft on that runway must wait for the **wake** to settle (the takeoff button counts down). The **wind**
+shifts with the weather: when a runway gets too much tailwind or crosswind, crews ask for another one (the ATIS tab lists
+the wind on each runway).
 
 The in-game tutorial (main menu, or **Replay tutorial** in the pause menu) walks through all of it.
 

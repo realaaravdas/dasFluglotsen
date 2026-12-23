@@ -290,6 +290,33 @@ fn atis_tab(ui: &mut Ui, sim: &mut Simulation, snap: &UiSnapshot, dev: bool) {
                     .color(TEXT)
                     .size(14.5),
                 );
+                ui.add_space(6.0);
+                // wind on each runway in the direction it is used, against airliner limits
+                {
+                    use crate::data::airlines::AircraftType as T;
+                    let ap = sim.current_airport();
+                    let (xl, tl) = sim.wind_limits(T::A320);
+                    let (lxl, _) = sim.wind_limits(T::C172);
+                    egui::Grid::new("rwy_wind").num_columns(4).spacing(vec2(14.0, 2.0)).show(ui, |ui| {
+                        for h in ["RUNWAY", "HEAD / TAIL", "CROSS", ""] {
+                            ui.label(RichText::new(h).color(TEXT_MUTE).size(10.5).strong());
+                        }
+                        ui.end_row();
+                        for (ri, rw) in ap.runways.iter().enumerate() {
+                            let (head, cross) = sim.runway_wind(ri);
+                            let bad_t = -head > tl;
+                            let bad_x = cross > xl;
+                            ui.label(RichText::new(rw.designator_a).monospace().color(TEXT).size(12.5));
+                            let ht = if head >= 0.0 { format!("head {:.0} kt", head) } else { format!("tail {:.0} kt", -head) };
+                            ui.label(RichText::new(ht).monospace().size(12.5).color(if bad_t { RED } else { TEXT_DIM }));
+                            ui.label(RichText::new(format!("{:.0} kt", cross)).monospace().size(12.5).color(if bad_x { RED } else if cross > lxl { AMBER } else { TEXT_DIM }));
+                            let note = if bad_t || bad_x { "airliners refuse" } else if cross > lxl { "light aircraft refuse" } else { "" };
+                            ui.label(RichText::new(note).size(11.0).color(if bad_t || bad_x { RED } else { AMBER }));
+                            ui.end_row();
+                        }
+                    });
+                    muted(ui, &format!("Limits now: crosswind {:.0} kt (heavies {:.0}, light {:.0}), tailwind {:.0} kt. A crew only refuses when another runway is inside its limits.", xl, sim.wind_limits(T::B777).0, lxl, tl));
+                }
                 ui.add_space(8.0);
                 if !dev {
                     let h = snap.time_of_day_hours;

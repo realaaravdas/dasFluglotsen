@@ -1450,6 +1450,12 @@ fn route_card(ui: &mut Ui, sim: &Simulation, st: &mut DesktopUiState, a: &Aircra
 fn more_commands(ui: &mut Ui, sim: &Simulation, st: &mut DesktopUiState, snap: &UiSnapshot, a: &Aircraft) {
     let _ = sim;
     egui::CollapsingHeader::new(RichText::new("ALL COMMANDS").color(TEXT_DIM).size(11.5).strong()).default_open(false).show(ui, |ui| {
+        // the runway picker starts on the selected aircraft's runway (so "Clear to land" there means its own runway)
+        let sync = egui::Id::unique("rwy_cmd_sync");
+        if ui.ctx().data(|d| d.get_temp::<u32>(sync)) != Some(a.id) {
+            ui.ctx().data_mut(|d| d.insert_temp(sync, a.id));
+            st.selected_rwy_idx = a.assigned_runway;
+        }
         ui.horizontal(|ui| {
             let rw_label = snap.runways.get(st.selected_rwy_idx).map(|(_, n, ..)| n.clone()).unwrap_or_else(|| "RWY".to_string());
             egui::ComboBox::from_id_salt("rwy_cmd_combo").selected_text(format!("RWY {rw_label}")).show_ui(ui, |ui| {

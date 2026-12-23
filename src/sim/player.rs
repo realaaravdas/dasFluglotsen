@@ -1444,7 +1444,7 @@ impl Simulation {
             let hm = a.hold_msg.as_str();
             let cmd: Option<(&str, AtcCommand)> = match a.phase {
                 FlightPhase::InboundApproach | FlightPhase::FinalApproach if !a.cleared_to_land && dist2d(pos, ap.runway_endpoints(&ap.runways[rw]).0) < 7000.0 => {
-                    Some(("cleared to land", AtcCommand::ClearLand { aircraft_id: id, runway_idx: None }))
+                    Some(("cleared to land", AtcCommand::ClearLand { aircraft_id: id, runway_idx: Some(self.wind_runway(a)) }))
                 }
                 FlightPhase::TaxiToGate | FlightPhase::TaxiToRunway | FlightPhase::TaxiToDeIce if hm.contains("cross") => Some(("cross runway", AtcCommand::CrossRunway { aircraft_id: id })),
                 FlightPhase::TaxiToGate | FlightPhase::TaxiToRunway | FlightPhase::TaxiToDeIce if hm.contains("continue") => Some(("continue taxi", AtcCommand::ContinueTaxi { aircraft_id: id })),

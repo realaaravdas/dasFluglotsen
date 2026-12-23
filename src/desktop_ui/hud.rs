@@ -396,13 +396,22 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
             });
             if sim.tower.drone.active {
                 // flying: the cab extras are out of reach, only the recall matters
-                ui.label(RichText::new("Flying the drone   B recall   Tab ATC").size(11.0).color(TEXT_MUTE));
+                let km = &st.keymap;
+                use super::keymap::Action as A;
+                ui.label(RichText::new(format!("Flying the drone   {} recall   {} ATC", km.label(A::Drone), km.label(A::Computer))).size(11.0).color(TEXT_MUTE));
                 if btn(ui, "Recall drone  [B]", Kind::Primary).clicked() {
                     st.requests.push(UiReq::ToggleDrone);
                 }
                 return;
             }
-            let hint = if st.look_locked { "WASD move   Mouse look   Click / E use   Hold Alt: cursor   Tab ATC   B drone" } else { "WASD move   Tab ATC   B drone   Esc menu   Balcony: east door" };
+            use super::keymap::Action as A;
+            let km = &st.keymap;
+            let mv = format!("{}{}{}{}", km.label(A::Forward), km.label(A::Left), km.label(A::Back), km.label(A::Right));
+            let hint = if st.look_locked {
+                format!("{mv} move   Mouse look   Click / {} use   Hold Alt: cursor   {} ATC   {} drone", km.label(A::Interact), km.label(A::Computer), km.label(A::Drone))
+            } else {
+                format!("{mv} move   {} ATC   {} drone   Esc menu   Balcony: east door", km.label(A::Computer), km.label(A::Drone))
+            };
             ui.add(egui::Label::new(RichText::new(hint).size(11.0).color(TEXT_MUTE)).wrap());
             if !st.hud_actions_open {
                 return;
@@ -519,6 +528,43 @@ pub fn toast(ctx: &egui::Context, st: &mut DesktopUiState) {
 }
 
 // ------------------------------------------------------------------ pause / settings
+/// Rebindable keys: click a slot, then press the new key (Esc cancels, Backspace clears).
+fn controls_panel(ui: &mut egui::Ui, st: &mut DesktopUiState) {
+    use super::keymap::{key_label, ACTIONS};
+    ui.horizontal(|ui| {
+        section_label(ui, "Controls");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.add(egui::Button::new(RichText::new("Reset to defaults").size(11.5).color(TEXT_DIM)).frame(false)).clicked() {
+                st.keymap = super::keymap::Keymap::default();
+            }
+        });
+    });
+    muted(ui, "Click a key, then press the new one. Esc cancels, Backspace clears. Esc, Enter, Alt and 1-5 are fixed.");
+    ui.add_space(4.0);
+    let listening = st.keymap.listening;
+    egui::Grid::new("controls_grid").num_columns(3).spacing([10.0, 4.0]).show(ui, |ui| {
+        for (i, (_, _, label, ..)) in ACTIONS.iter().enumerate() {
+            ui.label(RichText::new(*label).color(TEXT_DIM).size(12.5));
+            for slot in 0..2 {
+                let waiting = listening == Some((i, slot));
+                let txt = if waiting {
+                    "press a key...".to_string()
+                } else {
+                    st.keymap.slot(i, slot).map(key_label).unwrap_or_else(|| "-".to_string())
+                };
+                let b = egui::Button::new(RichText::new(txt).monospace().size(12.0).color(if waiting { AMBER } else { TEXT }))
+                    .min_size(vec2(96.0, 22.0))
+                    .stroke(Stroke::new(1.0, if waiting { AMBER } else { rgba(TEXT_MUTE, 90) }));
+                if ui.add(b).clicked() {
+                    st.keymap.listening = if waiting { None } else { Some((i, slot)) };
+                }
+            }
+            ui.end_row();
+        }
+    });
+}
+
+
 #[allow(clippy::too_many_arguments)]
 pub fn pause_panel(
     ctx: &egui::Context,
@@ -570,6 +616,10 @@ pub fn pause_panel(
                 gpu_picker(ui, st);
             }
             ui.horizontal(|ui| {
+                ui.checkbox(&mut st.perf.vsync, "VSync");
+                ui.checkbox(&mut st.perf.overlay, "Performance overlay  [F3]");
+            });
+            ui.horizontal(|ui| {
                 ui.label(RichText::new("Mouse sensitivity").color(TEXT_DIM));
                 ui.add(egui::Slider::new(&mut st.mouse_sens, 0.2..=3.0).fixed_decimals(2));
                 ui.checkbox(&mut st.invert_y, "Invert Y");
@@ -592,6 +642,8 @@ pub fn pause_panel(
                 }
             });
             ui.checkbox(&mut st.audio.muted, "Mute all audio  [M]");
+            rule(ui);
+            controls_panel(ui, st);
             rule(ui);
             section_label(ui, "Gameplay");
             ui.add_space(4.0);

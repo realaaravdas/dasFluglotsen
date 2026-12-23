@@ -33,7 +33,15 @@ the start screen or in the pause menu.
 | **M** | mute all audio |
 | **Esc** | close the top menu, otherwise open the pause menu (settings, save, exit) |
 | **F11** | fullscreen |
+| **F3** | performance overlay (fps, frame-time percentiles, CPU timings) |
 | Radar | mouse wheel zooms at the cursor, drag pans, right click or Backspace removes the last route node |
+
+Every key except Esc, Enter, Alt and 1-5 can be changed in the pause menu under **Controls**.
+
+**Gamepad (Windows and macOS):** left stick moves, right stick looks (or moves a pointer while a menu or the computer
+is open), **A** clicks / uses, **B** goes back, **Y** opens the computer, **X** asks for cover, **RB** stops tracking,
+**View** launches the drone, **Menu** pauses, **LB** walks briskly, **RT / LT** fly the drone up / down, the D-pad picks
+menu entries 1-4. Linux builds have no gamepad input.
 
 The in-game tutorial (main menu, or **Replay tutorial** in the pause menu) walks through all of it.
 
@@ -47,7 +55,8 @@ Everything lives in one folder:
 | File | What |
 |---|---|
 | `save.dfl` | your career, autosaved every 10 seconds and on exit (a `DFL1:` save code you can also copy from the Save tab) |
-| `settings.cfg` | difficulty, UI scale, mouse sensitivity, invert Y, graphics card, audio volumes, mute, developer tools |
+| `settings.cfg` | difficulty, UI scale, mouse sensitivity, invert Y, graphics card, audio volumes, mute, developer tools, vsync, performance overlay, key bindings |
+| `benchmark.txt` | the result of the last `--benchmark` run |
 | `crash.log` | written if the game crashes: please attach it to a bug report |
 
 Developer tools (pause menu, Gameplay) unlock the time-of-day, weather and emergency trigger controls in the ATIS tab.
@@ -61,9 +70,20 @@ Developer tools (pause menu, Gameplay) unlock the time-of-day, weather and emerg
 
 Tests: `cargo test --lib`.
 
+## Benchmark
+
+```bash
+cargo run --release --bin das_fluglotsen_desktop -- --benchmark 60
+```
+
+On Windows: `dasFluglotsen.exe --benchmark 60`. It starts a free shift at KSFO, lets traffic build up, turns vsync
+off, pans once around the cab for the given number of seconds and writes average fps, 1 % low and frame-time
+percentiles to `benchmark.txt` in the settings folder. Your save and settings are not touched.
+
 ## Known limitations
 
-- Real-GPU frame times have not been measured; development ran on a software Vulkan renderer.
-- No gamepad support and no key rebinding.
+- Real-GPU frame times have not been measured yet; development ran on a software Vulkan renderer. Running the
+  benchmark above on your machine and sharing `benchmark.txt` helps.
+- Gamepad input is untested on a real pad and not available on Linux.
 - Only KSFO has the detailed tower interior, terrain, trees and security cameras.
 - The web (WASM) build is no longer maintained.

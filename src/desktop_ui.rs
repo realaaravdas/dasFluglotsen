@@ -13,6 +13,9 @@ pub(crate) mod game;
 mod hud;
 mod world;
 pub(crate) mod ops;
+pub mod perf;
+pub mod keymap;
+pub mod gamepad;
 pub mod radar;
 pub mod theme;
 
@@ -102,6 +105,10 @@ pub struct DesktopUiState {
     pub audio: crate::audio::spatial::AudioSettings,
     /// developer tools: time / weather / disaster controls in the ATIS tab (off in normal play; settings.cfg `dev_mode`)
     pub dev_mode: bool,
+    /// frame-time overlay (F3), vsync and benchmark progress; filled by the desktop app every frame
+    pub perf: perf::PerfInfo,
+    /// rebindable keyboard controls (pause menu Controls section, `key_*` lines in settings.cfg)
+    pub keymap: keymap::Keymap,
 }
 
 impl Default for DesktopUiState {
@@ -145,6 +152,8 @@ impl Default for DesktopUiState {
             cctv: cctv::CctvUi::default(),
             audio: crate::audio::spatial::AudioSettings::default(),
             dev_mode: false,
+            perf: perf::PerfInfo::default(),
+            keymap: keymap::Keymap::default(),
         }
     }
 }
@@ -374,6 +383,7 @@ pub fn draw_desktop_ui(
     if ui_state.pause_open && snap.cutscene == CutsceneKind::None {
         hud::pause_panel(&ctx, sim, ui_state, &snap, save_disk_fn, toggle_fullscreen_req);
     }
+    perf::draw(&ctx, &ui_state.perf, &ui_state.gpu_active, sim.aircraft.len());
     drain_requests(sim, ui_state, &ctx);
 }
 

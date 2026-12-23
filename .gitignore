@@ -1,8 +1,8 @@
 /target/
 /dist/
 /dist-desktop/
-Cargo.lock
 *.log
 .DS_Store
 Thumbs.db
 __pycache__/
+*.whl

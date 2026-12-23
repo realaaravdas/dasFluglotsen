@@ -1265,14 +1265,17 @@ pub fn aircraft_card(ui: &mut Ui, sim: &Simulation, st: &mut DesktopUiState, a: 
     let rail = if a.emergency != EmergencyKind::None { RED } else { status.sev.color() };
     let fr = theme::rail_frame(rail, 10).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(&a.radio_callsign).color(Color32::WHITE).strong().size(20.0));
             ui.label(RichText::new(&sa.aircraft_type).color(TEXT_DIM).monospace().size(13.0));
+        });
+        // the phase chip sits on the airline line so a long callsign never runs under it in a narrow panel
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&sa.airline_name).color(TEXT_MUTE).size(12.5));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 chip(ui, &ops::phase_name(a.phase).to_uppercase(), if ops::is_airborne(a.phase) { CYAN } else { GREEN });
             });
         });
-        ui.label(RichText::new(&sa.airline_name).color(TEXT_MUTE).size(12.5));
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
             let ap = sim.current_airport();

@@ -1319,8 +1319,10 @@ impl Simulation {
             }
         }
 
+        // a cutscene freezes the shift: the clock, weather, emergencies and live traffic wait until it ends
+        let frozen = self.tower.cutscene != CutsceneKind::None && self.state.mode != GameMode::Landing;
         // Advance daylight cycle & shifts when not on Landing screen
-        if self.state.mode != GameMode::Landing {
+        if self.state.mode != GameMode::Landing && !frozen {
             let hours_per_sec = (1.0 / 45.0) * self.state.time_scale;
             let prev_shift = self.state.shift_period;
             self.state.time_of_day_hours += hours_per_sec * dt;
@@ -1470,6 +1472,10 @@ impl Simulation {
                 format!("Arrived at {}! Consoles ready.", tname),
                 4.5,
             );
+        }
+
+        if frozen {
+            return;
         }
 
         // Colleague ambient callouts
@@ -3224,6 +3230,32 @@ mod difficulty_and_disaster_tests {
         });
         sim.tick(0.1);
         assert!(sim.active_disaster.is_none());
+    }
+
+    #[test]
+    fn a_cutscene_freezes_the_shift() {
+        let mut sim = Simulation::new();
+        sim.start_freeform("KSFO", Some(12.0), Some(WeatherType::Clear));
+        sim.tower.cutscene = CutsceneKind::None;
+        for _ in 0..600 {
+            if !sim.aircraft.is_empty() {
+                break;
+            }
+            sim.tick(0.1);
+        }
+        assert!(!sim.aircraft.is_empty());
+        sim.tower.cutscene = CutsceneKind::TowerShuttle;
+        sim.tower.cutscene_t = 0.0;
+        let hour = sim.state.time_of_day_hours;
+        let n = sim.aircraft.len();
+        let pos: Vec<[f32; 3]> = sim.aircraft.iter().map(|a| a.pos).collect();
+        for _ in 0..50 {
+            sim.tick(0.1);
+        }
+        assert_eq!(sim.state.time_of_day_hours, hour, "clock holds");
+        assert_eq!(sim.aircraft.len(), n, "no spawns");
+        let pos2: Vec<[f32; 3]> = sim.aircraft.iter().map(|a| a.pos).collect();
+        assert_eq!(pos, pos2, "traffic holds");
     }
 
     #[test]

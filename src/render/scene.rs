@@ -892,7 +892,16 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
 
     // 12. AAA Multi-Part Aircraft
     crate::render::fx::update(sim, time_s);
+    // during a cutscene the shift is frozen (sim/mod.rs `frozen`): leave out live aircraft that would hang in the
+    // air or sit on a runway, so only the scripted props move through the shots
+    let in_cutscene = sim.tower.cutscene != crate::sim::tower::CutsceneKind::None;
     for ac in &sim.aircraft {
+        use crate::sim::aircraft::FlightPhase as P;
+        if in_cutscene
+            && matches!(ac.phase, P::InboundApproach | P::FinalApproach | P::LandingRollout | P::TakeoffRoll | P::Climbout | P::GoAround | P::Departed | P::LineUpAndWait)
+        {
+            continue;
+        }
         push_aircraft(batches, ac, time_s, night);
         if real && matches!(ac.phase, crate::sim::aircraft::FlightPhase::AtGateTurnaround) && ac.pos[1] < 1.0 {
             let sv = batches.suppress;

@@ -52,6 +52,10 @@ egui-wgpu = { version = "0.38.0", default-features = false, features = ["winit"]
 egui-winit = { version = "0.38.0", default-features = false, features = ["clipboard"] }
 rodio = { version = "0.21", default-features = false, features = ["playback"] }
 
+# gamepads: gilrs needs libudev at build time on Linux, so pads are read on Windows and macOS only
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+gilrs = "0.11"
+
 [profile.release]
 opt-level = 3
 lto = true

@@ -16,6 +16,7 @@ use winit::dpi::LogicalSize;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
+use das_fluglotsen::desktop_ui::keymap::Action;
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowAttributes, WindowId};
 
 fn desktop_save_path() -> PathBuf {
@@ -43,7 +44,7 @@ fn save_settings(sim: &Simulation, ui: &DesktopUiState, save: &PathBuf) {
     let _ = std::fs::write(
         p,
         format!(
-            "difficulty={:.3}\nui_scale={:.3}\nmouse_sens={:.3}\ninvert_y={}\ngpu={}\nvol_master={:.3}\nvol_voice={:.3}\nvol_ambience={:.3}\nmuted={}\ndev_mode={}\n",
+            "difficulty={:.3}\nui_scale={:.3}\nmouse_sens={:.3}\ninvert_y={}\ngpu={}\nvol_master={:.3}\nvol_voice={:.3}\nvol_ambience={:.3}\nmuted={}\ndev_mode={}\nvsync={}\nperf_overlay={}\n",
             sim.state.difficulty.level,
             ui.ui_scale,
             ui.mouse_sens,
@@ -53,8 +54,10 @@ fn save_settings(sim: &Simulation, ui: &DesktopUiState, save: &PathBuf) {
             ui.audio.voice,
             ui.audio.ambience,
             if ui.audio.muted { 1 } else { 0 },
-            if ui.dev_mode { 1 } else { 0 }
-        ),
+            if ui.dev_mode { 1 } else { 0 },
+            if ui.perf.vsync { 1 } else { 0 },
+            if ui.perf.overlay { 1 } else { 0 }
+        ) + &ui.keymap.to_cfg(),
     );
 }
 
@@ -64,6 +67,9 @@ fn load_settings(sim: &mut Simulation, ui: &mut DesktopUiState, save: &PathBuf) 
         if let Some((k, v)) = line.split_once('=') {
             if k.trim() == "gpu" {
                 ui.gpu_pref = v.trim().to_string();
+                continue;
+            }
+            if ui.keymap.read_cfg(k.trim(), v.trim()) {
                 continue;
             }
             match (k.trim(), v.trim().parse::<f32>()) {
@@ -76,6 +82,8 @@ fn load_settings(sim: &mut Simulation, ui: &mut DesktopUiState, save: &PathBuf) 
                 ("vol_ambience", Ok(v)) => ui.audio.ambience = v.clamp(0.0, 1.0),
                 ("muted", Ok(v)) => ui.audio.muted = v > 0.5,
                 ("dev_mode", Ok(v)) => ui.dev_mode = v > 0.5,
+                ("vsync", Ok(v)) => ui.perf.vsync = v > 0.5,
+                ("perf_overlay", Ok(v)) => ui.perf.overlay = v > 0.5,
                 _ => {}
             }
         }
@@ -98,8 +106,49 @@ fn load_from_disk(sim: &mut Simulation, path: &PathBuf) -> Result<(), String> {
     Ok(())
 }
 
+/// `--benchmark [seconds]`: a fixed KSFO scene (17:15, live traffic, slow 360-degree pan from the cab) with vsync
+/// off; frame times after a 3 s warm-up go to `benchmark.txt` next to the save, then the game exits.
+struct Bench {
+    secs: f32,
+    /// warm-up: frames and seconds rendered before measuring (the first frames compile pipelines and upload assets)
+    warm_frames: u32,
+    warm_t: f32,
+    /// seconds measured so far
+    t: f32,
+    samples: Vec<f32>,
+}
+
+impl Bench {
+    fn warming(&self) -> bool {
+        self.warm_frames < 30 || self.warm_t < BENCH_WARMUP_S
+    }
+    fn done(&self) -> bool {
+        !self.warming() && self.t >= self.secs
+    }
+}
+
+const BENCH_WARMUP_S: f32 = 3.0;
+
+/// An input command shared by the keyboard and the gamepad.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Cmd {
+    Escape,
+    Menu(u8),
+    Act(Action),
+}
+
 struct DesktopApp {
     smoke_test: bool,
+    bench: Option<Bench>,
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    gilrs: Option<gilrs::Gilrs>,
+    /// gamepad buttons held last frame (edge detection), sprint/up/down held this frame
+    pad_prev: u32,
+    pad_held: (bool, bool, bool),
+    /// on-screen pointer driven by the right stick while the mouse cursor is free (menus, computer)
+    pad_cursor: Option<egui::Pos2>,
+    /// A was pressed: click at this point in the next egui pass
+    pad_click: Option<egui::Pos2>,
     shoot_frames: Option<u32>,
     save_path: PathBuf,
     window: Option<Arc<Window>>,
@@ -118,6 +167,7 @@ struct DesktopApp {
     pending_pitch: f32,
     start_time: Instant,
     last_frame: Instant,
+    prev_frame_raw: Instant,
     autosave_accum: f32,
     fps_smooth: f32,
     smoke_frames: u32,
@@ -127,13 +177,20 @@ struct DesktopApp {
 
 impl DesktopApp {
     fn new(smoke_test: bool) -> Self {
+        let bench = std::env::args().position(|a| a == "--benchmark").map(|i| Bench {
+            secs: std::env::args().nth(i + 1).and_then(|v| v.parse::<f32>().ok()).unwrap_or(60.0).clamp(5.0, 600.0),
+            warm_frames: 0,
+            warm_t: 0.0,
+            t: 0.0,
+            samples: Vec::new(),
+        });
         let save_path = if smoke_test {
             std::env::temp_dir().join("dasFluglotsen_smoke.dfl")
         } else {
             desktop_save_path()
         };
         let mut sim = Simulation::new();
-        if smoke_test || (std::env::args().any(|a| a == "--shoot") && std::env::var("DFL_LANDING").is_err()) {
+        if smoke_test || bench.is_some() || (std::env::args().any(|a| a == "--shoot") && std::env::var("DFL_LANDING").is_err()) {
             let hour = std::env::var("DFL_HOUR").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(17.25);
             let icao = std::env::var("DFL_ICAO").unwrap_or_else(|_| "KSFO".to_string());
             let parse_wx = |w: String| {
@@ -181,6 +238,20 @@ impl DesktopApp {
         if std::env::var("DFL_DEV").is_ok() {
             ui_state.dev_mode = true;
         }
+        if std::env::var("DFL_PERF").is_ok() {
+            ui_state.perf.overlay = true;
+        }
+        if let Some(b) = &bench {
+            // skip the entry cutscene and let traffic build up for 90 s so the scene is busy
+            sim.tower.cutscene = CutsceneKind::None;
+            let mut t = 0.0;
+            while t < 90.0 {
+                sim.tick(0.25);
+                t += 0.25;
+            }
+            ui_state.perf.benchmark = Some((0.0, b.secs));
+            ui_state.perf.vsync = false;
+        }
         // debug / screenshot knobs
         if let Some(d) = std::env::var("DFL_DIFF").ok().and_then(|v| v.parse::<f32>().ok()) {
             sim.state.difficulty.level = d.clamp(0.0, 1.0);
@@ -217,6 +288,13 @@ impl DesktopApp {
         let now = Instant::now();
         Self {
             smoke_test,
+            bench,
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            gilrs: gilrs::Gilrs::new().ok(),
+            pad_prev: 0,
+            pad_held: (false, false, false),
+            pad_cursor: None,
+            pad_click: None,
             shoot_frames: std::env::args().position(|a| a == "--shoot").and_then(|i| std::env::args().nth(i + 1)).and_then(|v| v.parse().ok()),
             save_path,
             window: None,
@@ -233,17 +311,197 @@ impl DesktopApp {
             pending_pitch: 0.0,
             start_time: now,
             last_frame: now,
+            prev_frame_raw: now,
             autosave_accum: 0.0,
             fps_smooth: 60.0,
             smoke_frames: 0,
             was_paused: false,
             // voices: off in smoke/--shoot runs unless DFL_AUDIO=1; never fatal without banks / sound card
-            audio: if (smoke_test || std::env::args().any(|a| a == "--shoot")) && std::env::var("DFL_AUDIO").is_err() {
+            audio: if (smoke_test || std::env::args().any(|a| a == "--shoot" || a == "--benchmark")) && std::env::var("DFL_AUDIO").is_err() {
                 das_fluglotsen::audio::AudioEngine::disabled()
             } else {
                 das_fluglotsen::audio::AudioEngine::new()
             },
         }
+    }
+
+    /// First connected gamepad, or a disconnected state (always on Linux, where gilrs is not built in).
+    fn read_pad(&mut self) -> das_fluglotsen::desktop_ui::gamepad::PadState {
+        #[allow(unused_mut)]
+        let mut st = das_fluglotsen::desktop_ui::gamepad::PadState::default();
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        if let Some(g) = self.gilrs.as_mut() {
+            use das_fluglotsen::desktop_ui::gamepad::btn;
+            use gilrs::{Axis, Button};
+            while g.next_event().is_some() {}
+            if let Some((_, gp)) = g.gamepads().find(|(_, gp)| gp.is_connected()) {
+                st.connected = true;
+                st.lx = gp.value(Axis::LeftStickX);
+                st.ly = gp.value(Axis::LeftStickY);
+                st.rx = gp.value(Axis::RightStickX);
+                st.ry = gp.value(Axis::RightStickY);
+                st.lt = gp.button_data(Button::LeftTrigger2).map(|d| d.value()).unwrap_or(0.0);
+                st.rt = gp.button_data(Button::RightTrigger2).map(|d| d.value()).unwrap_or(0.0);
+                for (b, bit) in [
+                    (Button::South, btn::A),
+                    (Button::East, btn::B),
+                    (Button::West, btn::X),
+                    (Button::North, btn::Y),
+                    (Button::LeftTrigger, btn::LB),
+                    (Button::RightTrigger, btn::RB),
+                    (Button::Start, btn::START),
+                    (Button::Select, btn::SELECT),
+                    (Button::LeftThumb, btn::LSTICK),
+                    (Button::RightThumb, btn::RSTICK),
+                    (Button::DPadUp, btn::UP),
+                    (Button::DPadDown, btn::DOWN),
+                    (Button::DPadLeft, btn::LEFT),
+                    (Button::DPadRight, btn::RIGHT),
+                ] {
+                    if gp.is_pressed(b) {
+                        st.buttons |= bit;
+                    }
+                }
+            }
+        }
+        st
+    }
+
+    /// Apply this frame's gamepad: look, pointer, held buttons and commands. Returns (forward, right).
+    fn apply_pad(&mut self, window: &Window, dt: f32) -> (f32, f32) {
+        use das_fluglotsen::desktop_ui::gamepad::{map, PadCmd};
+        let pad = self.read_pad();
+        let out = map(&pad, self.pad_prev, dt, self.ui_state.mouse_sens, self.ui_state.invert_y);
+        self.pad_prev = pad.buttons;
+        self.pad_held = (out.sprint, out.up, out.down);
+        if !pad.connected {
+            self.pad_cursor = None;
+            return (0.0, 0.0);
+        }
+        let size = window.inner_size();
+        let ppp = self.egui_ctx.pixels_per_point().max(0.1);
+        let screen = egui::vec2(size.width as f32 / ppp, size.height as f32 / ppp);
+        if self.look_grabbed {
+            self.pending_yaw += out.yaw;
+            self.pending_pitch += out.pitch;
+            self.pad_cursor = None;
+        } else if out.cursor != [0.0, 0.0] || self.pad_cursor.is_some() {
+            let c = self.pad_cursor.get_or_insert(egui::pos2(screen.x * 0.5, screen.y * 0.5));
+            c.x = (c.x + out.cursor[0]).clamp(0.0, screen.x);
+            c.y = (c.y + out.cursor[1]).clamp(0.0, screen.y);
+        }
+        for c in out.cmds {
+            match c {
+                PadCmd::Click => {
+                    if self.look_grabbed {
+                        // like a left click with the mouse locked: panels / tags under the crosshair, else use the object
+                        if !self.egui_ctx.is_pointer_over_egui() {
+                            if self.sim.player.fids_open.is_some() {
+                                self.sim.player.fids_open = None;
+                            } else {
+                                self.sim.interact_focused();
+                            }
+                        }
+                        self.pad_click = Some(egui::pos2(screen.x * 0.5, screen.y * 0.5));
+                    } else {
+                        self.pad_click = Some(*self.pad_cursor.get_or_insert(egui::pos2(screen.x * 0.5, screen.y * 0.5)));
+                    }
+                }
+                PadCmd::Back => self.command(Cmd::Escape, window),
+                PadCmd::Pause => {
+                    if self.ui_state.pause_open {
+                        self.ui_state.pause_open = false;
+                    } else if self.sim.state.mode != GameMode::Landing && self.sim.tower.cutscene == CutsceneKind::None {
+                        self.ui_state.pause_open = true;
+                    }
+                }
+                PadCmd::Computer => self.command(Cmd::Act(Action::Computer), window),
+                PadCmd::Cover => self.command(Cmd::Act(Action::Cover), window),
+                PadCmd::StopTracking => self.command(Cmd::Act(Action::StopTracking), window),
+                PadCmd::Drone => self.command(Cmd::Act(Action::Drone), window),
+                PadCmd::Menu(n) => self.command(Cmd::Menu(n), window),
+            }
+        }
+        (out.fwd, out.right)
+    }
+
+    /// One input command from the keyboard or the gamepad.
+    fn command(&mut self, cmd: Cmd, window: &Window) {
+            use das_fluglotsen::desktop_ui::keymap::Action as A;
+            let (code, act, digit) = match cmd {
+                Cmd::Escape => (Some(KeyCode::Escape), None, None),
+                Cmd::Menu(n) => (None, None, Some(n)),
+                Cmd::Act(a) => (None, Some(a), None),
+            };
+            if self.sim.tower.cctv_open && (code == Some(KeyCode::Escape) || act == Some(A::Computer)) {
+                // the security-camera viewer owns the computer key / Esc while it is open
+                self.sim.tower.cctv_open = false;
+                self.sim.tower.cctv_pose = None;
+            } else if self.sim.tower.stair_menu_open && (code == Some(KeyCode::Escape) || act == Some(A::Interact)) {
+                // the stairwell menu closes with Esc or the interact key (which opened it)
+                self.sim.tower.stair_menu_open = false;
+            } else if code == Some(KeyCode::Escape) {
+                if self.sim.state.mode == GameMode::Landing {
+                } else if self.ui_state.pause_open {
+                    self.ui_state.pause_open = false;
+                } else if self.sim.player.fids_open.is_some() {
+                    self.sim.player.fids_open = None;
+                } else if self.sim.player.radio_open {
+                    self.sim.player.radio_open = false;
+                } else if self.sim.player.ride.map(|r| r.phase == das_fluglotsen::sim::player::RidePhase::Menu).unwrap_or(false) {
+                    self.sim.elevator_cancel();
+                } else if self.sim.tower.computer_open {
+                    self.sim.tower.computer_open = false;
+                } else if self.ui_state.globe_open {
+                    self.ui_state.globe_open = false;
+                    self.ui_state.globe.fly = None;
+                    self.ui_state.globe_launch = None;
+                } else if self.sim.tower.tracking_ac.is_some() {
+                    self.sim.stop_tracking();
+                } else if self.sim.tower.cutscene == CutsceneKind::None {
+                    self.ui_state.pause_open = true;
+                }
+            } else if let Some(n) = digit {
+                self.sim.player_menu_key(n as usize);
+            } else {
+                match act {
+                    Some(A::Interact) => {
+                        if self.sim.player.fids_open.is_some() {
+                            self.sim.player.fids_open = None;
+                        } else {
+                            self.sim.interact_focused();
+                        }
+                    }
+                    Some(A::Flashlight) => self.sim.toggle_flashlight(),
+                    Some(A::DropItem) => self.sim.drop_held_item(),
+                    Some(A::Radio) => self.sim.toggle_radio_menu(),
+                    Some(A::Cover) => self.sim.relief_hotkey(),
+                    Some(A::StopTracking) => self.sim.stop_tracking(),
+                    Some(A::Drone) if !self.sim.player.is_away() => self.sim.toggle_drone(),
+                    Some(A::Mute) => {
+                        self.ui_state.audio.muted = !self.ui_state.audio.muted;
+                        let key = self.ui_state.keymap.label(A::Mute);
+                        let txt = if self.ui_state.audio.muted { format!("All audio muted ({key})") } else { format!("Audio on ({key})") };
+                        self.sim.state.push_caption("Audio", "AUDIO", das_fluglotsen::state::captions::CaptionCategory::System, txt, 2.0);
+                    }
+                    Some(A::Computer) => {
+                        if self.sim.state.mode != GameMode::Landing {
+                            self.sim.try_open_computer();
+                        }
+                    }
+                    Some(A::PerfOverlay) => self.ui_state.perf.overlay = !self.ui_state.perf.overlay,
+                    Some(A::Fullscreen) => {
+                        let fs = if window.fullscreen().is_some() { None } else { Some(Fullscreen::Borderless(None)) };
+                        window.set_fullscreen(fs);
+                    }
+                    _ => {}
+                }
+            }
+    }
+
+    /// Scripted runs (smoke test, benchmark) never write the player's save or settings.
+    fn persists(&self) -> bool {
+        !self.smoke_test && self.bench.is_none()
     }
 
     /// Should the mouse drive the camera right now (Phasmophobia-style) rather than a free cursor?
@@ -252,6 +510,7 @@ impl DesktopApp {
         let alt = self.keys.contains(&KeyCode::AltLeft) || self.keys.contains(&KeyCode::AltRight);
         self.focused
             && !self.smoke_test
+            && self.bench.is_none()
             && self.shoot_frames.is_none()
             && !alt
             && self.sim.state.mode != GameMode::Landing
@@ -295,36 +554,57 @@ impl DesktopApp {
             return;
         };
         self.update_mouse_grab(&window);
+        let persists = self.persists();
         let now = Instant::now();
         let dt = (now - self.last_frame).as_secs_f32().clamp(0.0005, 0.1);
         self.last_frame = now;
         let inst_fps = 1.0 / dt.max(0.001);
         self.fps_smooth = self.fps_smooth * 0.9 + inst_fps * 0.1;
+        // measured, unclamped frame time for the performance overlay / benchmark
+        let frame_ms = (now - self.prev_frame_raw).as_secs_f32() * 1000.0;
+        self.prev_frame_raw = now;
+        self.ui_state.perf.push_frame(frame_ms);
+        if let Some(b) = &mut self.bench {
+            if b.warming() {
+                b.warm_frames += 1;
+                b.warm_t += frame_ms / 1000.0;
+            } else {
+                b.t += frame_ms / 1000.0;
+                b.samples.push(frame_ms);
+            }
+            self.ui_state.perf.benchmark = Some((b.t, b.secs));
+            // one slow turn round the cab over the measured time
+            self.pending_yaw += 360.0 / b.secs * frame_ms / 1000.0;
+        }
+        let smooth = |old: f32, new: f32| if old <= 0.0 { new } else { old * 0.92 + new * 0.08 };
 
-        let mut fwd = 0.0_f32;
-        let mut right = 0.0_f32;
+        let (mut fwd, mut right) = self.apply_pad(&window, dt);
         if !self.egui_ctx.egui_wants_keyboard_input() {
-            if self.keys.contains(&KeyCode::KeyW) || self.keys.contains(&KeyCode::ArrowUp) {
+            let km = &self.ui_state.keymap;
+            if km.held(Action::Forward, &self.keys) {
                 fwd += 1.0;
             }
-            if self.keys.contains(&KeyCode::KeyS) || self.keys.contains(&KeyCode::ArrowDown) {
+            if km.held(Action::Back, &self.keys) {
                 fwd -= 1.0;
             }
-            if self.keys.contains(&KeyCode::KeyD) || self.keys.contains(&KeyCode::ArrowRight) {
+            if km.held(Action::Right, &self.keys) {
                 right += 1.0;
             }
-            if self.keys.contains(&KeyCode::KeyA) || self.keys.contains(&KeyCode::ArrowLeft) {
+            if km.held(Action::Left, &self.keys) {
                 right -= 1.0;
             }
         }
 
         self.sim.tower.drone.up = 0.0;
-        self.sim.tower.drone.boost = self.keys.contains(&KeyCode::ShiftLeft) || self.keys.contains(&KeyCode::ShiftRight);
+        fwd = fwd.clamp(-1.0, 1.0);
+        right = right.clamp(-1.0, 1.0);
+        let (pad_sprint, pad_up, pad_down) = self.pad_held;
+        self.sim.tower.drone.boost = pad_sprint || self.ui_state.keymap.held(Action::Sprint, &self.keys);
         if !self.egui_ctx.egui_wants_keyboard_input() {
-            if self.keys.contains(&KeyCode::Space) {
+            if pad_up || self.ui_state.keymap.held(Action::Up, &self.keys) {
                 self.sim.tower.drone.up += 1.0;
             }
-            if self.keys.contains(&KeyCode::ControlLeft) || self.keys.contains(&KeyCode::KeyC) {
+            if pad_down || self.ui_state.keymap.held(Action::Down, &self.keys) {
                 self.sim.tower.drone.up -= 1.0;
             }
         }
@@ -334,7 +614,7 @@ impl DesktopApp {
         };
         if self.sim.player.cab_camera_active() {
             self.sim.tower.sprint = !self.egui_ctx.egui_wants_keyboard_input()
-                && (self.keys.contains(&KeyCode::ShiftLeft) || self.keys.contains(&KeyCode::ShiftRight));
+                && (pad_sprint || self.ui_state.keymap.held(Action::Sprint, &self.keys));
             self.sim.tower.move_player(
                 fwd,
                 right,
@@ -346,13 +626,13 @@ impl DesktopApp {
         } else {
             // walking / driving / riding the elevator: the world player consumes the input in `Simulation::tick`
             let typing = self.egui_ctx.egui_wants_keyboard_input();
-            let held = |k: KeyCode| !typing && self.keys.contains(&k);
+            let held = |a: Action| !typing && self.ui_state.keymap.held(a, &self.keys);
             self.sim.player.input = das_fluglotsen::sim::player::PlayerInput {
                 fwd,
                 right,
-                sprint: held(KeyCode::ShiftLeft) || held(KeyCode::ShiftRight),
-                crouch: held(KeyCode::ControlLeft) || held(KeyCode::KeyC),
-                brake: held(KeyCode::Space),
+                sprint: pad_sprint || held(Action::Sprint),
+                crouch: pad_down || held(Action::Down),
+                brake: pad_up || held(Action::Up),
                 yaw_delta: self.pending_yaw,
                 pitch_delta: self.pending_pitch,
             };
@@ -363,12 +643,14 @@ impl DesktopApp {
         // the settings menu pauses the world
         let paused = self.ui_state.pause_open && self.sim.state.mode != GameMode::Landing;
         if !paused {
+            let t0 = Instant::now();
             self.sim.tick(dt);
+            self.ui_state.perf.sim_ms = smooth(self.ui_state.perf.sim_ms, t0.elapsed().as_secs_f32() * 1000.0);
         }
         self.audio.settings = self.ui_state.audio;
         self.audio.pump(&mut self.sim, dt);
 
-        if !self.smoke_test && self.sim.state.mode != GameMode::Landing {
+        if self.persists() && self.sim.state.mode != GameMode::Landing {
             self.autosave_accum += dt;
             if self.autosave_accum >= 10.0 {
                 self.autosave_accum = 0.0;
@@ -405,13 +687,24 @@ impl DesktopApp {
                 }
                 raw_input.events.insert(0, egui::Event::PointerMoved(c));
             }
+        } else if let Some(c) = self.pad_cursor {
+            raw_input.events.push(egui::Event::PointerMoved(c));
         }
+        if let Some(c) = self.pad_click.take() {
+            let modifiers = egui::Modifiers::default();
+            raw_input.events.push(egui::Event::PointerMoved(c));
+            for pressed in [true, false] {
+                raw_input.events.push(egui::Event::PointerButton { pos: c, button: egui::PointerButton::Primary, pressed, modifiers });
+            }
+        }
+        let pad_cursor = if self.look_grabbed { None } else { self.pad_cursor };
         let mut toggle_fs = false;
         let sim_ptr = &mut self.sim;
         let ui_state = &mut self.ui_state;
         let save_path = &self.save_path;
         let fps = self.fps_smooth;
 
+        let t_ui = Instant::now();
         let mut full_output = self.egui_ctx.run_ui(raw_input, |ui| {
             let mut save_cb = |s: &Simulation| save_to_disk(s, save_path);
             let mut load_cb = |s: &mut Simulation| load_from_disk(s, save_path);
@@ -425,14 +718,20 @@ impl DesktopApp {
                 &mut toggle_fs,
                 dt,
             ); }
+            // the gamepad pointer (right stick while a menu or the computer is open)
+            if let Some(c) = pad_cursor {
+                let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("pad_cursor")));
+                p.circle_filled(c, 4.0, egui::Color32::from_rgb(255, 176, 32));
+                p.circle_stroke(c, 9.0, egui::Stroke::new(1.5, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 200)));
+            }
         });
 
-        if self.was_paused && !self.ui_state.pause_open && !self.smoke_test {
+        if self.was_paused && !self.ui_state.pause_open && persists {
             save_settings(&self.sim, &self.ui_state, &self.save_path);
         }
         self.was_paused = self.ui_state.pause_open;
         if self.ui_state.quit_requested {
-            if !self.smoke_test {
+            if persists {
                 if self.sim.state.mode != GameMode::Landing {
                     let _ = save_to_disk(&self.sim, &self.save_path);
                 }
@@ -473,6 +772,7 @@ impl DesktopApp {
             // egui-winit shows the cursor again for any other icon
             full_output.platform_output.cursor_icon = egui::CursorIcon::None;
         }
+        self.ui_state.perf.ui_ms = smooth(self.ui_state.perf.ui_ms, t_ui.elapsed().as_secs_f32() * 1000.0);
         egui_state.handle_platform_output(&window, full_output.platform_output);
         let tris = self
             .egui_ctx
@@ -487,6 +787,7 @@ impl DesktopApp {
                 egui_renderer.update_texture(renderer.device(), renderer.queue(), *id, delta);
             }
         }
+        let t_render = Instant::now();
         let use_globe = self.sim.state.mode == GameMode::Landing || self.ui_state.globe_open;
         let overlay = |device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, target_view: &wgpu::TextureView, _format: wgpu::TextureFormat, width: u32, height: u32| {
                 let screen_desc = egui_wgpu::ScreenDescriptor {
@@ -549,6 +850,23 @@ impl DesktopApp {
                 }
             }
             renderer.render_with_overlay(&self.sim, elapsed, overlay);
+        }
+        self.ui_state.perf.render_ms = smooth(self.ui_state.perf.render_ms, t_render.elapsed().as_secs_f32() * 1000.0);
+        self.ui_state.perf.size = renderer.surface_size();
+        if self.bench.is_none() && renderer.vsync() != self.ui_state.perf.vsync {
+            renderer.set_vsync(self.ui_state.perf.vsync);
+        }
+        if self.bench.as_ref().map(|b| b.done()).unwrap_or(false) {
+            let b = self.bench.take().unwrap();
+            let report = bench_report(&b, &self.sim.backend_name, renderer.surface_size(), self.sim.aircraft.len());
+            let path = desktop_save_path().with_file_name("benchmark.txt");
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::write(&path, &report);
+            println!("{report}\nwritten to {}", path.display());
+            event_loop.exit();
+            return;
         }
 
         if let Some(n) = self.shoot_frames {
@@ -813,7 +1131,7 @@ impl ApplicationHandler for DesktopApp {
 
         match event {
             WindowEvent::CloseRequested => {
-                if !self.smoke_test {
+                if self.persists() {
                     if self.sim.state.mode != GameMode::Landing {
                         let _ = save_to_disk(&self.sim, &self.save_path);
                     }
@@ -835,82 +1153,37 @@ impl ApplicationHandler for DesktopApp {
                         self.keys.remove(&code);
                     }
 
+                    use das_fluglotsen::desktop_ui::keymap::bindable;
+                    if pressed && !event.repeat && self.ui_state.keymap.listening.is_some() {
+                        // the Controls menu is waiting for a key: Esc cancels, Backspace / Delete clears the slot
+                        if let Some((i, slot)) = self.ui_state.keymap.listening {
+                            match code {
+                                KeyCode::Escape => self.ui_state.keymap.listening = None,
+                                KeyCode::Backspace | KeyCode::Delete => {
+                                    self.ui_state.keymap.clear(i, slot);
+                                    self.ui_state.keymap.listening = None;
+                                }
+                                c if bindable(c) => {
+                                    self.ui_state.keymap.bind(i, slot, c);
+                                    self.ui_state.keymap.listening = None;
+                                }
+                                _ => {}
+                            }
+                            return;
+                        }
+                    }
                     if pressed && !event.repeat && !self.egui_ctx.egui_wants_keyboard_input() {
-                        match code {
-                            // the security-camera viewer owns Tab / Esc while it is open
-                            KeyCode::Tab | KeyCode::Escape if self.sim.tower.cctv_open => {
-                                self.sim.tower.cctv_open = false;
-                                self.sim.tower.cctv_pose = None;
-                            }
-                            // the stairwell menu closes with Esc or E (E on the door opened it)
-                            KeyCode::Escape | KeyCode::KeyE if self.sim.tower.stair_menu_open => {
-                                self.sim.tower.stair_menu_open = false;
-                            }
-                            KeyCode::KeyE => {
-                                if self.sim.player.fids_open.is_some() {
-                                    self.sim.player.fids_open = None;
-                                } else {
-                                    self.sim.interact_focused();
-                                }
-                            }
-                            KeyCode::KeyF => self.sim.toggle_flashlight(),
-                            KeyCode::KeyG => self.sim.drop_held_item(),
-                            KeyCode::KeyR => self.sim.toggle_radio_menu(),
-                            KeyCode::KeyH => self.sim.relief_hotkey(),
-                            KeyCode::Digit1 | KeyCode::Digit2 | KeyCode::Digit3 | KeyCode::Digit4 | KeyCode::Digit5 => {
-                                let n = match code {
-                                    KeyCode::Digit1 => 1,
-                                    KeyCode::Digit2 => 2,
-                                    KeyCode::Digit3 => 3,
-                                    KeyCode::Digit4 => 4,
-                                    _ => 5,
-                                };
-                                self.sim.player_menu_key(n);
-                            }
-                            KeyCode::KeyX => self.sim.stop_tracking(),
-                            KeyCode::KeyB if !self.sim.player.is_away() => self.sim.toggle_drone(),
-                            KeyCode::KeyM => {
-                                self.ui_state.audio.muted = !self.ui_state.audio.muted;
-                                let muted = self.ui_state.audio.muted;
-                                let txt = if muted { "All audio muted (M)" } else { "Audio on (M)" };
-                                self.sim.state.push_caption("Audio", "AUDIO", das_fluglotsen::state::captions::CaptionCategory::System, txt, 2.0);
-                            }
-                            KeyCode::Tab => {
-                                if self.sim.state.mode != GameMode::Landing {
-                                    self.sim.try_open_computer();
-                                }
-                            }
-                            KeyCode::Escape => {
-                                if self.sim.state.mode == GameMode::Landing {
-                                } else if self.ui_state.pause_open {
-                                    self.ui_state.pause_open = false;
-                                } else if self.sim.player.fids_open.is_some() {
-                                    self.sim.player.fids_open = None;
-                                } else if self.sim.player.radio_open {
-                                    self.sim.player.radio_open = false;
-                                } else if self.sim.player.ride.map(|r| r.phase == das_fluglotsen::sim::player::RidePhase::Menu).unwrap_or(false) {
-                                    self.sim.elevator_cancel();
-                                } else if self.sim.tower.computer_open {
-                                    self.sim.tower.computer_open = false;
-                                } else if self.ui_state.globe_open {
-                                    self.ui_state.globe_open = false;
-                                    self.ui_state.globe.fly = None;
-                                    self.ui_state.globe_launch = None;
-                                } else if self.sim.tower.tracking_ac.is_some() {
-                                    self.sim.stop_tracking();
-                                } else if self.sim.tower.cutscene == CutsceneKind::None {
-                                    self.ui_state.pause_open = true;
-                                }
-                            }
-                            KeyCode::F11 => {
-                                let fs = if window.fullscreen().is_some() {
-                                    None
-                                } else {
-                                    Some(Fullscreen::Borderless(None))
-                                };
-                                window.set_fullscreen(fs);
-                            }
-                            _ => {}
+                        let cmd = match code {
+                            KeyCode::Escape => Some(Cmd::Escape),
+                            KeyCode::Digit1 => Some(Cmd::Menu(1)),
+                            KeyCode::Digit2 => Some(Cmd::Menu(2)),
+                            KeyCode::Digit3 => Some(Cmd::Menu(3)),
+                            KeyCode::Digit4 => Some(Cmd::Menu(4)),
+                            KeyCode::Digit5 => Some(Cmd::Menu(5)),
+                            c => self.ui_state.keymap.action_for(c).map(Cmd::Act),
+                        };
+                        if let Some(cmd) = cmd {
+                            self.command(cmd, &window);
                         }
                     }
                 }
@@ -962,6 +1235,25 @@ impl ApplicationHandler for DesktopApp {
             window.request_redraw();
         }
     }
+}
+
+fn bench_report(b: &Bench, gpu: &str, size: (u32, u32), aircraft: usize) -> String {
+    let s = das_fluglotsen::desktop_ui::perf::FrameStats::of(b.samples.iter().copied());
+    format!(
+        "dasFluglotsen {} benchmark\nGPU: {gpu}\nresolution: {}x{}  vsync off\nscene: KSFO cab 17:15, {aircraft} aircraft, 360-degree pan over {:.0} s\nframes: {}\naverage: {:.1} fps ({:.2} ms)\n1% low: {:.1} fps\nframe time p50 {:.2} ms  p95 {:.2} ms  p99 {:.2} ms  max {:.2} ms\n",
+        env!("CARGO_PKG_VERSION"),
+        size.0,
+        size.1,
+        b.secs,
+        s.frames,
+        s.avg_fps(),
+        s.avg_ms,
+        s.low1_fps(),
+        s.p50_ms,
+        s.p95_ms,
+        s.p99_ms,
+        s.max_ms
+    )
 }
 
 /// Any panic (GPU init failure, missing assets, a bug) is written to `crash.log` next to the save file, with the

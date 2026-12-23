@@ -1343,6 +1343,23 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
             self.quality
         }
 
+        /// Turn vertical sync on (frames paced to the display) or off (as fast as the GPU goes; used by the benchmark).
+        pub fn set_vsync(&mut self, on: bool) {
+            let mode = if on { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
+            if self.config.present_mode != mode {
+                self.config.present_mode = mode;
+                self.surface.configure(&self.device, &self.config);
+            }
+        }
+
+        pub fn vsync(&self) -> bool {
+            self.config.present_mode != wgpu::PresentMode::AutoNoVsync
+        }
+
+        pub fn surface_size(&self) -> (u32, u32) {
+            (self.config.width, self.config.height)
+        }
+
         pub fn resize(&mut self, width: u32, height: u32) {
             let w = width.max(1);
             let h = height.max(1);

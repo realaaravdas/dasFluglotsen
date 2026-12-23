@@ -125,17 +125,24 @@ fn monitor_glass(ctx: &egui::Context, m: egui::Rect, a: f32) {
 
 fn header(ui: &mut Ui, sim: &Simulation, st: &mut DesktopUiState, snap: &UiSnapshot, close: &mut bool) {
     let waiting = sim.aircraft.iter().filter(|a| ops::status_of(a).waiting).count();
+    // on a small monitor rect (computer docked beside the tutorial, low resolutions) drop the title block and the
+    // ATIS chip so the tabs and the close button never overlap
+    let compact = ui.available_width() < 900.0;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         let (r, _) = ui.allocate_exact_size(vec2(26.0, 30.0), Sense::hover());
         paint_icon(ui.painter(), r.center(), 9.0, Icon::Plane, AMBER);
         ui.add_space(4.0);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            ui.label(RichText::new(tracked("ATC WORKSTATION")).color(Color32::WHITE).strong().size(14.0));
-            ui.label(RichText::new(format!("{}  {}", snap.airport_icao, snap.airport_city)).color(TEXT_MUTE).size(11.5));
-        });
-        ui.add_space(18.0);
+        if !compact {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.label(RichText::new(tracked("ATC WORKSTATION")).color(Color32::WHITE).strong().size(14.0));
+                ui.label(RichText::new(format!("{}  {}", snap.airport_icao, snap.airport_city)).color(TEXT_MUTE).size(11.5));
+            });
+            ui.add_space(18.0);
+        } else {
+            ui.add_space(6.0);
+        }
         for (t, label, badge) in [
             (AtcAppTab::Radar, "STARS Radar", None),
             (AtcAppTab::Strips, "Flight Strips", Some((waiting, AMBER))),
@@ -154,7 +161,9 @@ fn header(ui: &mut Ui, sim: &Simulation, st: &mut DesktopUiState, snap: &UiSnaps
             if icon_button(ui, Icon::Close, "Return to the cab  [Tab]", false).clicked() {
                 *close = true;
             }
-            chip(ui, &format!("ATIS {}", snap.atis_letter), CYAN);
+            if !compact {
+                chip(ui, &format!("ATIS {}", snap.atis_letter), CYAN);
+            }
         });
     });
     rule(ui);

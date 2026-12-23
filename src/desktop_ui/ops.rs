@@ -150,6 +150,14 @@ pub fn status_of(a: &Aircraft) -> Status {
         FlightPhase::HoldShort | FlightPhase::LineUpAndWait if !a.cleared_for_takeoff => {
             mk("HOLD DEP", "holding for departure, request takeoff clearance", Sev::Alert, true)
         }
+        FlightPhase::InboundApproach | FlightPhase::FinalApproach | FlightPhase::GoAround if a.fuel_s.is_some() => {
+            let f = a.fuel_s.unwrap_or(0.0).max(0.0) as u32;
+            if a.cleared_to_land {
+                mk(&format!("MIN FUEL {}:{:02}", f / 60, f % 60), "minimum fuel, cleared to land", Sev::Wait, false)
+            } else {
+                mk(&format!("MIN FUEL {}:{:02}", f / 60, f % 60), &format!("minimum fuel, {f} s of reserve: clear it to land now or it diverts"), Sev::Alert, true)
+            }
+        }
         FlightPhase::FinalApproach if !a.cleared_to_land => mk("REQ LAND", "on final, requesting landing clearance", Sev::Alert, true),
         FlightPhase::InboundApproach if !a.cleared_to_land => mk("INBOUND", "", Sev::Info, false),
         p => Status { short: phase_name(p).to_uppercase(), long: String::new(), sev: Sev::Ok, waiting: false },

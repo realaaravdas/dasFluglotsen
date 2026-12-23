@@ -18,6 +18,11 @@ pub const EMERGENCY_POINTS: u32 = 400;
 pub const CLEARANCE_POINTS: u32 = 5;
 pub const INCIDENT_PENALTY: u32 = 250;
 pub const GO_AROUND_PENALTY: u32 = 50;
+/// Bonus for landing a minimum-fuel arrival before its reserve runs out (times the streak multiplier).
+pub const PRIORITY_POINTS: u32 = 200;
+/// Rush hour: the first bank comes this many seconds into a shift, the next ones 4-5.5 minutes after the last ended.
+pub const FIRST_BANK_S: f32 = 180.0;
+pub const BANK_S: f32 = 150.0;
 /// Rank thresholds (XP) matching `PlayerProfile::update_rank`.
 pub const RANK_XP: [u32; 5] = [0, 700, 1800, 3500, 6000];
 
@@ -134,6 +139,27 @@ pub enum BannerKind {
     Objective,
     RankUp,
     StreakTier,
+    /// rush-hour bank started / cleared / over
+    Rush,
+}
+
+/// A rush-hour bank: a wave of arrivals (or departures) the hub schedules close together. The sim doubles the spawn
+/// rate while one is on; handling `target` movements before it ends pays a bonus (x1.5 with no incident).
+#[derive(Debug, Clone)]
+pub struct Bank {
+    pub arrivals: bool,
+    pub left_s: f32,
+    pub total_s: f32,
+    pub moves: u32,
+    pub target: u32,
+    pub incidents: u32,
+}
+
+impl Bank {
+    pub fn reward(&self) -> (u32, u32, u32) {
+        let clean = if self.incidents == 0 { 1.5 } else { 1.0 };
+        (((350 + 50 * self.target) as f32 * clean).round() as u32, 60 + 10 * self.target, 150 + 40 * self.target)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -158,6 +184,8 @@ pub struct ShiftReport {
     pub best_streak: u32,
     pub objectives: u32,
     pub emergencies: u32,
+    pub fuel_saves: u32,
+    pub banks_cleared: u32,
     pub reward_cash: u32,
     pub reward_xp: u32,
     pub new_best: bool,
@@ -175,6 +203,10 @@ pub struct CareerStats {
     pub objectives_done: u32,
     pub coffees: u32,
     pub airports_worked: Vec<String>,
+    /// minimum-fuel arrivals landed before they ran dry
+    pub fuel_saves: u32,
+    /// rush-hour banks completed
+    pub banks_cleared: u32,
 }
 
 /// (id, title, how to earn it)
@@ -199,6 +231,10 @@ pub const ACHIEVEMENTS: &[(&str, &str, &str)] = &[
     ("drone", "Eye in the Sky", "Fly the camera drone"),
     ("globetrotter", "Globetrotter", "Work shifts at 5 different airports"),
     ("chief", "Chief", "Reach the rank of Chief Air Traffic Controller"),
+    ("fumes", "Running on Fumes", "Land a minimum-fuel arrival before it has to divert"),
+    ("fumes_5", "Fuel Whisperer", "Land 5 minimum-fuel arrivals"),
+    ("rush_hour", "Rush Hour", "Clear a rush-hour bank"),
+    ("rush_clean", "Hub Hero", "Clear a rush-hour bank without an incident"),
 ];
 
 pub fn achievement(id: &str) -> Option<(&'static str, &'static str, &'static str)> {
@@ -227,6 +263,12 @@ pub struct Gamify {
     pub objectives_done: u32,
     /// Seconds since the last incident.
     pub clean_s: f32,
+    /// minimum-fuel arrivals landed / rush-hour banks cleared this shift
+    pub fuel_saves: u32,
+    pub banks_cleared: u32,
+    /// the rush-hour bank in progress, and the countdown to the next one
+    pub bank: Option<Bank>,
+    pub bank_in_s: f32,
     pub objectives: Vec<Objective>,
     pub popups: Vec<Popup>,
     pub banners: Vec<Banner>,
@@ -253,6 +295,10 @@ impl Default for Gamify {
             emergencies: 0,
             objectives_done: 0,
             clean_s: 0.0,
+            fuel_saves: 0,
+            banks_cleared: 0,
+            bank: None,
+            bank_in_s: FIRST_BANK_S,
             objectives: Vec::new(),
             popups: Vec::new(),
             banners: Vec::new(),
@@ -442,6 +488,15 @@ impl GameState {
         if p.xp >= RANK_XP[4] || p.story_completed {
             got.push("chief");
         }
+        if c.fuel_saves >= 1 {
+            got.push("fumes");
+        }
+        if c.fuel_saves >= 5 {
+            got.push("fumes_5");
+        }
+        if c.banks_cleared >= 1 {
+            got.push("rush_hour");
+        }
         let got: Vec<String> = got.into_iter().map(String::from).collect();
         for id in got {
             self.unlock(&id);
@@ -463,6 +518,9 @@ impl GameState {
         }
         if emergency {
             g.emergencies += 1;
+        }
+        if let Some(b) = g.bank.as_mut() {
+            b.moves += 1;
         }
         let before = multiplier(g.streak - 1);
         let m = g.multiplier();
@@ -505,6 +563,77 @@ impl GameState {
             }
         }
         self.check_achievements();
+    }
+
+    /// A minimum-fuel arrival touched down before its reserve ran out.
+    pub fn game_priority_landing(&mut self, callsign: &str) {
+        if self.mode == super::GameMode::Landing {
+            return;
+        }
+        let m = self.gamify.multiplier();
+        let pts = (PRIORITY_POINTS as f32 * m).round() as u32;
+        self.gamify.fuel_saves += 1;
+        self.profile.career.fuel_saves += 1;
+        self.gamify.popup(format!("+{pts}  PRIORITY LANDING {callsign}"), PopupKind::Bonus);
+        self.add_score(pts);
+        self.log_event(super::LogKind::Score, callsign, format!("Minimum-fuel arrival down safely (+{pts})"));
+        self.check_achievements();
+    }
+
+    /// Start, run and settle rush-hour banks.
+    fn tick_bank(&mut self, dt: f32) {
+        if self.gamify.bank.is_none() {
+            self.gamify.bank_in_s -= dt;
+            if self.gamify.bank_in_s > 0.0 || self.gamify.time_left_s() < BANK_S + 30.0 {
+                return;
+            }
+            let arrivals = self.gamify.rand() % 3 != 0;
+            let k = self.traffic_k();
+            let target = ((5.0 * k).round() as u32).clamp(3, 9);
+            self.gamify.bank = Some(Bank { arrivals, left_s: BANK_S, total_s: BANK_S, moves: 0, target, incidents: 0 });
+            let (what, sub) = if arrivals {
+                ("ARRIVAL BANK", format!("A wave of arrivals is inbound: handle {target} movements in {}:{:02}", BANK_S as u32 / 60, BANK_S as u32 % 60))
+            } else {
+                ("DEPARTURE BANK", format!("The gates are pushing all at once: handle {target} movements in {}:{:02}", BANK_S as u32 / 60, BANK_S as u32 % 60))
+            };
+            self.gamify.banner(BannerKind::Rush, format!("RUSH HOUR  {what}"), sub);
+            self.gamify.sounds.push(0);
+            let line = if arrivals {
+                "Heads up — approach is sending us an arrival bank. Expect a lot of traffic on final for the next couple of minutes."
+            } else {
+                "Heads up — departure bank. Every gate wants to push at once, keep them moving."
+            };
+            self.push_caption("Watch Commander", "LOCAL", super::captions::CaptionCategory::Colleague, line, 6.0);
+            return;
+        }
+        let b = self.gamify.bank.as_mut().unwrap();
+        b.left_s -= dt;
+        let done = b.moves >= b.target;
+        if !done && b.left_s > 0.0 {
+            return;
+        }
+        let b = self.gamify.bank.take().unwrap();
+        self.gamify.bank_in_s = 240.0 + (self.gamify.rand() % 90) as f32;
+        if done {
+            let (sc, xp, cash) = b.reward();
+            self.add_score(sc);
+            self.profile.xp += xp;
+            self.profile.budget += cash;
+            self.profile.update_rank();
+            self.profile.career.banks_cleared += 1;
+            self.gamify.banks_cleared += 1;
+            let clean = if b.incidents == 0 { "  CLEAN x1.5" } else { "" };
+            self.gamify.popup(format!("+{sc}  RUSH HOUR{clean}"), PopupKind::Bonus);
+            self.gamify.banner(BannerKind::Rush, "RUSH HOUR CLEARED", format!("{} movements   +{sc} points   +{xp} XP   +${cash}", b.moves));
+            self.gamify.sounds.push(0);
+            self.log_event(super::LogKind::Score, "", format!("Rush-hour bank cleared: {} movements (+{sc}, +{xp} XP, +${cash})", b.moves));
+            if b.incidents == 0 {
+                self.unlock("rush_clean");
+            }
+        } else {
+            self.gamify.banner(BannerKind::Rush, "RUSH HOUR OVER", format!("{} of {} movements — no bonus this time", b.moves, b.target));
+            self.log_event(super::LogKind::Info, "", format!("Rush-hour bank over: {} of {} movements", b.moves, b.target));
+        }
     }
 
     /// A small cab action happened.
@@ -586,6 +715,9 @@ impl GameState {
                 g.sounds.push(3);
             }
             if inc > 0 {
+                if let Some(b) = g.bank.as_mut() {
+                    b.incidents += inc;
+                }
                 g.clean_s = 0.0;
                 for o in g.objectives.iter_mut() {
                     if o.kind == ObjKind::Clean && !o.done {
@@ -633,6 +765,7 @@ impl GameState {
             self.gamify.banner(BannerKind::Objective, format!("OBJECTIVE COMPLETE  {text}"), format!("+{sc} points   +{xp} XP   +${cash}"));
             self.gamify.sounds.push(0);
         }
+        self.tick_bank(dt);
         // promotions
         if self.profile.rank != self.gamify.last_rank {
             let r = self.profile.rank.clone();
@@ -678,6 +811,8 @@ impl GameState {
             best_streak: g.best_streak,
             objectives: g.objectives_done,
             emergencies: g.emergencies,
+            fuel_saves: g.fuel_saves,
+            banks_cleared: g.banks_cleared,
             reward_cash: cash,
             reward_xp: xp,
             new_best,
@@ -713,6 +848,33 @@ mod tests {
         st.mode = GameMode::Freeform;
         st.tick_gamify(0.1);
         st
+    }
+
+    #[test]
+    fn rush_hour_banks_start_count_and_pay() {
+        let mut st = game();
+        st.tick_gamify(FIRST_BANK_S);
+        let b = st.gamify.bank.clone().expect("the first bank starts on time");
+        assert_eq!(b.moves, 0);
+        let score = st.gamify.score;
+        for i in 0..b.target {
+            st.game_movement(&format!("TEST{i}"), true, false);
+        }
+        st.tick_gamify(0.1);
+        assert!(st.gamify.bank.is_none(), "cleared early");
+        assert_eq!(st.gamify.banks_cleared, 1);
+        let (sc, ..) = b.reward();
+        assert!(st.gamify.score >= score + sc, "clean bonus paid");
+        assert!(st.profile.career.achievements.iter().any(|a| a == "rush_clean"));
+        assert!(st.gamify.bank_in_s >= 240.0);
+        // a bank that runs out pays nothing
+        st.tick_gamify(st.gamify.bank_in_s + 0.01);
+        assert!(st.gamify.bank.is_some());
+        let score = st.gamify.score;
+        st.tick_gamify(BANK_S + 1.0);
+        assert!(st.gamify.bank.is_none());
+        assert_eq!(st.gamify.banks_cleared, 1);
+        assert!(st.gamify.score <= score + 50, "no bank bonus (only clearance points could add)");
     }
 
     #[test]

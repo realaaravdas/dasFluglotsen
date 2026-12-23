@@ -892,6 +892,16 @@ impl DesktopApp {
                         st.end_scored_shift();
                     }
                 }
+                // DFL_RUSH=1: start a rush-hour bank now and make the nearest arrival declare minimum fuel
+                if std::env::var("DFL_RUSH").is_ok() {
+                    self.sim.state.tick_gamify(0.1);
+                    self.sim.state.gamify.bank_in_s = 0.0;
+                    self.sim.state.tick_gamify(0.1);
+                    if let Some(a) = self.sim.aircraft.iter_mut().find(|a| matches!(a.phase, das_fluglotsen::sim::aircraft::FlightPhase::InboundApproach | das_fluglotsen::sim::aircraft::FlightPhase::FinalApproach)) {
+                        a.fuel_s = Some(105.0);
+                        a.cleared_to_land = false;
+                    }
+                }
                 // DFL_CCTV_AUTO=takeoff|land: clear traffic automatically until an aircraft is rolling / on final, so the
                 // aircraft-mounted security cameras have a subject to show
                 if let Ok(mode) = std::env::var("DFL_CCTV_AUTO") {

@@ -474,7 +474,9 @@ pub fn captions(ctx: &egui::Context, snap: &UiSnapshot) {
         .order(egui::Order::Tooltip)
         .interactable(false)
         .show(ctx, |ui| {
-            ui.set_max_width((screen.width() * 0.62).clamp(420.0, 900.0));
+            // stay between the side panels (left info card and right objectives card, ~340 pt each incl. margins)
+            let side = if snap.cutscene != CutsceneKind::None { 0.0 } else { 2.0 * 350.0 };
+            ui.set_max_width((screen.width() * 0.62).min(screen.width() - side).clamp(420.0, 900.0));
             let skip = if snap.computer_open { snap.active_captions.len().saturating_sub(2) } else { 0 };
             for cap in snap.active_captions.iter().skip(skip) {
                 let emergency = matches!(cap.category, CaptionCategory::Emergency);

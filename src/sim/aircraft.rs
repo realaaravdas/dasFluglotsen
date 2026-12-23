@@ -93,6 +93,9 @@ pub struct Aircraft {
     /// timeout in `step_aircraft` so two aircraft can never wait on each other for ever.
     #[serde(default)]
     pub sep_wait_s: f32,
+    /// Minimum-fuel arrival: seconds of fuel reserve left before it must divert (None = normal fuel).
+    #[serde(default)]
+    pub fuel_s: Option<f32>,
     pub turnaround_total_s: f32,
     pub emergency: EmergencyKind,
     pub squawk: u16,
@@ -327,6 +330,7 @@ pub fn spawn_aircraft<R: Rng>(
             hold_short_node: None,
             hold_msg: String::new(),
             sep_wait_s: 0.0,
+            fuel_s: None,
             turnaround_total_s: 28.0,
             emergency: EmergencyKind::None,
             squawk,
@@ -390,6 +394,7 @@ pub fn spawn_aircraft<R: Rng>(
             hold_short_node: None,
             hold_msg: String::new(),
             sep_wait_s: 0.0,
+            fuel_s: None,
             turnaround_total_s: 24.0,
             emergency: EmergencyKind::None,
             squawk,

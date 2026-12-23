@@ -184,6 +184,11 @@ pub struct ArffJob {
     pub age_s: f32,
 }
 
+/// Reserve a minimum-fuel arrival starts with (seconds): a straight-in approach takes about 45 s, a go-around and a
+/// second approach about 2 minutes more.
+pub const LOW_FUEL_MIN_S: f32 = 95.0;
+pub const LOW_FUEL_MAX_S: f32 = 125.0;
+
 pub struct Simulation {
     pub crash_sites: Vec<CrashSite>,
     pub arff: Option<ArffJob>,
@@ -1570,18 +1575,37 @@ impl Simulation {
         // Spawn aircraft up to cap
         self.spawn_timer_s -= dt;
         let traffic = self.state.difficulty.traffic_mult();
-        let max_ac = if self.state.mode == GameMode::Landing { 5 } else { ((7.0 * traffic).round() as usize).clamp(3, 13) };
+        // a rush-hour bank (state/gamify.rs) doubles the spawn rate and raises the cap
+        let rush = if self.state.mode == GameMode::Landing { None } else { self.state.gamify.bank.as_ref().map(|b| b.arrivals) };
+        let max_ac = if self.state.mode == GameMode::Landing {
+            5
+        } else {
+            ((7.0 * traffic).round() as usize + if rush.is_some() { 4 } else { 0 }).clamp(3, 17)
+        };
+        if rush.is_some() {
+            self.spawn_timer_s = self.spawn_timer_s.min(5.0);
+        }
         if self.spawn_timer_s <= 0.0 && self.aircraft.len() < max_ac {
-            self.spawn_timer_s = self.rng.gen_range(10.0..18.0) / if self.state.mode == GameMode::Landing { 1.0 } else { traffic };
+            self.spawn_timer_s = self.rng.gen_range(10.0..18.0) / if self.state.mode == GameMode::Landing { 1.0 } else { traffic } / if rush.is_some() { 2.2 } else { 1.0 };
             let used: Vec<String> = self.aircraft.iter().map(|a| a.assigned_gate_id.clone()).collect();
             let gates: Vec<_> = crate::data::airports::usable_gates(ap, &used);
             let gid = gates[self.rng.gen_range(0..gates.len())].clone();
             let rw = self.rng.gen_range(0..ap.runways.len());
-            let inbound = self.rng.gen_bool(0.55);
+            let inbound = self.rng.gen_bool(match rush {
+                Some(true) => 0.8,
+                Some(false) => 0.25,
+                None => 0.55,
+            });
             let mut ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, inbound, rw, gid);
             if self.state.weather == WeatherType::Snow && !inbound {
                 ac.needs_deice = true;
             }
+            // minimum-fuel arrivals: enough reserve for one straight-in approach, not for a go-around
+            let fuel_chance = 0.05 + 0.10 * self.state.difficulty.level + if rush.is_some() { 0.05 } else { 0.0 };
+            if inbound && self.state.mode != GameMode::Landing && ac.emergency == EmergencyKind::None && self.rng.gen_bool(fuel_chance as f64) {
+                ac.fuel_s = Some(self.rng.gen_range(LOW_FUEL_MIN_S..LOW_FUEL_MAX_S));
+            }
+            let low_fuel = ac.fuel_s.is_some();
             self.next_ac_id += 1;
             let cs = ac.radio_callsign.clone();
             let rw_name = ap.runways[ac.assigned_runway].designator_a;
@@ -1593,7 +1617,11 @@ impl Simulation {
             let gate_id = ac.assigned_gate_id.clone();
             if self.state.mode != GameMode::Landing {
                 let do_interrupt = false;
-                if inbound {
+                if low_fuel {
+                    let msg = format!("Tower, {cs}, declaring minimum fuel. Request priority landing runway {rw_name}, we cannot accept a go-around.");
+                    self.state.push_paced_caption(&cs, "MIN FUEL", CaptionCategory::Radio, msg, 6.0, true, do_interrupt);
+                    self.state.log_event(LogKind::Warning, &cs, "Minimum fuel declared: clear it to land before anything else");
+                } else if inbound {
                     let msg = self.state.chat_engine.gen_inbound_checkin(&mut self.rng, ap, &cs, rw_name, atis, alt, weather, sqk);
                     self.state.push_paced_caption(&cs, "APPROACH", CaptionCategory::Radio, msg, 5.5, false, do_interrupt);
                 } else {
@@ -1658,6 +1686,9 @@ impl Simulation {
         // a camera drone parked in someone's way: aircraft stop in their tracks (or go around) and the crew lets rip
         let drone_pos = if self.tower.drone.active && !auto_mode { Some(self.tower.drone.pos) } else { None };
         let mut drone_hits: Vec<String> = Vec::new();
+        // minimum-fuel arrivals that touched down (priority bonus) / ran dry and diverted (incident)
+        let mut fuel_saves: Vec<String> = Vec::new();
+        let mut fuel_diverts = 0u32;
         let player_hazards = self.player.hazards.clone();
         let mut player_hits: Vec<player::Hit> = Vec::new();
         let net = &self.taxinet;
@@ -1738,6 +1769,21 @@ impl Simulation {
                     continue;
                 }
             }
+            // minimum fuel: the reserve burns while airborne; out of fuel means a diversion
+            if let Some(f) = ac.fuel_s.as_mut() {
+                if matches!(ac.phase, FlightPhase::InboundApproach | FlightPhase::FinalApproach | FlightPhase::GoAround) && !auto_mode {
+                    *f -= dt;
+                    if *f <= 0.0 {
+                        ac.fuel_s = None;
+                        ac.phase = FlightPhase::Departed;
+                        fuel_diverts += 1;
+                        rep_delta -= 6.0;
+                        events.push((LogKind::Incident, ac.radio_callsign.clone(), "Fuel critical — diverted to the alternate. Airline complaint filed.".to_string()));
+                        calls.push((ac.radio_callsign.clone(), "MAYDAY", format!("Mayday, {} — fuel critical, we can't wait any longer, diverting to the alternate.", ac.radio_callsign)));
+                        continue;
+                    }
+                }
+            }
             // a stationary aircraft that is waiting on the tower: escalate while ignored
             let mut waiting_msg: Option<String> = None;
             match ac.phase {
@@ -1752,7 +1798,9 @@ impl Simulation {
                 }
                 FlightPhase::InboundApproach | FlightPhase::FinalApproach if !auto_mode && !ac.cleared_to_land => {
                     let d = dist2d([ac.pos[0], ac.pos[2]], rw_a);
-                    if d < 7000.0 {
+                    if let Some(f) = ac.fuel_s {
+                        waiting_msg = Some(format!("minimum fuel, {:.0} seconds of reserve left — request priority landing", f.max(0.0)));
+                    } else if d < 7000.0 {
                         waiting_msg = Some("on approach, request landing clearance".to_string());
                     }
                 }
@@ -1762,7 +1810,7 @@ impl Simulation {
                 ac.wait_s += dt;
                 ac.nag_s += dt;
                 let airborne = matches!(ac.phase, FlightPhase::InboundApproach | FlightPhase::FinalApproach);
-                let period = if airborne { 14.0 } else { 28.0 } / impatience;
+                let period = if ac.fuel_s.is_some() { 9.0 } else if airborne { 14.0 } else { 28.0 } / impatience;
                 if ac.nag_s >= period {
                     ac.nag_s = 0.0;
                     let tone = if ac.wait_s > 150.0 { "URGENT — passengers and crew are getting restless; " } else if ac.wait_s > 70.0 { "again, " } else { "" };
@@ -1829,6 +1877,9 @@ impl Simulation {
                         }
                         if (ac.cleared_to_land || auto_mode) && fog_ok && !rwy_blocked {
                             ac.phase = FlightPhase::LandingRollout;
+                            if ac.fuel_s.take().is_some() && !auto_mode {
+                                fuel_saves.push(ac.radio_callsign.clone());
+                            }
                             // keep the last metre of height: the main wheels settle onto the runway in the rollout (touchdown, not a snap)
                             ac.pos[1] = ac.pos[1].min(1.2);
                             ac.bank_deg = 0.0;
@@ -1842,6 +1893,10 @@ impl Simulation {
                                 new_go_arounds += 1;
                                 rep_delta -= 2.0;
                                 events.push((LogKind::Warning, ac.radio_callsign.clone(), format!("Going around runway {} (no landing clearance) — go-around #{}", rw.designator_a, ac.go_arounds)));
+                                if let Some(f) = ac.fuel_s {
+                                    rep_delta -= 2.0;
+                                    events.push((LogKind::Warning, ac.radio_callsign.clone(), format!("Minimum-fuel aircraft sent around with {f:.0} s of reserve left")));
+                                }
                                 if ac.go_arounds >= 3 {
                                     events.push((LogKind::Incident, ac.radio_callsign.clone(), "Minimum fuel — diverting to alternate. Airline complaint filed.".to_string()));
                                     rep_delta -= 8.0;
@@ -2226,6 +2281,10 @@ impl Simulation {
             }
             self.state.stats.delays_s += delay_acc;
             self.state.stats.go_arounds += new_go_arounds;
+            self.state.stats.incidents += fuel_diverts;
+            for cs in fuel_saves {
+                self.state.game_priority_landing(&cs);
+            }
             for (k, cs, t) in events {
                 self.state.log_event(k, &cs, t);
             }
@@ -3256,6 +3315,54 @@ mod difficulty_and_disaster_tests {
         assert_eq!(sim.aircraft.len(), n, "no spawns");
         let pos2: Vec<[f32; 3]> = sim.aircraft.iter().map(|a| a.pos).collect();
         assert_eq!(pos, pos2, "traffic holds");
+    }
+
+    fn quiet_ksfo() -> Simulation {
+        let mut sim = Simulation::new();
+        sim.start_freeform("KSFO", Some(12.0), Some(WeatherType::Clear));
+        sim.tower.cutscene = CutsceneKind::None;
+        sim.aircraft.clear();
+        sim.spawn_timer_s = 1e9;
+        sim.disaster_timer_s = 1e9;
+        sim
+    }
+
+    fn low_fuel_arrival(sim: &mut Simulation, fuel: f32) -> u32 {
+        let ap = sim.current_airport();
+        let gate = crate::data::airports::usable_gates(ap, &[])[0].clone();
+        let mut ac = spawn_aircraft(&mut sim.rng, 4242, ap, true, 0, gate);
+        ac.fuel_s = Some(fuel);
+        sim.aircraft.push(ac);
+        4242
+    }
+
+    #[test]
+    fn a_minimum_fuel_arrival_that_is_kept_waiting_diverts() {
+        let mut sim = quiet_ksfo();
+        let id = low_fuel_arrival(&mut sim, 3.0);
+        let inc = sim.state.stats.incidents;
+        let rep = sim.state.profile.reputation;
+        for _ in 0..40 {
+            sim.tick(0.1);
+        }
+        assert!(sim.aircraft.iter().all(|a| a.id != id || a.phase == FlightPhase::Departed), "it left");
+        assert_eq!(sim.state.stats.incidents, inc + 1);
+        assert!(sim.state.profile.reputation < rep);
+    }
+
+    #[test]
+    fn landing_a_minimum_fuel_arrival_pays_a_priority_bonus() {
+        let mut sim = quiet_ksfo();
+        let id = low_fuel_arrival(&mut sim, 500.0);
+        sim.aircraft.iter_mut().find(|a| a.id == id).unwrap().cleared_to_land = true;
+        for _ in 0..1200 {
+            sim.tick(0.1);
+            if sim.state.gamify.fuel_saves > 0 {
+                break;
+            }
+        }
+        assert_eq!(sim.state.gamify.fuel_saves, 1, "landed with fuel to spare");
+        assert!(sim.aircraft.iter().find(|a| a.id == id).map(|a| a.fuel_s.is_none()).unwrap_or(true));
     }
 
     #[test]

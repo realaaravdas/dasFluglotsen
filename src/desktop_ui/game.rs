@@ -122,6 +122,29 @@ pub fn draw_hud(ctx: &egui::Context, sim: &Simulation) {
                     ui.label(RichText::new(format!("{} done", g.objectives_done)).size(10.5).color(TEXT_MUTE));
                 });
             });
+            if let Some(b) = &g.bank {
+                ui.add_space(2.0);
+                let pulse = 0.7 + 0.3 * (now * 4.0).sin();
+                let col = Color32::from_rgb(255, 120, 70);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(tracked(if b.arrivals { "RUSH HOUR  ARRIVALS" } else { "RUSH HOUR  DEPARTURES" })).size(11.0).strong().color(rgba(col, (255.0 * pulse) as u8)));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let l = b.left_s.max(0.0) as u32;
+                        ui.label(RichText::new(format!("{}:{:02}", l / 60, l % 60)).monospace().size(10.5).color(if b.left_s < 30.0 { AMBER } else { TEXT_MUTE }));
+                    });
+                });
+                let (sc, ..) = b.reward();
+                ui.horizontal(|ui| {
+                    ui.add_space(16.0);
+                    bar(ui, 120.0, 3.0, b.moves as f32 / b.target.max(1) as f32, col);
+                    ui.label(RichText::new(format!("{} / {}", b.moves.min(b.target), b.target)).size(10.0).monospace().color(TEXT_MUTE));
+                    let txt = if b.incidents == 0 { format!("+{sc} if clean") } else { format!("+{sc}") };
+                    ui.label(RichText::new(txt).size(9.5).color(TEXT_MUTE));
+                });
+                ui.add_space(4.0);
+            } else if g.bank_in_s < 30.0 && g.bank_in_s > 0.0 && g.time_left_s() > gamify::BANK_S + 30.0 {
+                ui.label(RichText::new(format!("Rush hour in 0:{:02}", g.bank_in_s as u32)).size(10.5).color(AMBER));
+            }
             for o in &g.objectives {
                 let expired = o.flash_s > 0.0 && !o.done;
                 let col = if o.done { GREEN } else if expired { RED } else if o.time_left_s < 60.0 { AMBER } else { TEXT };
@@ -212,6 +235,7 @@ pub fn draw_feedback(ctx: &egui::Context, sim: &Simulation) {
             BannerKind::Objective => GREEN,
             BannerKind::RankUp => PURPLE,
             BannerKind::StreakTier => AMBER,
+            BannerKind::Rush => Color32::from_rgb(255, 120, 70),
         };
         egui::Area::new(egui::Id::unique("game_banner")).anchor(Align2::CENTER_TOP, vec2(0.0, below.max(236.0) + slide)).order(egui::Order::Tooltip).interactable(false).show(ctx, |ui| {
             let fr = egui::Frame::NONE
@@ -264,6 +288,12 @@ pub fn draw_report(ctx: &egui::Context, sim: &mut Simulation) -> bool {
                 chip(ui, &format!("OBJECTIVES {}", r.objectives), GREEN);
                 if r.emergencies > 0 {
                     chip(ui, &format!("EMERGENCIES {}", r.emergencies), AMBER);
+                }
+                if r.fuel_saves > 0 {
+                    chip(ui, &format!("PRIORITY LANDINGS {}", r.fuel_saves), GREEN);
+                }
+                if r.banks_cleared > 0 {
+                    chip(ui, &format!("RUSH HOURS {}", r.banks_cleared), GREEN);
                 }
                 chip(ui, &format!("INCIDENTS {}", r.incidents), if r.incidents == 0 { GREEN } else { RED });
                 chip(ui, &format!("GO-AROUNDS {}", r.go_arounds), if r.go_arounds == 0 { GREEN } else { AMBER });

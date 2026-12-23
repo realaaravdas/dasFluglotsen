@@ -89,13 +89,13 @@ pub const STEPS: &[Step] = &[
     },
     Step {
         title: "Emergencies",
-        body: "Aircraft with an emergency show red. Grant priority, clear their runway and keep everything else away. Fire trucks and ambulances respond on their own.",
-        hint: "Emergency priority",
+        body: "Aircraft with an emergency show red. Grant priority, clear their runway and keep everything else away. Fire trucks and ambulances respond on their own. An arrival showing MIN FUEL with a countdown has to be cleared to land first: if it goes around or the countdown runs out it diverts, and that counts as an incident.",
+        hint: "Emergency priority  |  MIN FUEL first",
         wait_computer_open: false,
     },
     Step {
         title: "Score the shift",
-        body: "Every movement scores points; handling them without an incident builds a streak that multiplies the score (x1.5 at 3, up to x3 at 15). An incident or a go-around resets it. The strip at the top shows score, streak, a live grade and the time left in the shift; the card on the right lists three shift objectives. At the end of the shift you get a graded report, and your career record and achievements are in the Esc menu.",
+        body: "Every movement scores points; handling them without an incident builds a streak that multiplies the score (x1.5 at 3, up to x3 at 15). An incident or a go-around resets it. The strip at the top shows score, streak, a live grade and the time left in the shift; the card on the right lists three shift objectives. A few minutes in, a rush hour starts: a wave of arrivals or departures with a movement target and a timer, worth a big bonus (more if nothing goes wrong). At the end of the shift you get a graded report, and your career record and achievements are in the Esc menu.",
         hint: "Score  |  Streak  |  Objectives  |  Shift report",
         wait_computer_open: false,
     },

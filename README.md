@@ -43,6 +43,9 @@ is open), **A** clicks / uses, **B** goes back, **Y** opens the computer, **X** 
 **View** launches the drone, **Menu** pauses, **LB** walks briskly, **RT / LT** fly the drone up / down, the D-pad picks
 menu entries 1-4. Linux builds have no gamepad input.
 
+During a shift, watch for **rush hour** (a wave of arrivals or departures: handle enough movements before the timer runs
+out for a bonus) and **minimum fuel** arrivals (shown as `MIN FUEL m:ss`: clear them to land first or they divert).
+
 The in-game tutorial (main menu, or **Replay tutorial** in the pause menu) walks through all of it.
 
 ## Settings, saves and crash logs

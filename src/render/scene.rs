@@ -999,7 +999,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
     // 12c. Night / dusk airfield lighting (runway, approach, PAPI, masts, signs, pools, halos, beacon)
     batches.suppress = false;
     airlights::push_airfield_lights(batches, sim, night, time_s);
-    dress::push_ksfo_dressing(batches, ap, night, crate::render::crew::cam_pos());
+    dress::push_building_dressing(batches, ap, night, crate::render::crew::cam_pos());
     interior::push_ksfo_interiors(batches, ap, night, crate::render::crew::cam_pos(), time_s);
     if std::env::var("DFL_COLLIDE").is_ok() && ap.icao == "KSFO" {
         push_walkmap_debug(batches, ap, crate::render::crew::cam_pos());

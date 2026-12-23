@@ -1,15 +1,16 @@
-//! KSFO building dressing: everything the surveyed footprint extrusions lack.  Rooftop plant (HVAC, fans, bulkheads),
+//! Building dressing for every baked airport (it started at KSFO): everything the surveyed footprint extrusions lack.  Rooftop plant (HVAC, fans, bulkheads),
 //! parapets with coping, curtain-wall glazing with mullions and slab fins (offices, hotels), open parking decks with slab
 //! edges / columns / lit bays (garages, rental-car facility), barrel-vault roofs and lit doors (hangars), dock doors and
-//! canopies (cargo), glowing roof signs, obstruction lights and the elevated AirTrain guideway.  The placements are computed
-//! once from `assets/real/KSFO.geo`; every frame only the instances near the camera are replayed.
+//! canopies (cargo), glowing roof signs, obstruction lights and the guideway on elevated rail lines.  The placements are
+//! computed once per airport from `assets/real/<ICAO>.geo` (on the same terrain base heights as the extruded buildings);
+//! every frame only the instances near the camera are replayed.
 use super::SceneBatches;
 use super::{TEX_CONCRETE, TEX_ENAMEL, TEX_WINDOWS};
 use crate::data::airports::AirportDef;
 use crate::data::real::geo::{self, GeoData};
 use crate::render::mesh::{inst, inst_tex, make_transform, InstanceRaw, MeshKind};
 use glam::{Vec2, Vec3};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
@@ -27,6 +28,8 @@ struct Bld {
     c: Vec2,
     radius: f32,
     seed: u32,
+    /// Terrain height under the footprint (the lowest point, as `geomesh` extrudes it): 0 on the flattened airfield.
+    base: f32,
 }
 
 struct Stat {
@@ -43,7 +46,8 @@ struct Dress {
     blds: Vec<Bld>,
 }
 
-static DRESS: OnceLock<Dress> = OnceLock::new();
+/// The dressing of the current airport (rebuilt when the airport changes).
+static DRESS: Mutex<Option<(&'static str, Arc<Dress>)>> = Mutex::new(None);
 
 fn hash(mut x: u32) -> u32 {
     x ^= x >> 16;
@@ -83,23 +87,28 @@ fn edge_dist(poly: &[Vec2], p: Vec2) -> f32 {
 
 struct Builder {
     v: Vec<Stat>,
+    /// Added to every item's height: the terrain base of the building being dressed.
+    y_off: f32,
 }
 
 impl Builder {
     #[allow(clippy::too_many_arguments)]
     fn add(&mut self, mesh: MeshKind, c: Vec3, size: Vec3, yaw: f32, pitch: f32, rgb: [f32; 3], rough: f32, metal: f32, em: [f32; 3], e_day: f32, e_night: f32, r: f32) {
+        let c = c + Vec3::Y * self.y_off;
         let item = inst(make_transform(c, yaw, pitch, 0.0, size), rgb, 1.0, em, 0.0, rough, metal, 0.0, false);
         self.v.push(Stat { mesh, item, c, r2: r * r, e_day, e_night });
     }
     /// Instance with an explicit pattern mode and raw `tex_params` (procedural shader materials).
     #[allow(clippy::too_many_arguments)]
     fn add_pm(&mut self, mesh: MeshKind, c: Vec3, size: Vec3, yaw: f32, pitch: f32, rgb: [f32; 3], rough: f32, metal: f32, pmode: f32, tex: [f32; 4], em: [f32; 3], e_night: f32, r: f32) {
+        let c = c + Vec3::Y * self.y_off;
         let mut item = inst(make_transform(c, yaw, pitch, 0.0, size), rgb, 1.0, em, 0.0, rough, metal, pmode, false);
         item.tex_params = tex;
         self.v.push(Stat { mesh, item, c, r2: r * r, e_day: 0.0, e_night });
     }
     #[allow(clippy::too_many_arguments)]
     fn add_tex(&mut self, mesh: MeshKind, c: Vec3, size: Vec3, yaw: f32, rgb: [f32; 3], rough: f32, metal: f32, em: [f32; 3], e_night: f32, layer: u32, uv: [f32; 2], blend: f32, r: f32) {
+        let c = c + Vec3::Y * self.y_off;
         let item = inst_tex(make_transform(c, yaw, 0.0, 0.0, size), rgb, 1.0, em, 0.0, rough, metal, 0.0, false, layer, uv, blend);
         self.v.push(Stat { mesh, item, c, r2: r * r, e_day: 0.0, e_night });
     }
@@ -107,14 +116,14 @@ impl Builder {
 
 fn build(ap: &AirportDef, g: &GeoData) -> Dress {
     use geo::*;
-    let mut b = Builder { v: Vec::new() };
+    let mut b = Builder { v: Vec::new(), y_off: 0.0 };
+    let ter = crate::render::geomesh::Terrain::load(ap.icao, ap.elevation_ft);
     let term_c: Vec<Vec2> = g
         .polys
         .iter()
         .filter(|p| p.kind == P_TERMINAL && p.pts.len() >= 3)
         .map(|p| p.pts.iter().map(|q| Vec2::new(q[0], q[1])).sum::<Vec2>() / p.pts.len() as f32)
         .collect();
-    let _ = ap;
     // ---- gather and classify buildings
     let mut cand: Vec<(f32, Bld)> = Vec::new();
     for (pi, p) in g.polys.iter().enumerate() {
@@ -140,7 +149,8 @@ fn build(ap: &AirportDef, g: &GeoData) -> Dress {
             Kind::Small
         };
         let radius = pts.iter().map(|q| q.distance(c)).fold(0.0, f32::max);
-        cand.push((a, Bld { pts, h: p.height, kind, c, radius, seed: pi as u32 }));
+        let base = pts.iter().chain(std::iter::once(&c)).map(|q| ter.ground(q.x, q.y)).fold(f32::MAX, f32::min);
+        cand.push((a, Bld { pts, h: p.height, kind, c, radius, seed: pi as u32, base }));
     }
     cand.sort_by(|x, y| y.0.partial_cmp(&x.0).unwrap_or(std::cmp::Ordering::Equal));
     cand.truncate(520);
@@ -149,6 +159,7 @@ fn build(ap: &AirportDef, g: &GeoData) -> Dress {
     let concrete = [0.62, 0.62, 0.60];
     let _grey = [0.62, 0.65, 0.68];
     for bl in &blds {
+        b.y_off = bl.base;
         let n = bl.pts.len();
         let a = area(&bl.pts);
         let ccw = a > 0.0;
@@ -352,6 +363,7 @@ fn build(ap: &AirportDef, g: &GeoData) -> Dress {
     }
 
     // ---- AirTrain guideway on every elevated rail line near the field
+    b.y_off = 0.0;
     for l in g.lines.iter().filter(|l| l.kind == L_RAIL && l.level > 0) {
         let h = (l.level as f32 * 6.5).min(8.0);
         for w in l.pts.windows(2) {
@@ -384,18 +396,23 @@ fn build(ap: &AirportDef, g: &GeoData) -> Dress {
     Dress { stats: b.v, blds }
 }
 
-fn dress_for(ap: &AirportDef) -> Option<&'static Dress> {
-    if ap.icao != "KSFO" {
-        return None;
+fn dress_for(ap: &AirportDef) -> Arc<Dress> {
+    let mut cur = DRESS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((icao, d)) = cur.as_ref() {
+        if *icao == ap.icao {
+            return d.clone();
+        }
     }
-    Some(DRESS.get_or_init(|| match geo::load_geo(ap.icao) {
+    let d = Arc::new(match geo::load_geo(ap.icao) {
         Some(g) => build(ap, &g),
         None => Dress { stats: Vec::new(), blds: Vec::new() },
-    }))
+    });
+    *cur = Some((ap.icao, d.clone()));
+    d
 }
 
-pub fn push_ksfo_dressing(batches: &mut SceneBatches, ap: &AirportDef, night: f32, cam: Vec3) {
-    let Some(d) = dress_for(ap) else { return };
+pub fn push_building_dressing(batches: &mut SceneBatches, ap: &AirportDef, night: f32, cam: Vec3) {
+    let d = dress_for(ap);
     let mut left = 22000i32;
     for s in &d.stats {
         if left <= 0 {
@@ -436,12 +453,12 @@ pub fn push_ksfo_dressing(batches: &mut SceneBatches, ap: &AirportDef, night: f3
                         continue;
                     }
                     mull -= 1;
-                    batches.push(MeshKind::Box, inst(make_transform(Vec3::new(q.x, bl.h * 0.5 + 0.1, q.y), yaw, 0.0, 0.0, Vec3::new(0.1, bl.h - 1.2, 0.12)), [0.62, 0.64, 0.67], 1.0, [0.0; 3], 0.0, 0.35, 0.7, 0.0, false), false);
+                    batches.push(MeshKind::Box, inst(make_transform(Vec3::new(q.x, bl.base + bl.h * 0.5 + 0.1, q.y), yaw, 0.0, 0.0, Vec3::new(0.1, bl.h - 1.2, 0.12)), [0.62, 0.64, 0.67], 1.0, [0.0; 3], 0.0, 0.35, 0.7, 0.0, false), false);
                 }
             }
         }
         if bl.h >= 18.0 && dc < 2800.0 {
-            let top = Vec3::new(bl.c.x, bl.h + 3.0, bl.c.y);
+            let top = Vec3::new(bl.c.x, bl.base + bl.h + 3.0, bl.c.y);
             let blink = if bl.h > 45.0 { 1.0 } else { 0.55 + 0.45 * ((cam.x * 0.0 + bl.seed as f32 * 0.7).sin()) };
             super::airlights::light(batches, top, [1.0, 0.05, 0.03], 5.0 * blink, 0.5, 2.2, 0.35);
         }

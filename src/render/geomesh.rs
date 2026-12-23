@@ -31,6 +31,11 @@ pub struct Terrain {
 }
 
 impl Terrain {
+    /// The baked terrain of an airport (DEM + land cover), as `build_world` uses it.
+    pub fn load(icao: &str, elev_ft: i32) -> Self {
+        Terrain { dem: load_dem(icao), lc: load_landcover(icao), elev_m: elev_ft as f32 * 0.3048 }
+    }
+
     fn dem_h(&self, x: f32, z: f32) -> f32 {
         let Some(d) = &self.dem else { return self.elev_m };
         let n = d.size as f32;

@@ -302,7 +302,7 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
                     ui.horizontal(|ui| {
                         if !waiting.is_empty() || snap.active_disaster.is_some() {
                             let (r, _) = ui.allocate_exact_size(vec2(40.0, 20.0), egui::Sense::hover());
-                            keycap(ui.painter(), r.center(), "Tab");
+                            keycap(ui.painter(), r.center(), &st.key_hint(super::keymap::Action::Computer));
                             ui.add_space(6.0);
                         }
                         ui.label(RichText::new(msg).strong().size(14.0).color(Color32::WHITE));
@@ -316,15 +316,23 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
     // crosshair prompt
     if let Some(prompt) = snap.focused_prompt.as_ref().filter(|_| !sim.tower.drone.active && sim.state.gamify.report.is_none() && !sim.tower.stair_menu_open) {
         let clean = prompt.clone();
+        let use_key = st.key_hint(super::keymap::Action::Interact);
         let (key, rest) = match clean.strip_prefix("[E]") {
-            Some(r) => ("E", r.trim().to_string()),
+            Some(r) => (use_key.as_str(), r.trim().to_string()),
             None => ("", clean.clone()),
         };
         let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("interact_prompt")));
         let g = p.layout_no_wrap(rest, FontId::new(16.0, FontFamily::Proportional), Color32::WHITE);
-        let kw = if key.is_empty() { 0.0 } else { 34.0 };
+        let kw = if key.is_empty() { 0.0 } else { (14.0 + 8.0 * key.chars().count() as f32).max(34.0) };
         let w = g.size().x + kw + 28.0;
-        let r = egui::Rect::from_center_size(pos2(center.x, center.y + 52.0), vec2(w, 38.0));
+        let mut py = center.y + 52.0;
+        // the tutorial card can sit over the screen centre: put the prompt under it instead of over its buttons
+        if let Some(card) = super::game::shown_area_rect(ctx, egui::Order::Foreground, "tutorial_card") {
+            if card.top() < py + 19.0 && card.bottom() > py - 19.0 && (card.left()..card.right()).contains(&center.x) {
+                py = card.bottom() + 30.0;
+            }
+        }
+        let r = egui::Rect::from_center_size(pos2(center.x, py), vec2(w, 38.0));
         p.rect_filled(r, CornerRadius::same(3), Color32::from_rgba_unmultiplied(6, 10, 17, 214));
         p.rect_stroke(r, CornerRadius::same(3), Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 50)), egui::StrokeKind::Inside);
         let mut x = r.left() + 14.0;
@@ -398,8 +406,9 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
                 // flying: the cab extras are out of reach, only the recall matters
                 let km = &st.keymap;
                 use super::keymap::Action as A;
-                ui.label(RichText::new(format!("Flying the drone   {} recall   {} ATC", km.label(A::Drone), km.label(A::Computer))).size(11.0).color(TEXT_MUTE));
-                if btn(ui, "Recall drone  [B]", Kind::Primary).clicked() {
+                let _ = km;
+                ui.label(RichText::new(format!("Flying the drone   {} recall   {} ATC", st.key_hint(A::Drone), st.key_hint(A::Computer))).size(11.0).color(TEXT_MUTE));
+                if btn(ui, &format!("Recall drone  [{}]", st.key_hint(A::Drone)), Kind::Primary).clicked() {
                     st.requests.push(UiReq::ToggleDrone);
                 }
                 return;
@@ -407,7 +416,9 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
             use super::keymap::Action as A;
             let km = &st.keymap;
             let mv = format!("{}{}{}{}", km.label(A::Forward), km.label(A::Left), km.label(A::Back), km.label(A::Right));
-            let hint = if st.look_locked {
+            let hint = if st.pad_connected {
+                "Left stick move   Right stick look   A use   Y ATC   X cover   View drone   Menu pause".to_string()
+            } else if st.look_locked {
                 format!("{mv} move   Mouse look   Click / {} use   Hold Alt: cursor   {} ATC   {} drone", km.label(A::Interact), km.label(A::Computer), km.label(A::Drone))
             } else {
                 format!("{mv} move   {} ATC   {} drone   Esc menu   Balcony: east door", km.label(A::Computer), km.label(A::Drone))
@@ -463,7 +474,7 @@ fn meter(ui: &mut egui::Ui, label: &str, v: f32, col: Color32) {
     });
 }
 
-pub fn captions(ctx: &egui::Context, snap: &UiSnapshot) {
+pub fn captions(ctx: &egui::Context, snap: &UiSnapshot, scale: f32) {
     if snap.active_captions.is_empty() || snap.computer_open {
         return;
     }
@@ -494,10 +505,10 @@ pub fn captions(ctx: &egui::Context, snap: &UiSnapshot) {
                     .inner_margin(egui::Margin { left: 14, right: 12, top: 6, bottom: 6 })
                     .show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new(&cap.channel).color(rail).monospace().strong().size(11.0));
-                            ui.label(RichText::new(format!("[{}]", cap.badge)).color(TEXT_DIM).monospace().size(11.0));
-                            ui.label(RichText::new(format!("{}:", cap.speaker)).color(Color32::from_rgb(147, 197, 253)).strong().size(14.0));
-                            ui.label(RichText::new(&cap.text).color(Color32::WHITE).size(14.0));
+                            ui.label(RichText::new(&cap.channel).color(rail).monospace().strong().size(11.0 * scale));
+                            ui.label(RichText::new(format!("[{}]", cap.badge)).color(TEXT_DIM).monospace().size(11.0 * scale));
+                            ui.label(RichText::new(format!("{}:", cap.speaker)).color(Color32::from_rgb(147, 197, 253)).strong().size(14.0 * scale));
+                            ui.label(RichText::new(&cap.text).color(Color32::WHITE).size(14.0 * scale));
                         });
                     });
                 paint_rail(ui, fr.response.rect, rail);
@@ -588,6 +599,19 @@ pub fn settings_sections(ctx: &egui::Context, ui: &mut egui::Ui, st: &mut Deskto
         ui.add(egui::Slider::new(&mut st.mouse_sens, 0.2..=3.0).fixed_decimals(2));
         ui.checkbox(&mut st.invert_y, "Invert Y");
     });
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Subtitle size").color(TEXT_DIM));
+        for (v, name) in [(0.85, "Small"), (1.0, "Normal"), (1.25, "Large"), (1.5, "Huge")] {
+            let on = (st.caption_scale - v).abs() < 0.01;
+            let b = egui::Button::new(RichText::new(name).size(12.0).color(if on { INK } else { TEXT }))
+                .fill(if on { AMBER } else { rgba(TEXT_MUTE, 30) })
+                .min_size(vec2(62.0, 22.0));
+            if ui.add(b).clicked() {
+                st.caption_scale = v;
+            }
+        }
+    });
+    ui.checkbox(&mut st.pause_on_focus_loss, "Pause when the game window loses focus");
     rule(ui);
     section_label(ui, "Graphics");
     ui.add_space(4.0);

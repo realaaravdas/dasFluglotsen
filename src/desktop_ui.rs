@@ -95,6 +95,12 @@ pub struct DesktopUiState {
     pub render_scale: f32,
     /// borderless fullscreen (remembered between launches)
     pub fullscreen: bool,
+    /// a gamepad is connected: prompts show pad buttons instead of keys
+    pub pad_connected: bool,
+    /// open the pause menu when the window loses focus during a shift
+    pub pause_on_focus_loss: bool,
+    /// subtitle text size multiplier (0.85 / 1.0 / 1.25 / 1.5)
+    pub caption_scale: f32,
     /// set while drawing: a modal card that needs the pointer is on screen (story ending)
     pub wants_cursor: bool,
     /// toast: (text, ok, expires at egui time)
@@ -117,6 +123,30 @@ pub struct DesktopUiState {
     pub perf: perf::PerfInfo,
     /// rebindable keyboard controls (pause menu Controls section, `key_*` lines in settings.cfg)
     pub keymap: keymap::Keymap,
+}
+
+impl DesktopUiState {
+    /// What to press for an action, as shown in prompts: the gamepad button when a pad is connected, else the bound key.
+    pub fn key_hint(&self, a: keymap::Action) -> String {
+        use keymap::Action as A;
+        if self.pad_connected {
+            let b = match a {
+                A::Interact => Some("A"),
+                A::Computer => Some("Y"),
+                A::Cover => Some("X"),
+                A::StopTracking => Some("RB"),
+                A::Drone => Some("View"),
+                A::Sprint => Some("LB"),
+                A::Up => Some("RT"),
+                A::Down => Some("LT"),
+                _ => None,
+            };
+            if let Some(b) = b {
+                return b.to_string();
+            }
+        }
+        self.keymap.label(a)
+    }
 }
 
 impl Default for DesktopUiState {
@@ -153,6 +183,9 @@ impl Default for DesktopUiState {
             gfx_active: 2,
             render_scale: 1.0,
             fullscreen: false,
+            pad_connected: false,
+            pause_on_focus_loss: true,
+            caption_scale: 1.0,
             wants_cursor: false,
             feedback: None,
             cmd_queue: Vec::new(),
@@ -312,13 +345,15 @@ pub fn draw_desktop_ui(
             }
         }
         world::draw(&ctx, sim, &snap);
-        crate::tutorial::draw(&ctx, &mut ui_state.tutorial, sim.tower.computer_open);
+        let sig = tutorial_signals(sim, ui_state);
+        crate::tutorial::draw(&ctx, &mut ui_state.tutorial, &sig);
     }
 
     // 5. Interactive ATC computer
     if snap.computer_open && snap.cutscene == CutsceneKind::None {
         computer::draw_atc_computer(&ctx, sim, ui_state, &snap, save_disk_fn, load_disk_fn);
-        crate::tutorial::draw(&ctx, &mut ui_state.tutorial, true);
+        let sig = crate::tutorial::Signals { computer_open: true, ..tutorial_signals(sim, ui_state) };
+        crate::tutorial::draw(&ctx, &mut ui_state.tutorial, &sig);
     }
 
     // 5b. Security camera (CCTV) viewer
@@ -389,7 +424,7 @@ pub fn draw_desktop_ui(
 
     // 7. captions, toast, pause
     if !ui_state.pause_open && !sim.tower.cctv_open {
-        hud::captions(&ctx, &snap);
+        hud::captions(&ctx, &snap, ui_state.caption_scale);
     }
     hud::toast(&ctx, ui_state);
     if ui_state.pause_open && snap.cutscene == CutsceneKind::None {
@@ -1246,5 +1281,19 @@ mod tests {
         assert!(text.starts_with("Taxi via"), "{text}");
         assert_eq!(ops::phonetic("B4"), "Bravo Four");
         let _ = sim;
+    }
+}
+
+/// What the tutorial coach can see of the game (its hands-on goals).
+fn tutorial_signals(sim: &Simulation, st: &DesktopUiState) -> crate::tutorial::Signals {
+    use crate::sim::aircraft::FlightPhase;
+    crate::tutorial::Signals {
+        computer_open: sim.tower.computer_open,
+        drone_active: sim.tower.drone.active,
+        relief_active: sim.relief.active,
+        aircraft_selected: st.selected_ac_id.is_some(),
+        landing_cleared: sim.aircraft.iter().filter(|a| a.cleared_to_land && matches!(a.phase, FlightPhase::InboundApproach | FlightPhase::FinalApproach)).count() as u32,
+        route_started: sim.aircraft.iter().filter(|a| a.player_route && a.taxi_cleared).count() as u32 + st.radar.route.active as u32,
+        departure_cleared: sim.aircraft.iter().filter(|a| a.cleared_line_up || a.cleared_for_takeoff).count() as u32,
     }
 }

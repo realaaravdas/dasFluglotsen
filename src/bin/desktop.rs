@@ -58,10 +58,12 @@ fn save_settings(sim: &Simulation, ui: &DesktopUiState, save: &PathBuf) {
             if ui.perf.vsync { 1 } else { 0 },
             if ui.perf.overlay { 1 } else { 0 }
         ) + &format!(
-            "gfx_quality={}\nrender_scale={:.2}\nfullscreen={}\n",
+            "gfx_quality={}\nrender_scale={:.2}\nfullscreen={}\ncaption_scale={:.2}\nfocus_pause={}\n",
             ui.gfx_quality,
             ui.render_scale,
-            if ui.fullscreen { 1 } else { 0 }
+            if ui.fullscreen { 1 } else { 0 },
+            ui.caption_scale,
+            if ui.pause_on_focus_loss { 1 } else { 0 }
         ) + &ui.keymap.to_cfg()),
         false,
     );
@@ -109,6 +111,8 @@ fn load_settings(sim: &mut Simulation, ui: &mut DesktopUiState, save: &PathBuf) 
                 ("gfx_quality", Ok(v)) => ui.gfx_quality = (v.round() as i32).clamp(0, 2) as u8,
                 ("render_scale", Ok(v)) => ui.render_scale = v.clamp(0.5, 1.0),
                 ("fullscreen", Ok(v)) => ui.fullscreen = v > 0.5,
+                ("caption_scale", Ok(v)) => ui.caption_scale = v.clamp(0.7, 2.0),
+                ("focus_pause", Ok(v)) => ui.pause_on_focus_loss = v > 0.5,
                 _ => {}
             }
         }
@@ -404,6 +408,7 @@ impl DesktopApp {
     fn apply_pad(&mut self, window: &Window, dt: f32) -> (f32, f32) {
         use das_fluglotsen::desktop_ui::gamepad::{map, PadCmd};
         let pad = self.read_pad();
+        self.ui_state.pad_connected = pad.connected;
         let out = map(&pad, self.pad_prev, dt, self.ui_state.mouse_sens, self.ui_state.invert_y);
         self.pad_prev = pad.buttons;
         self.pad_held = (out.sprint, out.up, out.down);
@@ -1261,6 +1266,15 @@ impl ApplicationHandler for DesktopApp {
                 if !f {
                     // alt-tab: let go of the mouse and of every held key (their key-up never arrives)
                     self.keys.clear();
+                    // and stop the clock, so nobody crashes while you are in another window
+                    if self.ui_state.pause_on_focus_loss
+                        && self.persists()
+                        && self.shoot_frames.is_none()
+                        && self.sim.state.mode != GameMode::Landing
+                        && self.sim.tower.cutscene == CutsceneKind::None
+                    {
+                        self.ui_state.pause_open = true;
+                    }
                 }
             }
             WindowEvent::RedrawRequested => {

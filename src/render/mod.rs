@@ -1740,7 +1740,13 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                         sim.tower.cctv_seed,
                         if sim.tower.cctv_indoor { 1.0 } else { 0.0 },
                     ],
-                    cctv2: [1.0, 0.0, if ap_polish { 1.0 } else { 0.0 }, self.render_scale],
+                    // rain on the lens: outdoor cameras in rain / storms (snow sticks less, so a little)
+                    cctv2: [
+                        1.0,
+                        if sim.tower.cctv_indoor { 0.0 } else { ((sim.env.wx.rain + sim.env.wx.storm) * sim.env.wx.precip.max(0.4) + 0.3 * sim.env.wx.snow).clamp(0.0, 1.0) },
+                        if ap_polish { 1.0 } else { 0.0 },
+                        self.render_scale,
+                    ],
                 };
                 self.queue.write_buffer(&self.post_params_buf, 0, bytemuck::bytes_of(&post));
             }

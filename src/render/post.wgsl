@@ -844,6 +844,45 @@ fn cctv_final(in: PostOut) -> vec4<f32> {
     let bh = hash12(vec2<f32>(band, floor(t * 18.0)));
     dx += burst * step(0.55, bh) * (bh - 0.75) * 0.20;
     uv.x = clamp(uv.x + dx, 0.001, 0.999);
+    // --- rain on the lens (cctv2.y): beaded droplets that refract a blurred, flipped patch of the scene, plus a few
+    // drips sliding down; the drops refresh slowly so the housing looks wet rather than animated
+    var drop_blur = 0.0;
+    let wet = pp.cctv2.y;
+    if (wet > 0.01) {
+        let ar = vec2<f32>(aspect, 1.0);
+        for (var layer = 0; layer < 2; layer++) {
+            let cells = select(9.0, 16.0, layer == 1);
+            let gq = uv * ar * cells;
+            let cell = floor(gq);
+            let life = floor(t * 0.12 + hash12(cell + vec2<f32>(f32(layer) * 7.1, 3.3)) * 4.0);
+            let h = hash12(cell + vec2<f32>(life * 1.7, f32(layer) * 13.0));
+            if (h < wet * select(0.26, 0.34, layer == 1)) {
+                let ctr = vec2<f32>(hash12(cell + vec2<f32>(5.1, life)), hash12(cell + vec2<f32>(life, 9.7)));
+                let rad = mix(0.12, 0.30, hash12(cell + vec2<f32>(2.2, 8.8 + life)));
+                let d = (gq - cell - (0.2 + 0.6 * ctr)) / rad;
+                let r2 = dot(d, d);
+                if (r2 < 1.0) {
+                    // a lens: bend the view towards the drop centre (and flip it), soften it, darken the rim
+                    uv = clamp(uv - d * rad / (cells * ar) * (0.9 + 0.6 * (1.0 - r2)), vec2<f32>(0.001), vec2<f32>(0.999));
+                    drop_blur = max(drop_blur, 0.65 * (1.0 - 0.4 * r2));
+                    edge *= 0.93 + 0.07 * (1.0 - smoothstep(0.7, 1.0, r2));
+                }
+            }
+        }
+        // drips: thin columns that slide down and leave a smeared trail
+        let col_id = floor(uv.x * aspect * 26.0);
+        let dh = hash12(vec2<f32>(col_id, 4.4));
+        if (dh < wet * 0.35) {
+            let head = fract(t * (0.03 + 0.05 * dh) + dh * 7.0);
+            let cx = (col_id + 0.5 + (hash12(vec2<f32>(col_id, 1.9)) - 0.5) * 0.4) / (aspect * 26.0);
+            let w = abs(uv.x - cx) * aspect * 26.0;
+            let trail = smoothstep(0.0, 0.22, head - uv.y) * (1.0 - smoothstep(0.22, 0.6, head - uv.y)) + smoothstep(0.03, 0.0, abs(uv.y - head)) * 2.0;
+            if (w < 0.12 && uv.y < head + 0.02) {
+                drop_blur = max(drop_blur, 0.5 * min(trail, 1.0));
+                uv.x = clamp(uv.x + (uv.x - cx) * 0.8, 0.001, 0.999);
+            }
+        }
+    }
     let ca = 0.0011 + burst * 0.006 + 0.0012 * rr;
     let cr = textureSampleLevel(t0, s_linear, vec2<f32>(uv.x + ca, uv.y), 0.0).r;
     let cg = textureSampleLevel(t0, s_linear, uv, 0.0).g;
@@ -854,6 +893,13 @@ fn cctv_final(in: PostOut) -> vec4<f32> {
     let soft = (textureSampleLevel(t0, s_linear, uv + vec2<f32>(px.x, 0.0), 0.0).rgb + textureSampleLevel(t0, s_linear, uv - vec2<f32>(px.x, 0.0), 0.0).rgb
         + textureSampleLevel(t0, s_linear, uv + vec2<f32>(0.0, px.y), 0.0).rgb + textureSampleLevel(t0, s_linear, uv - vec2<f32>(0.0, px.y), 0.0).rgb) * 0.25;
     col = mix(col, soft, 0.30);
+    if (drop_blur > 0.0) {
+        // water on the glass: a wider blur through the drop
+        let bx = pp.screen.zw * 5.0;
+        let wide = (textureSampleLevel(t0, s_linear, uv + bx, 0.0).rgb + textureSampleLevel(t0, s_linear, uv - bx, 0.0).rgb
+            + textureSampleLevel(t0, s_linear, uv + vec2<f32>(bx.x, -bx.y), 0.0).rgb + textureSampleLevel(t0, s_linear, uv + vec2<f32>(-bx.x, bx.y), 0.0).rgb) * 0.25;
+        col = mix(col, wide, drop_blur);
+    }
 
     // --- grade: mostly monochrome with a green-teal cast, lifted blacks, mild S-curve; night = amplified low light
     var luma = dot(col, LUMA);

@@ -4,16 +4,21 @@
 
 ---
 
-## Current Status
-- **Active Phase**: Native Desktop Ultra GPU Edition (Primary) + Apple Showcase & Short WebGPU Demo
-- **Development Policy (Desktop-First + Web Demo Sync)**:
-  - **Primary Target**: All upcoming gameplay, graphics, and engine work focuses on the **Native Desktop Distribution** (`das_fluglotsen_desktop`) to harness full DX12 / Vulkan / Metal GPU power.
-  - **Website Showcase & Short Demo**: `web/` (deployed to Cloudflare Pages `dist/`) serves as an **Apple-inspired product showcase** displaying the game and Desktop Edition alongside a **short 3-airport WebGPU Demo** (`KSFO`, `VHHX`, `ESUP`, 3-movement demo shift).
-  - **Sync Rule**: Whenever a major visual, simulation, or audio feature changes on Desktop, reflect the core change in the WebGPU Demo as well and verify both `.\build_desktop.ps1` and `.\build.ps1`.
-- **Desktop Distribution (`das_fluglotsen_desktop`)**: Native **DX12 / Vulkan / Metal** (`wgpu` + `winit` + `egui` Yosemite UI), **4× MSAA**, **4096×4096 PCF shadows**, **16× anisotropic filtering**, **65,536-instance** capacity, unlocked native GPU limits, local disk saves (`%APPDATA%\dasFluglotsen\save.dfl`) — built via `.\build_desktop.ps1` → `dist-desktop/`
-- **Browser WebGPU Demo**: Serverless Rust (`wasm32-unknown-unknown`) + `wgpu` (WebGPU primary / WebGL2 fallback, 2048×2048 shadows, 24,576 instances) + Apple Showcase & Yosemite Aqua UI — built via `./build.sh` or `.\build.ps1` → `dist/` (Cloudflare Pages)
-- **Atmosphere & Terrain Pass (latest)**: Analytic Rayleigh/Mie sky shared by sky, ambient, reflections and aerial perspective; altitude-plane cumulus + cirrus with cloud shadows on the ground; procedural farmland/hedgerow/forest/desert land cover; weathered pavement (cracks, patches, oil, runway rubber); patchy rain puddles; post stack with 3-radius bloom, sun god-rays/glare, chromatic aberration, grain and time-of-day exposure. Dev capture: `DFL_CAPTURE=out.ppm DFL_NOUI=1 das_fluglotsen_desktop --shoot 8` (also `DFL_HOUR`, `DFL_ICAO`, `DFL_WEATHER`, `DFL_YAW`, `DFL_PITCH`, `DFL_LANDING`).
-- **Visual Style**: AAA PBR-lite + *The Long Dark*–inspired painterly 10-layer procedural textures, soft sun shadows, bump perturbation, GGX specular, FBM clouds, and Apple macOS X Yosemite + Aqua UI
+## Current Status (updated 2026-12-23)
+> The authoritative, up-to-date description of every feature, its numbers, controls and known problems is
+> **`FEATURES.md`**; `README.md` covers running, controls, settings and building. The rest of this file below
+> "Architecture Overview" is the **original design brief**, kept for reference: parts of it no longer apply.
+
+- **Target:** native desktop only (`das_fluglotsen_desktop`: wgpu on DX12 / Vulkan / Metal, winit, egui). The WebGPU
+  demo, the Cloudflare Pages showcase and the macOS-Yosemite UI theme are **cut** (code still in `web/`, not maintained).
+- **Focus airport:** KSFO (real terrain, buildings, trees, detailed tower cab, security cameras); the other 27 airports
+  have a tower and apron.
+- **Gameplay:** clearance-gated traffic (landing, taxi routes built on the radar, crossings, hold-short, pushback,
+  takeoff), wake-turbulence spacing, minimum-fuel arrivals, rush-hour banks, emergencies and disasters, colleague
+  handover, camera drone, scored 15-minute shifts with streaks, objectives, grades and achievements, 7-chapter story.
+- **Player-facing settings:** graphics card, quality preset, render scale, vsync, fullscreen, UI and subtitle size,
+  audio, key rebinding, gamepad (Windows/macOS), performance overlay and `--benchmark`.
+- **Status:** alpha. Real-GPU performance has not been measured yet (development ran on a software renderer).
 
 ---
 

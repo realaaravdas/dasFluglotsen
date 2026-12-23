@@ -18,7 +18,9 @@ cargo run --release --bin das_fluglotsen_desktop
 
 The game needs a GPU with Vulkan, DirectX 12 or Metal. **Settings** (main menu or pause menu) has the graphics card,
 a Low / Medium / High quality preset and a render-scale slider: if the game runs slowly, try Medium or Low and a
-render scale of 75 %.
+render scale of 75 %. Settings also has the subtitle size and whether the game pauses when you switch to another
+window (on by default). The first-shift tutorial gives you small tasks to try and moves on by itself once you have
+done each one.
 
 ## Controls
 
@@ -61,7 +63,7 @@ Everything lives in one folder:
 |---|---|
 | `save.dfl` | your career, autosaved every 10 seconds and on exit (a `DFL1:` save code you can also copy from the Save tab) |
 | `save.bak` | the previous autosave, loaded automatically if `save.dfl` is damaged |
-| `settings.cfg` | difficulty, UI scale, mouse sensitivity, invert Y, graphics card, audio volumes, mute, developer tools, graphics quality, render scale, vsync, fullscreen, performance overlay, key bindings |
+| `settings.cfg` | difficulty, UI scale, mouse sensitivity, invert Y, graphics card, audio volumes, mute, developer tools, graphics quality, render scale, vsync, fullscreen, performance overlay, subtitle size, pause on focus loss, key bindings |
 | `benchmark.txt` | the result of the last `--benchmark` run |
 | `crash.log` | written if the game crashes: please attach it to a bug report |
 

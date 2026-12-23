@@ -551,7 +551,7 @@ impl AudioEngine {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(o) = &self.out {
-            let vol = self.settings.ambience_gain().max(self.settings.voice_gain() * 0.6);
+            let vol = self.settings.ambience_gain();
             for e in &events {
                 self.foley_seed = self.foley_seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
                 let buf = foley::render(e, self.foley_seed);

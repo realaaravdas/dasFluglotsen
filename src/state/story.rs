@@ -46,7 +46,7 @@ pub static STORY_CHAPTERS: &[StoryChapter] = &[
         reward_budget: 650,
         intro_captions: &[
             ("Lukas Lindqvist", "SUPERVISOR", "Morning, rookie! Up to the cab with you — coffee's still hot on the counter."),
-            ("Astrid Berg", "GROUND", "We've got Nordic commuters inbound beneath the Aurora. Open your Yosemite ATC Console when ready."),
+            ("Astrid Berg", "GROUND", "We've got Nordic commuters inbound beneath the Aurora. Open your ATC console when ready."),
         ],
         completion_caption: "Pajala shift complete! Eurocontrol noticed your calm spacing — next stop: Southern California.",
     },

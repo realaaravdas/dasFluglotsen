@@ -504,9 +504,9 @@ pub fn difficulty_panel(ui: &mut Ui, d: &mut Difficulty, show_details: bool) {
     rowc(ui, "Taxi routing", if d.auto_taxi() { "AUTO ROUTE OK" } else { "YOU ROUTE" }, if d.auto_taxi() { GREEN } else { AMBER });
     rowc(ui, "Runway crossings", if d.crossing_clearance() { "YOU CLEAR" } else { "AUTOMATIC" }, if d.crossing_clearance() { AMBER } else { GREEN });
     rowc(ui, "Hold-short points", if d.hold_short_required() { "HONOURED" } else { "OPTIONAL" }, if d.hold_short_required() { AMBER } else { GREEN });
-    rowc(ui, "Taxi conflicts", if d.ground_conflicts() { "COST REPUTATION" } else { "NO PENALTY" }, if d.ground_conflicts() { RED } else { GREEN });
+    rowc(ui, "Taxi gridlock", if d.ground_conflicts() { "COSTS REPUTATION" } else { "NO PENALTY" }, if d.ground_conflicts() { RED } else { GREEN });
     rowc(ui, "Pilot patience", if d.impatience() > 1.3 { "SHORT" } else if d.impatience() > 0.9 { "NORMAL" } else { "RELAXED" }, if d.impatience() > 1.3 { RED } else if d.impatience() > 0.9 { AMBER } else { GREEN });
-    muted(ui, &format!("Penalties x{:.1}. Taxi, crossing and hold-short chores are done by you on the radar (Route builder).", d.penalty_mult()));
+    muted(ui, &format!("Reputation penalties x{:.1}.{}", d.penalty_mult(), if d.auto_taxi() { "" } else { " Taxi, crossing and hold-short chores are done by you on the radar (Route builder)." }));
 }
 
 /// Five small pips (airport difficulty) drawn with shapes: no font glyph needed.

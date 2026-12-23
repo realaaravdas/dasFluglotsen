@@ -1,3 +1,5 @@
+// release builds on Windows run without a console window; crashes go to crash.log instead
+#![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop_app {
 use das_fluglotsen::desktop_ui::{apply_theme, draw_desktop_ui, AtcAppTab, DesktopUiState};
@@ -41,12 +43,17 @@ fn save_settings(sim: &Simulation, ui: &DesktopUiState, save: &PathBuf) {
     let _ = std::fs::write(
         p,
         format!(
-            "difficulty={:.3}\nui_scale={:.3}\nmouse_sens={:.3}\ninvert_y={}\ngpu={}\n",
+            "difficulty={:.3}\nui_scale={:.3}\nmouse_sens={:.3}\ninvert_y={}\ngpu={}\nvol_master={:.3}\nvol_voice={:.3}\nvol_ambience={:.3}\nmuted={}\ndev_mode={}\n",
             sim.state.difficulty.level,
             ui.ui_scale,
             ui.mouse_sens,
             if ui.invert_y { 1 } else { 0 },
-            ui.gpu_pref.replace('\n', " ")
+            ui.gpu_pref.replace('\n', " "),
+            ui.audio.master,
+            ui.audio.voice,
+            ui.audio.ambience,
+            if ui.audio.muted { 1 } else { 0 },
+            if ui.dev_mode { 1 } else { 0 }
         ),
     );
 }
@@ -64,6 +71,11 @@ fn load_settings(sim: &mut Simulation, ui: &mut DesktopUiState, save: &PathBuf) 
                 ("ui_scale", Ok(u)) => ui.ui_scale = if u <= 0.01 { 0.0 } else { u.clamp(0.6, 3.0) },
                 ("mouse_sens", Ok(m)) => ui.mouse_sens = m.clamp(0.2, 3.0),
                 ("invert_y", Ok(i)) => ui.invert_y = i > 0.5,
+                ("vol_master", Ok(v)) => ui.audio.master = v.clamp(0.0, 1.0),
+                ("vol_voice", Ok(v)) => ui.audio.voice = v.clamp(0.0, 1.0),
+                ("vol_ambience", Ok(v)) => ui.audio.ambience = v.clamp(0.0, 1.0),
+                ("muted", Ok(v)) => ui.audio.muted = v > 0.5,
+                ("dev_mode", Ok(v)) => ui.dev_mode = v > 0.5,
                 _ => {}
             }
         }
@@ -162,6 +174,12 @@ impl DesktopApp {
             if std::env::args().any(|a| a == "--resume") {
                 let _ = load_from_disk(&mut sim, &save_path);
             }
+        }
+        if let Some(v) = std::env::var("DFL_VOLUME").ok().and_then(|v| v.parse::<f32>().ok()) {
+            ui_state.audio.master = v.clamp(0.0, 1.0);
+        }
+        if std::env::var("DFL_DEV").is_ok() {
+            ui_state.dev_mode = true;
         }
         // debug / screenshot knobs
         if let Some(d) = std::env::var("DFL_DIFF").ok().and_then(|v| v.parse::<f32>().ok()) {
@@ -347,6 +365,7 @@ impl DesktopApp {
         if !paused {
             self.sim.tick(dt);
         }
+        self.audio.settings = self.ui_state.audio;
         self.audio.pump(&mut self.sim, dt);
 
         if !self.smoke_test && self.sim.state.mode != GameMode::Landing {
@@ -851,8 +870,9 @@ impl ApplicationHandler for DesktopApp {
                             KeyCode::KeyX => self.sim.stop_tracking(),
                             KeyCode::KeyB if !self.sim.player.is_away() => self.sim.toggle_drone(),
                             KeyCode::KeyM => {
-                                let muted = self.audio.toggle_mute();
-                                let txt = if muted { "Radio audio muted (M)" } else { "Radio audio on (M)" };
+                                self.ui_state.audio.muted = !self.ui_state.audio.muted;
+                                let muted = self.ui_state.audio.muted;
+                                let txt = if muted { "All audio muted (M)" } else { "Audio on (M)" };
                                 self.sim.state.push_caption("Audio", "AUDIO", das_fluglotsen::state::captions::CaptionCategory::System, txt, 2.0);
                             }
                             KeyCode::Tab => {
@@ -944,7 +964,50 @@ impl ApplicationHandler for DesktopApp {
     }
 }
 
+/// Any panic (GPU init failure, missing assets, a bug) is written to `crash.log` next to the save file, with the
+/// game version, platform and a backtrace. The autosave runs every 10 s, so at most that much play is lost.
+/// On Windows release builds (no console) the log is opened in Notepad so the player sees what happened.
+fn install_crash_hook() {
+    let log = desktop_save_path().with_file_name("crash.log");
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let msg = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            s.to_string()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "unknown panic".to_string()
+        };
+        let loc = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default();
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let report = format!(
+            "dasFluglotsen {} crashed\nunix time: {}\nplatform: {} {}\nwhere: {}\nwhat: {}\n\nYour career was autosaved at most 10 seconds before this.\n\nbacktrace:\n{}\n",
+            env!("CARGO_PKG_VERSION"),
+            secs,
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            loc,
+            msg,
+            std::backtrace::Backtrace::force_capture()
+        );
+        if let Some(parent) = log.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(&log, &report);
+        eprintln!("{report}\ncrash log written to {}", log.display());
+        #[cfg(all(target_os = "windows", not(debug_assertions)))]
+        {
+            let _ = std::process::Command::new("notepad.exe").arg(&log).spawn();
+        }
+        default_hook(info);
+    }));
+}
+
 pub fn run() {
+    install_crash_hook();
     let smoke_test = std::env::args().any(|a| a == "--smoke-test");
     let event_loop = EventLoop::new().expect("Failed creating event loop");
     event_loop.set_control_flow(ControlFlow::Poll);

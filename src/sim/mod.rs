@@ -912,7 +912,7 @@ impl Simulation {
         }
         for cs in evacuated {
             self.state.stats.incidents += 1;
-            self.state.profile.reputation = (self.state.profile.reputation - 10.0).max(0.0);
+            self.state.lose_reputation(10.0);
             self.active_disaster = None;
             self.state.log_event(LogKind::Incident, &cs, "No fire services arrived — crew evacuated the burning aircraft down the slides (-10 reputation)");
             self.state.push_caption(&cs, "EVACUATE", CaptionCategory::Emergency, "No fire trucks! Evacuate, evacuate — everybody out via the slides!".to_string(), 7.0);
@@ -948,7 +948,7 @@ impl Simulation {
             eprintln!("CRASH {} at x={:.1} z={:.1} hdg={:.0}", cs, pos[0], pos[1], ac.heading_deg);
         }
         self.state.stats.incidents += 1;
-        self.state.profile.reputation = (self.state.profile.reputation - 25.0).clamp(0.0, 100.0);
+        self.state.lose_reputation(25.0);
         self.state.log_event(LogKind::Incident, &cs, "AIRCRAFT ACCIDENT — crashed after an unresolved engine fire. ARFF responding. Reputation -25.");
         self.state.push_caption(&cs, "CRASH", CaptionCategory::Emergency, "Aircraft down! Crash alarm — all ARFF tenders and ambulances respond!".to_string(), 8.0);
         self.tower.alarm_flash_s = 8.0;
@@ -1292,7 +1292,7 @@ impl Simulation {
         // Update captions
         self.state.captions.tick(dt);
         for cs in self.state.chat_engine.tick_corrections(dt) {
-            self.state.profile.reputation = (self.state.profile.reputation - 0.5).max(0.0);
+            self.state.lose_reputation(0.5);
             self.state.log_event(LogKind::Warning, &cs, "Readback error never corrected (-0.5 reputation)");
         }
         self.aim_at_tracked();
@@ -1506,6 +1506,22 @@ impl Simulation {
                 self.state.weather = WeatherType::Rain;
                 self.state.wind_speed_kts = 14.0;
                 self.active_disaster = None;
+            } else if d.kind == DisasterKind::TowerPowerOutage && d.remaining_s <= -84.0 {
+                // nobody hit the alarm for two minutes: the generators start on their own timer, at a cost
+                self.active_disaster = None;
+                self.state.lose_reputation(4.0);
+                self.state.log_event(LogKind::Warning, "TWR", "Power restored by the automatic generator transfer after 2 minutes (-4 reputation). Hit the alarm to switch over at once.");
+                self.state.push_caption("Facilities", "BACKUP GEN", CaptionCategory::Emergency, "Automatic transfer switch — generators finally online. Radar and lighting back.", 5.5);
+            } else if let Some(id) = d.target_aircraft_id {
+                // the aircraft left the frequency (handed off, crashed elsewhere, despawned) or no longer squawks an
+                // emergency: the event is over, so it can no longer block new ones
+                let live = self.aircraft.iter().any(|a| a.id == id && a.emergency != EmergencyKind::None);
+                if !live {
+                    self.active_disaster = None;
+                }
+            } else if d.remaining_s <= 0.0 && d.kind != DisasterKind::TowerPowerOutage {
+                // an aircraft emergency that found no aircraft to happen to
+                self.active_disaster = None;
             }
         }
 
@@ -1514,7 +1530,7 @@ impl Simulation {
             self.disaster_timer_s -= dt;
             if self.disaster_timer_s <= 0.0 {
                 self.disaster_timer_s = self.rng.gen_range(70.0..125.0);
-                let kinds = [
+                let mut kinds = vec![
                     DisasterKind::DroppedBagRunway,
                     DisasterKind::MedicalEmergency,
                     DisasterKind::EngineFire,
@@ -1522,6 +1538,10 @@ impl Simulation {
                     DisasterKind::GearMalfunction,
                     DisasterKind::TowerPowerOutage,
                 ];
+                // wind shear only comes out of convective weather
+                if matches!(self.state.weather, WeatherType::Rain | WeatherType::Thunderstorm) {
+                    kinds.push(DisasterKind::Microburst);
+                }
                 let k = kinds[self.rng.gen_range(0..kinds.len())];
                 self.trigger_disaster(k);
             }
@@ -1610,6 +1630,9 @@ impl Simulation {
         let mut events: Vec<(LogKind, String, String)> = Vec::new();
         let mut calls: Vec<(String, &'static str, String)> = Vec::new();
         let mut rep_delta = 0.0_f32;
+        // difficulty: how quickly pilots chase you, and whether taxi gridlock counts against you
+        let impatience = self.state.difficulty.impatience().max(0.3);
+        let ground_conflicts = self.state.difficulty.ground_conflicts();
         let mut delay_acc = 0.0_f32;
         let mut new_go_arounds = 0u32;
         // a camera drone parked in someone's way: aircraft stop in their tracks (or go around) and the crew lets rip
@@ -1719,7 +1742,7 @@ impl Simulation {
                 ac.wait_s += dt;
                 ac.nag_s += dt;
                 let airborne = matches!(ac.phase, FlightPhase::InboundApproach | FlightPhase::FinalApproach);
-                let period = if airborne { 14.0 } else { 28.0 };
+                let period = if airborne { 14.0 } else { 28.0 } / impatience;
                 if ac.nag_s >= period {
                     ac.nag_s = 0.0;
                     let tone = if ac.wait_s > 150.0 { "URGENT — passengers and crew are getting restless; " } else if ac.wait_s > 70.0 { "again, " } else { "" };
@@ -1728,8 +1751,9 @@ impl Simulation {
                 }
                 if !airborne {
                     delay_acc += dt;
-                    // every 45 s of neglect costs reputation
-                    if (ac.wait_s % 45.0) < dt && ac.wait_s > 45.0 {
+                    // every 45 s of neglect (shorter at higher difficulty) costs reputation
+                    let step = 45.0 / impatience;
+                    if (ac.wait_s % step) < dt && ac.wait_s > step {
                         rep_delta -= 1.0;
                         events.push((LogKind::Warning, ac.radio_callsign.clone(), format!("Delay penalty: waited {:.0}s without instruction", ac.wait_s)));
                     }
@@ -1899,6 +1923,11 @@ impl Simulation {
                             ac.sep_wait_s += dt;
                             if ac.sep_wait_s > 6.0 {
                                 ground_blocked.push(ac.radio_callsign.clone());
+                            }
+                            // a taxi conflict left standing (nose to nose, blocked crossings) costs reputation every 60 s
+                            if ground_conflicts && !auto_mode && ac.sep_wait_s > 60.0 && (ac.sep_wait_s % 60.0) < dt {
+                                rep_delta -= 1.0;
+                                events.push((LogKind::Warning, ac.radio_callsign.clone(), format!("Taxi conflict: held {:.0}s for traffic on the taxiway", ac.sep_wait_s)));
                             }
                             continue;
                         }
@@ -2151,7 +2180,7 @@ impl Simulation {
                 self.state.push_caption(&cs, "DRONE", CaptionCategory::Emergency, text, 6.0);
                 self.state.log_event(LogKind::Incident, &cs, "Drone strike hazard — aircraft stopped / aborted. Reputation penalty.");
                 self.state.stats.incidents += 1;
-                self.state.profile.reputation = (self.state.profile.reputation - 1.5).max(0.0);
+                self.state.lose_reputation(1.5);
             }
         }
 
@@ -2170,7 +2199,9 @@ impl Simulation {
                 events.push((LogKind::Incident, "RWY".to_string(), "RUNWAY INCURSION — departure and arrival on the same runway. Incident report filed.".to_string()));
                 calls.push(("TOWER".to_string(), "INCIDENT", "Runway incursion! Both aircraft reject / go around!".to_string()));
             }
-            if rep_delta != 0.0 {
+            if rep_delta < 0.0 {
+                self.state.lose_reputation(-rep_delta);
+            } else if rep_delta > 0.0 {
                 self.state.profile.reputation = (self.state.profile.reputation + rep_delta).clamp(0.0, 100.0);
             }
             self.state.stats.delays_s += delay_acc;
@@ -2279,7 +2310,7 @@ impl Simulation {
                 self.state.push_caption(&callsign, "DRONE STRIKE", CaptionCategory::Emergency, text, 7.0);
                 self.state.log_event(LogKind::Incident, &callsign, "Drone strike — your drone hit the aircraft and was destroyed. Heavy reputation penalty.");
                 self.state.stats.incidents += 1;
-                self.state.profile.reputation = (self.state.profile.reputation - 15.0).max(0.0);
+                self.state.lose_reputation(15.0);
                 if ingested {
                     if let Some(ac) = self.aircraft.iter_mut().find(|a| a.id == id) {
                         if ac.emergency == EmergencyKind::None {
@@ -3142,5 +3173,55 @@ mod taxi_flow_tests {
                 eprintln!("  {} {} at t={:.0}", s.0, s.1, s.2);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod difficulty_and_disaster_tests {
+    use super::*;
+
+    #[test]
+    fn reputation_penalties_scale_with_difficulty() {
+        let mut easy = crate::state::GameState::default();
+        easy.difficulty.level = 0.0;
+        easy.profile.reputation = 90.0;
+        easy.lose_reputation(10.0);
+        let mut hard = crate::state::GameState::default();
+        hard.difficulty.level = 1.0;
+        hard.profile.reputation = 90.0;
+        hard.lose_reputation(10.0);
+        assert!((easy.profile.reputation - 85.0).abs() < 1e-3, "x0.5 on Trainee");
+        assert!((hard.profile.reputation - 73.0).abs() < 1e-3, "x1.7 on Realistic Hell");
+        hard.lose_reputation(500.0);
+        assert_eq!(hard.profile.reputation, 0.0);
+    }
+
+    #[test]
+    fn a_disaster_whose_aircraft_is_gone_stops_blocking_new_ones() {
+        let mut sim = Simulation::new();
+        sim.start_freeform("KSFO", Some(12.0), Some(WeatherType::Clear));
+        sim.tower.cutscene = CutsceneKind::None;
+        sim.active_disaster = Some(ActiveDisaster {
+            kind: DisasterKind::MedicalEmergency,
+            target_aircraft_id: Some(987_654),
+            runway_fod_pos: None,
+            remaining_s: 36.0,
+            resolved: false,
+        });
+        sim.tick(0.1);
+        assert!(sim.active_disaster.is_none());
+    }
+
+    #[test]
+    fn an_ignored_power_outage_ends_on_the_generator_timer() {
+        let mut sim = Simulation::new();
+        sim.start_freeform("KSFO", Some(12.0), Some(WeatherType::Clear));
+        sim.tower.cutscene = CutsceneKind::None;
+        sim.trigger_disaster(DisasterKind::TowerPowerOutage);
+        assert!(sim.active_disaster.is_some());
+        for _ in 0..1250 {
+            sim.tick(0.1);
+        }
+        assert!(sim.active_disaster.as_ref().map(|d| d.kind != DisasterKind::TowerPowerOutage).unwrap_or(true));
     }
 }

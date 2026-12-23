@@ -170,9 +170,20 @@ pub fn draw_hud(ctx: &egui::Context, sim: &Simulation) {
 
 /// Floating "+150 ARRIVAL x1.5" popups and the achievement / objective / promotion banners. Drawn over everything
 /// except menus, also while the ATC computer is open.
+/// Last frame's rect of an Area, only if that Area was actually drawn last frame (egui keeps stale rects).
+pub(crate) fn shown_area_rect(ctx: &egui::Context, order: egui::Order, id: &str) -> Option<egui::Rect> {
+    let id = egui::Id::new(id);
+    ctx.memory(|m| if m.areas().visible_last_frame(&egui::LayerId::new(order, id)) { m.area_rect(id) } else { None })
+}
+
 pub fn draw_feedback(ctx: &egui::Context, sim: &Simulation) {
     let g = &sim.state.gamify;
     let screen = ctx.content_rect();
+    // popups and banners stack under the tutorial coach card while it is up
+    let top = shown_area_rect(ctx, egui::Order::Foreground, "tutorial_card")
+        .filter(|r| r.top() < screen.center().y)
+        .map(|r| (r.bottom() - screen.top() + 12.0).max(176.0))
+        .unwrap_or(176.0);
     let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("game_popups")));
     let n = g.popups.len();
     for (i, pu) in g.popups.iter().enumerate() {
@@ -183,7 +194,7 @@ pub fn draw_feedback(ctx: &egui::Context, sim: &Simulation) {
             PopupKind::Bonus => Color32::from_rgb(255, 214, 90),
             PopupKind::Penalty => RED,
         };
-        let y = screen.top() + 176.0 + (n - 1 - i) as f32 * 24.0 - t * 18.0;
+        let y = screen.top() + top + (n - 1 - i) as f32 * 24.0 - t * 18.0;
         let size = if pu.kind == PopupKind::Score { 17.0 } else { 19.0 };
         let gal = p.layout_no_wrap(pu.text.clone(), FontId::new(size, FontFamily::Proportional), rgba(col, (255.0 * a) as u8));
         let pos = pos2(screen.center().x - gal.size().x * 0.5, y);
@@ -192,7 +203,7 @@ pub fn draw_feedback(ctx: &egui::Context, sim: &Simulation) {
         p.galley(pos, gal, rgba(col, (255.0 * a) as u8));
     }
     if let Some(b) = g.banners.first() {
-        let below = 176.0 + n as f32 * 24.0 + 8.0;
+        let below = top + n as f32 * 24.0 + 8.0;
         let t = b.age_s;
         let a = (t / 0.25).min(1.0) * (1.0 - ((t - (BANNER_S - 0.6)) / 0.6).clamp(0.0, 1.0));
         let slide = (1.0 - (t / 0.3).min(1.0)).powi(3) * -30.0;
@@ -288,7 +299,16 @@ pub fn career_panel(ui: &mut egui::Ui, sim: &Simulation) {
             for (id, title, desc) in ACHIEVEMENTS {
                 let got = c.achievements.iter().any(|a| a == id);
                 let col = if got { Color32::from_rgb(255, 214, 90) } else { TEXT_MUTE };
-                ui.label(RichText::new(format!("{} {}", if got { "★" } else { "☆" }, title)).color(col).strong().size(12.0));
+                // painted marker: the default fonts have no star glyph
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(10.0, 12.0), egui::Sense::hover());
+                    if got {
+                        ui.painter().circle_filled(r.center(), 3.8, col);
+                    } else {
+                        ui.painter().circle_stroke(r.center(), 3.4, egui::Stroke::new(1.0, col));
+                    }
+                    ui.label(RichText::new(*title).color(col).strong().size(12.0));
+                });
                 ui.label(RichText::new(*desc).color(if got { TEXT_DIM } else { TEXT_MUTE }).size(11.0));
                 ui.end_row();
             }

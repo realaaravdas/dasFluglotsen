@@ -241,7 +241,7 @@ impl InteractableId {
         match self {
             Self::CoffeeMachine => "[E] Brew Fresh Espresso (+Alertness)",
             Self::OfficeChair => "[E] Sit / Stand & Spin Office Chair",
-            Self::AtcComputer => "[E] Use Yosemite ATC Computer",
+            Self::AtcComputer => "[E] Use ATC Computer",
             Self::Binoculars => "[E] Toggle ATC Binoculars (3.5x Zoom)",
             Self::LightGun => "[E] Flash ATC Light Gun (Green/Red/White)",
             Self::WindowBlinds => "[E] Adjust Cab Anti-Glare Blinds",

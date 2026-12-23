@@ -77,13 +77,13 @@ pub const STEPS: &[Step] = &[
     },
     Step {
         title: "Strips and ATIS",
-        body: "The Flight Strips tab lists arrivals, ground traffic and departures, with what each aircraft is waiting for and the right buttons for its phase: Clear to land, Route taxi, Cross runway, Line up, Take off, Go around. The ATIS tab sets weather and time of day.",
+        body: "The Flight Strips tab lists arrivals, ground traffic and departures, with what each aircraft is waiting for and the right buttons for its phase: Clear to land, Route taxi, Cross runway, Line up, Take off, Go around. The ATIS tab shows the current weather, wind, visibility and altimeter, and any active emergency.",
         hint: "Strips  |  ATIS",
         wait_computer_open: false,
     },
     Step {
         title: "Difficulty",
-        body: "Press Esc for the menu and drag the Difficulty slider. Trainee and Controller allow one-click auto taxi; from Controller upwards aircraft wait for your runway-crossing clearance; Senior Controller honours hold-short points; higher tiers add traffic and taxi conflicts cost reputation. This tutorial runs at Controller.",
+        body: "Press Esc for the menu and drag the Difficulty slider. Trainee and Controller allow one-click auto taxi; from Controller upwards aircraft wait for your runway-crossing clearance; Senior Controller honours hold-short points; higher tiers add traffic, pilots chase you sooner, reputation penalties grow and taxi gridlock you leave standing costs reputation. This tutorial runs at Controller.",
         hint: "Esc  |  Difficulty slider",
         wait_computer_open: false,
     },
@@ -91,6 +91,12 @@ pub const STEPS: &[Step] = &[
         title: "Emergencies",
         body: "Aircraft with an emergency show red. Grant priority, clear their runway and keep everything else away. Fire trucks and ambulances respond on their own.",
         hint: "Emergency priority",
+        wait_computer_open: false,
+    },
+    Step {
+        title: "Score the shift",
+        body: "Every movement scores points; handling them without an incident builds a streak that multiplies the score (x1.5 at 3, up to x3 at 15). An incident or a go-around resets it. The strip at the top shows score, streak, a live grade and the time left in the shift; the card on the right lists three shift objectives. At the end of the shift you get a graded report, and your career record and achievements are in the Esc menu.",
+        hint: "Score  |  Streak  |  Objectives  |  Shift report",
         wait_computer_open: false,
     },
     Step {
@@ -125,7 +131,11 @@ pub fn draw(ctx: &egui::Context, step: &mut Option<usize>, computer_open: bool) 
     let (anchor, off, width) = if computer_open {
         (Align2::RIGHT_CENTER, vec2(-14.0, 16.0), 360.0)
     } else {
-        (Align2::CENTER_TOP, vec2(0.0, 52.0), 500.0)
+        // sit under the shift score strip when it is on screen
+        let top = crate::desktop_ui::game::shown_area_rect(ctx, egui::Order::Middle, "game_strip")
+            .map(|r| (r.bottom() + 8.0).max(52.0))
+            .unwrap_or(52.0);
+        (Align2::CENTER_TOP, vec2(0.0, top), 500.0)
     };
     egui::Area::new(egui::Id::new("tutorial_card")).anchor(anchor, off).order(egui::Order::Foreground).show(ctx, |ui| {
         egui::Frame::NONE

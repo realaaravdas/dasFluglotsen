@@ -103,6 +103,9 @@ pub struct SaveSnapshot {
     pub shift_period: ShiftPeriod,
     pub shift_movements: u32,
     pub profile: PlayerProfile,
+    /// difficulty the career was played at (absent in saves made before 2026-12-23)
+    #[serde(default)]
+    pub difficulty: Option<f32>,
 }
 
 /// Player-selectable difficulty (0.0 = relaxed training, 1.0 = brutally realistic). Drives traffic volume and which
@@ -154,6 +157,14 @@ impl Difficulty {
     }
     pub fn penalty_mult(&self) -> f32 {
         0.5 + self.level * 1.2
+    }
+}
+
+impl GameState {
+    /// Every reputation penalty goes through here so the difficulty's penalty multiplier applies to all of them.
+    pub fn lose_reputation(&mut self, base: f32) {
+        let k = self.difficulty.penalty_mult();
+        self.profile.reputation = (self.profile.reputation - base.max(0.0) * k).clamp(0.0, 100.0);
     }
 }
 
@@ -442,6 +453,7 @@ impl GameState {
             shift_period: self.shift_period,
             shift_movements: self.shift_movements,
             profile: self.profile.clone(),
+            difficulty: Some(self.difficulty.level),
         };
         let json = serde_json::to_string(&snap).unwrap_or_default();
         format!("DFL1:{}", B64.encode(json.as_bytes()))
@@ -469,6 +481,9 @@ impl GameState {
         self.shift_period = snap.shift_period;
         self.shift_movements = snap.shift_movements;
         self.profile = snap.profile;
+        if let Some(d) = snap.difficulty {
+            self.difficulty.level = d.clamp(0.0, 1.0);
+        }
         self.chat_engine.swearing_enabled = self.profile.swearing_enabled;
         self.first_tower_entry_seen = true;
         self.push_caption(
@@ -504,6 +519,27 @@ mod tests {
         assert_eq!(loaded.profile.budget, 4321);
         assert_eq!(loaded.profile.xp, 999);
         assert_eq!(loaded.weather, WeatherType::Rain);
+    }
+
+    #[test]
+    fn save_code_keeps_difficulty_and_reads_old_saves() {
+        let mut st = GameState::default();
+        st.start_freeform("KSFO", Some(12.0), Some(WeatherType::Clear));
+        st.difficulty.level = 0.85;
+        let code = st.export_save_code();
+        let mut loaded = GameState::default();
+        loaded.import_save_code(&code).unwrap();
+        assert!((loaded.difficulty.level - 0.85).abs() < 1e-4);
+
+        // a save written before the field existed keeps the current difficulty
+        let json = String::from_utf8(B64.decode(code.trim_start_matches("DFL1:")).unwrap()).unwrap();
+        let mut v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        v.as_object_mut().unwrap().remove("difficulty");
+        let old = format!("DFL1:{}", B64.encode(v.to_string().as_bytes()));
+        let mut l2 = GameState::default();
+        l2.difficulty.level = 0.3;
+        l2.import_save_code(&old).unwrap();
+        assert!((l2.difficulty.level - 0.3).abs() < 1e-4);
     }
 
     #[test]

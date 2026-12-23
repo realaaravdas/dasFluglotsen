@@ -227,7 +227,7 @@ impl Simulation {
             let _ = self.issue_command(AtcCommand::ClearTakeoff { aircraft_id: id });
         }
         self.state.stats.incidents += 1;
-        self.state.profile.reputation = (self.state.profile.reputation - 15.0).max(0.0);
+        self.state.lose_reputation(15.0);
         self.relief.disasters += 1;
         self.state.push_caption("TOWER", "INCIDENT", CaptionCategory::Emergency, format!("{name} lost the picture — traffic conflict on the runway!"), 6.0);
         self.state.log_event(

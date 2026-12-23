@@ -9,7 +9,7 @@ use egui::{Align, Color32, CornerRadius, FontId, Layout, Pos2, RichText, Stroke,
 
 pub mod cctv;
 mod computer;
-mod game;
+pub(crate) mod game;
 mod hud;
 mod world;
 pub(crate) mod ops;
@@ -98,6 +98,10 @@ pub struct DesktopUiState {
     pub confirm_new_game: bool,
     /// security-camera viewer (selected channel / layout)
     pub cctv: cctv::CctvUi,
+    /// volume settings edited in the settings panel; the desktop app copies them into the audio engine every frame
+    pub audio: crate::audio::spatial::AudioSettings,
+    /// developer tools: time / weather / disaster controls in the ATIS tab (off in normal play; settings.cfg `dev_mode`)
+    pub dev_mode: bool,
 }
 
 impl Default for DesktopUiState {
@@ -139,6 +143,8 @@ impl Default for DesktopUiState {
             quit_requested: false,
             confirm_new_game: false,
             cctv: cctv::CctvUi::default(),
+            audio: crate::audio::spatial::AudioSettings::default(),
+            dev_mode: false,
         }
     }
 }

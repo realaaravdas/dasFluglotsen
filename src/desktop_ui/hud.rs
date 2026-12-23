@@ -315,7 +315,7 @@ pub fn draw_tower_hud(ctx: &egui::Context, sim: &Simulation, st: &mut DesktopUiS
 
     // crosshair prompt
     if let Some(prompt) = snap.focused_prompt.as_ref().filter(|_| !sim.tower.drone.active && sim.state.gamify.report.is_none() && !sim.tower.stair_menu_open) {
-        let clean = prompt.replace("Yosemite ", "");
+        let clean = prompt.clone();
         let (key, rest) = match clean.strip_prefix("[E]") {
             Some(r) => ("E", r.trim().to_string()),
             None => ("", clean.clone()),
@@ -534,7 +534,7 @@ pub fn pause_panel(
     egui::Area::new(egui::Id::new("pause_panel")).anchor(Align2::CENTER_CENTER, Vec2::ZERO).order(egui::Order::Foreground).show(ctx, |ui| {
         glass_frame().inner_margin(egui::Margin::same(22)).show(ui, |ui| {
             ui.set_width(480.0);
-            egui::ScrollArea::vertical().max_height((screen.height() - 80.0).max(240.0)).min_scrolled_height((screen.height() - 80.0).max(240.0).min(640.0)).auto_shrink([false, true]).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height((screen.height() - 80.0).max(240.0)).min_scrolled_height((screen.height() - 80.0).max(240.0)).auto_shrink([false, true]).show(ui, |ui| {
             ui.set_width(468.0);
             ui.label(RichText::new(tracked("PAUSED")).color(AMBER).strong().size(11.5));
             ui.label(RichText::new("Settings").color(Color32::WHITE).strong().size(26.0));
@@ -551,8 +551,6 @@ pub fn pause_panel(
             difficulty_panel(ui, &mut sim.state.difficulty, true);
             ui.add_space(8.0);
             muted(ui, "Applies immediately. Raising it adds traffic and removes automatic taxi, runway crossing and hold-short handling.");
-            rule(ui);
-            super::game::career_panel(ui, sim);
             rule(ui);
             section_label(ui, "Interface");
             ui.add_space(4.0);
@@ -576,6 +574,27 @@ pub fn pause_panel(
                 ui.add(egui::Slider::new(&mut st.mouse_sens, 0.2..=3.0).fixed_decimals(2));
                 ui.checkbox(&mut st.invert_y, "Invert Y");
             });
+            rule(ui);
+            section_label(ui, "Audio");
+            ui.add_space(4.0);
+            egui::Grid::new("audio_grid").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+                for (label, v) in [
+                    ("Master", &mut st.audio.master),
+                    ("Radio and voices", &mut st.audio.voice),
+                    ("Ambience and effects", &mut st.audio.ambience),
+                ] {
+                    ui.label(RichText::new(label).color(TEXT_DIM));
+                    let mut pct = (*v * 100.0).round();
+                    if ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).suffix(" %").fixed_decimals(0)).changed() {
+                        *v = pct / 100.0;
+                    }
+                    ui.end_row();
+                }
+            });
+            ui.checkbox(&mut st.audio.muted, "Mute all audio  [M]");
+            rule(ui);
+            section_label(ui, "Gameplay");
+            ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let sw = snap.swearing_enabled;
                 if btn(ui, if sw { "Pilot language: spicy" } else { "Pilot language: clean" }, Kind::Ghost).clicked() {
@@ -585,6 +604,7 @@ pub fn pause_panel(
                     *toggle_fullscreen_req = true;
                 }
             });
+            ui.checkbox(&mut st.dev_mode, "Developer tools (time, weather and emergency controls in the ATIS tab)");
             rule(ui);
             ui.horizontal_wrapped(|ui| {
                 if btn(ui, "Save game", Kind::Ghost).clicked() {
@@ -616,6 +636,8 @@ pub fn pause_panel(
                     sim.tower.cutscene = CutsceneKind::None;
                 }
             });
+            rule(ui);
+            super::game::career_panel(ui, sim);
             });
         });
     });

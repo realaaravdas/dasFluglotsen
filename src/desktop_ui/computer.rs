@@ -89,7 +89,7 @@ fn tab_body(
     match st.atc_app {
         AtcAppTab::Radar => super::radar::draw_radar_tab(ui, sim, st, snap),
         AtcAppTab::Strips => strips_tab(ui, sim, st, snap),
-        AtcAppTab::Atis => atis_tab(ui, sim, snap),
+        AtcAppTab::Atis => atis_tab(ui, sim, snap, st.dev_mode),
         AtcAppTab::Upgrades => upgrades_tab(ui, sim, st, snap),
         AtcAppTab::Log => log_tab(ui, sim),
         AtcAppTab::Comms => comms_tab(ui, snap),
@@ -264,7 +264,7 @@ fn strip_card(ui: &mut Ui, sim: &Simulation, st: &mut DesktopUiState, s: &crate:
 }
 
 // ------------------------------------------------------------------ ATIS
-fn atis_tab(ui: &mut Ui, sim: &mut Simulation, snap: &UiSnapshot) {
+fn atis_tab(ui: &mut Ui, sim: &mut Simulation, snap: &UiSnapshot, dev: bool) {
     let w = (ui.available_width() - 14.0) * 0.5;
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(vec2(w, ui.available_height()), Layout::top_down(Align::Min), |ui| {
@@ -282,6 +282,18 @@ fn atis_tab(ui: &mut Ui, sim: &mut Simulation, snap: &UiSnapshot) {
                     .size(14.5),
                 );
                 ui.add_space(8.0);
+                if !dev {
+                    let h = snap.time_of_day_hours;
+                    muted(
+                        ui,
+                        &format!(
+                            "Local time {:02}:{:02}. Weather and daylight change on their own during the shift; the ATIS letter advances when they do.",
+                            h.floor() as u32 % 24,
+                            ((h.fract()) * 60.0).floor() as u32
+                        ),
+                    );
+                    return;
+                }
                 let mut hr = snap.time_of_day_hours;
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Local hour").color(TEXT_DIM));
@@ -312,6 +324,19 @@ fn atis_tab(ui: &mut Ui, sim: &mut Simulation, snap: &UiSnapshot) {
             ui.set_width(w);
             card_frame().show(ui, |ui| {
                 ui.set_width(ui.available_width());
+                if !dev {
+                    section_label(ui, "Active emergencies");
+                    ui.add_space(4.0);
+                    match &snap.active_disaster {
+                        None => muted(ui, "None. Emergencies arrive on their own and show red on the radar."),
+                        Some(d) => {
+                            ui.label(RichText::new(d).color(RED).strong());
+                        }
+                    }
+                    ui.add_space(6.0);
+                    muted(ui, "Developer tools (Settings) unlock the time, weather and emergency trigger controls.");
+                    return;
+                }
                 section_label(ui, "Emergency and disaster simulator");
                 ui.add_space(4.0);
                 muted(ui, "Trigger a scenario to test your handling. Aircraft with emergencies show red on the radar.");

@@ -2190,7 +2190,7 @@ impl Simulation {
                 if loc == PlayerLocation::OnFoot {
                     self.player.stun_s = 1.6;
                 }
-                self.state.profile.reputation = (self.state.profile.reputation - 2.0).max(0.0);
+                self.state.lose_reputation(2.0);
                 self.state.stats.incidents += 1;
                 self.state.push_caption(
                     &who,
@@ -2204,7 +2204,7 @@ impl Simulation {
             if self.player.blast > 2.4 && loc == PlayerLocation::OnFoot {
                 // carried off by medics and dropped at the tower base
                 self.player.blast = 0.0;
-                self.state.profile.reputation = (self.state.profile.reputation - 5.0).max(0.0);
+                self.state.lose_reputation(5.0);
                 self.state.push_caption("Airport Medics", "MEDICAL", CaptionCategory::Emergency, "You were blown across the apron - medics bring you back to the tower lobby. Stay clear of jet exhaust!", 6.0);
                 self.arrive_at(Level::Ground);
             }
@@ -2215,7 +2215,7 @@ impl Simulation {
             if active && self.player.incursion_cd[rw % 8] <= 0.0 {
                 self.player.incursion_cd[rw % 8] = 30.0;
                 self.state.stats.incidents += 1;
-                self.state.profile.reputation = (self.state.profile.reputation - 8.0).max(0.0);
+                self.state.lose_reputation(8.0);
                 let name = ap.runways[rw].name;
                 self.state.push_caption("TOWER", "INCURSION", CaptionCategory::Emergency, format!("RUNWAY INCURSION: you are on active runway {name}! Traffic is rejecting / going around. Get off now!"), 6.5);
                 self.state.log_event(LogKind::Incident, "", format!("RUNWAY INCURSION by the controller on foot / in a buggy on runway {name}. Aircraft rejected or went around. (-8 reputation)"));
@@ -2255,13 +2255,13 @@ impl Simulation {
             self.state.stats.delays_s += 0.0;
             self.player.away_penalty_s += 1.0;
             let pen = (0.5 + (t / 120.0).min(2.0) * 0.5) * (waiting.max(1) as f32).min(4.0) * 0.5;
-            self.state.profile.reputation = (self.state.profile.reputation - pen).max(0.0);
+            self.state.lose_reputation(pen);
             self.state.log_event(LogKind::Warning, "", format!("Position unattended for {}s with {waiting} aircraft waiting (-{pen:.1} reputation).", t as u32));
         }
         if t > 240.0 && !self.player.wrote_up {
             self.player.wrote_up = true;
             self.state.stats.incidents += 1;
-            self.state.profile.reputation = (self.state.profile.reputation - 6.0).max(0.0);
+            self.state.lose_reputation(6.0);
             self.state.push_caption("Watch Commander", "WRITE-UP", CaptionCategory::Emergency, "You have been written up for leaving the position unattended for 4 minutes (-6 reputation).", 6.0);
             self.state.log_event(LogKind::Incident, "", "Written up: position left unattended for more than 4 minutes.");
         }
@@ -2291,7 +2291,7 @@ impl Simulation {
         }
         if !towed.is_empty() {
             self.state.push_caption("Ramp Control", "TOW", CaptionCategory::GroundCrew, "Ramp Control: we towed your abandoned buggy off the taxiway back to its stand. Park it clear next time.", 5.0);
-            self.state.profile.reputation = (self.state.profile.reputation - 1.0).max(0.0);
+            self.state.lose_reputation(1.0);
             self.state.log_event(LogKind::Warning, "", "Abandoned buggy blocked an aircraft and was towed (-1 reputation).");
         }
         for b in &mut self.player.buggies {
@@ -2324,7 +2324,7 @@ impl Simulation {
             HitKind::Stopped => {
                 if self.player.rep_cd <= 0.0 {
                     self.player.rep_cd = 15.0;
-                    self.state.profile.reputation = (self.state.profile.reputation - 1.0).max(0.0);
+                    self.state.lose_reputation(1.0);
                     self.state.log_event(LogKind::Warning, &cs, format!("Aircraft braked hard for a {who} in its path (-1 reputation)."));
                 }
             }

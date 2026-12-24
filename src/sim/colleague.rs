@@ -2,7 +2,7 @@
 //! skill level (random per handover). When they get buried — or are about to blunder — they phone you and a crisis
 //! timer starts. Ignore it and the blunder happens on your shift record.
 
-use super::aircraft::{find_taxi_path, nearest_node_id, FlightPhase};
+use super::aircraft::{find_taxi_path, nearest_node_id, Aircraft, EmergencyKind, FlightPhase};
 use super::{AtcCommand, Simulation};
 use crate::state::captions::CaptionCategory;
 use crate::state::LogKind;
@@ -21,7 +21,7 @@ pub struct ReliefState {
     pub crisis_total_s: f32,
     call_cd_s: f32,
     /// Random blunder countdown independent of workload (low skill colleagues blunder sooner).
-    blunder_s: f32,
+    pub(super) blunder_s: f32,
     overwhelmed_s: f32,
     pub handled: u32,
     pub disasters: u32,
@@ -133,6 +133,29 @@ impl Simulation {
         })
     }
 
+    /// What the colleague does about an arrival that is too close behind the one ahead: slow it down when that is
+    /// enough (or a 360 is no longer possible), otherwise a 360. Emergencies are never slowed or sent round.
+    fn relief_spacing(&self, a: &Aircraft) -> Option<AtcCommand> {
+        let (gap, need, _) = a.spacing.clone()?;
+        if a.orbit_s > 0.0 || a.emergency != EmergencyKind::None {
+            return None;
+        }
+        let ap = self.current_airport();
+        let rw = &ap.runways[a.assigned_runway % ap.runways.len()];
+        let d = super::aircraft::dist2d([a.pos[0], a.pos[2]], ap.runway_endpoints(rw).0);
+        let can_orbit = a.phase == FlightPhase::InboundApproach && d >= super::ORBIT_MIN_DIST_M;
+        if !a.speed_restrict {
+            let eta = self.arrival_eta_s(a)?;
+            let mut slow = a.clone();
+            slow.speed_restrict = true;
+            let gain = self.arrival_eta_s(&slow).unwrap_or(eta) - eta;
+            if gain >= need - gap || !can_orbit {
+                return Some(AtcCommand::SpeedControl { aircraft_id: a.id, slow: true });
+            }
+        }
+        can_orbit.then_some(AtcCommand::Orbit { aircraft_id: a.id })
+    }
+
     /// One colleague decision: returns true if they issued something.
     fn relief_decide(&mut self) -> bool {
         let skill = self.relief.skill;
@@ -153,7 +176,11 @@ impl Simulation {
             let id = a.id;
             let rw = a.assigned_runway;
             let pos = [a.pos[0], a.pos[2]];
+            // a careful colleague keeps the slot times and wake gaps; a careless one rolls them anyway
+            let must_wait = !careless && (a.ctot_s.map(|c| c > super::SLOT_EARLY_S).unwrap_or(false) || self.wake_wait(a).is_some());
+            let spacing = if careless { None } else { self.relief_spacing(a) };
             let cmd: Option<AtcCommand> = match a.phase {
+                FlightPhase::InboundApproach | FlightPhase::FinalApproach if spacing.is_some() => spacing,
                 FlightPhase::InboundApproach | FlightPhase::FinalApproach if !a.cleared_to_land => {
                     let d = super::aircraft::dist2d(pos, ap.runway_endpoints(&ap.runways[rw % ap.runways.len()]).0);
                     if d < 5200.0 && (careless || !self.runway_busy(rw, id)) {
@@ -185,14 +212,14 @@ impl Simulation {
                     if path.len() >= 2 { Some(AtcCommand::TaxiRoute { aircraft_id: id, nodes: path, hold_short: None }) } else { None }
                 }
                 FlightPhase::HoldShort if !a.cleared_for_takeoff => {
-                    if careless || (!self.runway_busy(rw, id) && !self.arrival_close(rw, id)) {
+                    if !must_wait && (careless || (!self.runway_busy(rw, id) && !self.arrival_close(rw, id))) {
                         Some(AtcCommand::ClearTakeoff { aircraft_id: id })
                     } else {
                         None
                     }
                 }
                 FlightPhase::LineUpAndWait if !a.cleared_for_takeoff => {
-                    if careless || !self.arrival_close(rw, id) {
+                    if !must_wait && (careless || !self.arrival_close(rw, id)) {
                         Some(AtcCommand::ClearTakeoff { aircraft_id: id })
                     } else {
                         None

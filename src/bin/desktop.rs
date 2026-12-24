@@ -322,6 +322,10 @@ impl DesktopApp {
         if std::env::var("DFL_SPACING").is_ok() {
             ui_state.selected_ac_id = Some(sim.dev_spacing_demo());
         }
+        // DFL_SLOT=1: two departures holding short with slot times, the one inside its window selected (slot UI)
+        if std::env::var("DFL_SLOT").is_ok() {
+            ui_state.selected_ac_id = Some(sim.dev_slot_demo());
+        }
         if let Ok(tab) = std::env::var("DFL_OPENPC") {
             ui_state.atc_app = match tab.as_str() {
                 "strips" => AtcAppTab::Strips,

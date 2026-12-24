@@ -236,9 +236,10 @@ fn strip_card(ui: &mut Ui, sim: &Simulation, st: &mut DesktopUiState, s: &crate:
         if a.ctot_s.is_some() || a.spacing.is_some() {
             ui.horizontal(|ui| {
                 if let Some(c) = a.ctot_s {
+                    // same countdowns as the waiting list: to the window opening, then to it closing
                     let early = c > crate::sim::SLOT_EARLY_S;
-                    let s = c.abs() as u32;
-                    let txt = if c >= 0.0 { format!("SLOT {}:{:02}", s / 60, s % 60) } else { format!("SLOT +{}:{:02}", s / 60, s % 60) };
+                    let w = if early { (c - crate::sim::SLOT_EARLY_S).ceil() } else { (c + crate::sim::SLOT_LATE_S).max(0.0) } as u32;
+                    let txt = format!("{} {}:{:02}", if early { "SLOT IN" } else { "SLOT OPEN" }, w / 60, w % 60);
                     chip(ui, &txt, if early { AMBER } else { RED });
                 }
                 if let Some((gap, ..)) = &a.spacing {

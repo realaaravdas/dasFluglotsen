@@ -681,6 +681,36 @@ impl Simulation {
         last
     }
 
+    /// Dev knob (`DFL_SLOT=1`): two departures holding short of runway 0 beside its threshold, one whose slot window
+    /// opens in 2:00 and one inside its window; returns the id of the one inside its window (for the clearance bar).
+    pub fn dev_slot_demo(&mut self) -> u32 {
+        let ap = self.current_airport();
+        self.aircraft.clear();
+        self.state.wind_dir_deg = ap.runways[0].heading_deg;
+        let r = &ap.runways[0];
+        let (a, _) = ap.runway_endpoints(r);
+        let h = r.heading_deg.to_radians();
+        let (dir, side) = ([h.sin(), -h.cos()], [h.cos(), h.sin()]);
+        let mut last = 0;
+        for (k, ctot) in [150.0f32, 25.0].into_iter().enumerate() {
+            let gate = crate::data::airports::usable_gates(ap, &[])[k * 3].clone();
+            let mut ac = spawn_aircraft(&mut self.rng, self.next_ac_id, ap, false, 0, gate);
+            self.next_ac_id += 1;
+            ac.aircraft_type = crate::data::airlines::AircraftType::A320;
+            let along = 60.0 + 70.0 * k as f32;
+            ac.pos = [a[0] + dir[0] * along + side[0] * (r.width_m * 0.5 + 75.0), 0.0, a[1] + dir[1] * along + side[1] * (r.width_m * 0.5 + 75.0)];
+            ac.heading_deg = (r.heading_deg + 270.0) % 360.0;
+            ac.assigned_runway = 0;
+            ac.phase = FlightPhase::HoldShort;
+            ac.speed_kts = 0.0;
+            ac.ctot_s = Some(ctot);
+            last = ac.id;
+            self.aircraft.push(ac);
+        }
+        self.spawn_timer_s = 1e9;
+        last
+    }
+
     /// The runway this aircraft should land on in the current wind: its assigned one, or the best alternative.
     pub fn wind_runway(&self, a: &Aircraft) -> usize {
         self.wind_runway_issue(a, a.assigned_runway).map(|(_, b)| b).unwrap_or(a.assigned_runway % self.current_airport().runways.len())
@@ -4127,6 +4157,42 @@ mod difficulty_and_disaster_tests {
         }
         assert_eq!(sim.state.gamify.slots_met, 1, "an early departure earns no slot bonus");
         assert!(sim.state.profile.reputation < rep1, "early departure costs reputation");
+    }
+
+    #[test]
+    fn relief_colleague_spaces_arrivals_and_keeps_departure_slots() {
+        use crate::data::airlines::AircraftType;
+        let mut sim = quiet_ksfo();
+        // above Senior Controller the crew would roll early if told to: holding for the slot is the colleague's job
+        sim.state.difficulty.level = 0.6;
+        let trail = sim.dev_spacing_demo();
+        let lead = sim.aircraft[0].id;
+        departure(&mut sim, 900, AircraftType::A320, false);
+        let dep = sim.aircraft.last_mut().unwrap();
+        dep.assigned_runway = 1;
+        dep.ctot_s = Some(90.0);
+        sim.update_spacing();
+        assert!(sim.aircraft.iter().find(|a| a.id == trail).unwrap().spacing.is_some(), "the demo starts with a conflict");
+        sim.hand_over(1).expect("handover");
+        sim.relief.skill = 0.98;
+        sim.relief.blunder_s = 1e9;
+        let (mut fixed, mut t) = (false, 0.0);
+        while t < 420.0 {
+            sim.tick(0.1);
+            t += 0.1;
+            let a = |id: u32| sim.aircraft.iter().find(|a| a.id == id).cloned();
+            fixed |= a(trail).map(|a| a.spacing_fix).unwrap_or(false);
+            if let Some(d) = a(900) {
+                assert!(!(d.cleared_for_takeoff && d.ctot_s.map(|c| c > SLOT_EARLY_S).unwrap_or(false)), "cleared before its slot window at {t:.0} s");
+            }
+            let landed = |id: u32| a(id).map(|a| !matches!(a.phase, FlightPhase::InboundApproach | FlightPhase::FinalApproach | FlightPhase::LandingRollout)).unwrap_or(true);
+            if landed(lead) && landed(trail) && sim.state.gamify.slots_met == 1 {
+                break;
+            }
+        }
+        assert!(fixed, "the colleague never slowed or turned the trailing arrival");
+        assert_eq!(sim.state.gamify.go_arounds, 0, "an arrival went around");
+        assert_eq!(sim.state.gamify.slots_met, 1, "the departure did not leave inside its slot window ({t:.0} s)");
     }
 
     fn departure(sim: &mut Simulation, id: u32, ty: crate::data::airlines::AircraftType, rolling: bool) {

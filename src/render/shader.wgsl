@@ -265,9 +265,13 @@ fn billow3(p: vec3<f32>) -> f32 {
     return 1.0 - abs(noise3d(p) * 2.0 - 1.0);
 }
 
+// How far (fraction of the slab thickness) cloud may hang below the nominal base: per-cell base heights, lumpy
+// undersides and ragged fractus. cloud_march starts its slab this much lower.
+const CLOUD_BELOW: f32 = 0.17;
+
 fn cloud_density(p: vec3<f32>, t: f32, w: Wx, slab: vec2<f32>, detail: bool) -> f32 {
     let h = (p.y - slab.x) / slab.y;
-    if h <= 0.0 || h >= 1.0 {
+    if h <= -CLOUD_BELOW || h >= 1.0 {
         return 0.0;
     }
     let thr = cloud_thr(w.cover);
@@ -277,7 +281,7 @@ fn cloud_density(p: vec3<f32>, t: f32, w: Wx, slab: vec2<f32>, detail: bool) -> 
     let hp = vec3<f32>(p.x + drift.x, p.y + t * 0.6, p.z + drift.y) * vec3<f32>(0.0019, 0.0032, 0.0019);
     let dw = vec2<f32>(noise3d(hp), noise3d(hp + vec3<f32>(11.3, 4.7, 8.1))) - 0.5;
     let dw2 = vec2<f32>(noise3d(hp * 2.7 + 3.3), noise3d(hp * 2.7 + vec3<f32>(5.9, 1.1, 7.4))) - 0.5;
-    let reach = mix(110.0, 380.0, smoothstep(0.0, 0.75, h)) * (1.0 - 0.65 * w.strat);
+    let reach = mix(110.0, 380.0, smoothstep(0.0, 0.75, max(h, 0.0))) * (1.0 - 0.65 * w.strat);
     let m = cloud_map(p.xz + dw * reach + dw2 * reach * 0.35, t);
     let cov = smoothstep(thr - 0.03, thr + 0.10, m);
     if cov <= 0.002 {
@@ -285,16 +289,26 @@ fn cloud_density(p: vec3<f32>, t: f32, w: Wx, slab: vec2<f32>, detail: bool) -> 
     }
     let grow = 1.0 - exp(-max(m - thr, 0.0) * 4.8);
     let topv = mix(0.10 + 0.90 * grow, 1.0, w.strat);
-    let hn = h / topv;
+    let hn = max(h, 0.0) / topv;
     if hn >= 1.0 {
         return 0.0;
     }
-    // rounded top shoulder, flat base fade-in
+    // rounded top shoulder
     let dome = pow(max(1.0 - hn * hn * hn, 0.0), 0.55);
-    let base = smoothstep(0.0, mix(0.035, 0.12, w.strat), h);
-    var d = cov * mix(dome, 1.0 - hn * 0.5, w.strat * 0.7) * base;
+    // Base. Not one flat plate at the slab bottom: (1) every cell sits at its own condensation height (about +-80 m
+    // at the 1.9 km cumulus slab, from a low-frequency map moving with the cloud), (2) the underside curves up toward
+    // the cell rim (a shallow convex bowl, up to ~0.11 of the slab, so edges thin out into a lens instead of ending
+    // on a hard horizontal line), (3) in the detailed march the billow noise below moves the local base up and down
+    // and erodes the bottom tenth harder (rounded lobes, ragged wisps). Stratus decks keep flatter bases.
+    let shape = (1.0 - 0.75 * w.strat) * (1.0 - 0.55 * w.storm);
+    let cell = noise2d((p.xz + drift) * 0.0009 + vec2<f32>(3.7, 8.1)) - 0.5;
+    let rim_b = 1.0 - smoothstep(thr, thr + 0.24, m);
+    let hb = h - (cell * 0.22 + rim_b * rim_b * 0.17) * shape;
+    let bw = mix(0.04, 0.12, w.strat);
+    let prof = cov * mix(dome, 1.0 - hn * 0.5, w.strat * 0.7);
     if !detail {
-        return d * 0.9;
+        // the cheap shell starts a little lower so the march still finds the lumps hanging below it
+        return prof * smoothstep(-0.075 * shape, bw, hb) * 0.9;
     }
     let wv = cloud_drift();
     let q = vec3<f32>(p.x + wv.x, p.y * 1.35 + t * 1.2, p.z + wv.y);
@@ -305,10 +319,12 @@ fn cloud_density(p: vec3<f32>, t: f32, w: Wx, slab: vec2<f32>, detail: bool) -> 
     let b3 = billow3(wq * 0.026 + vec3<f32>(7.7, 4.1, 2.9));
     let b4 = noise3d(wq * 0.07 + vec3<f32>(1.3, 9.2, 5.5));
     let billow = b1 * 0.42 + b2 * 0.30 + b3 * 0.20 + b4 * 0.08;
-    // erosion: strongest on the upper / outer shell, gentle in the core and in stratus
+    let hb2 = hb + (billow - 0.58) * 0.13 * shape;
+    var d = prof * smoothstep(0.0, bw, hb2);
+    let low = (1.0 - smoothstep(0.0, 0.12, hb)) * shape;
     // erosion: strongest on the upper / outer shell and at the cell rim (wispy edges), gentle in the core and in stratus
     let rim = 1.0 - smoothstep(thr, thr + 0.14, m);
-    let er = (mix(0.34, 0.86, smoothstep(0.05, 0.85, h / max(topv, 0.2))) + rim * 0.30) * mix(1.0, 0.40, w.strat) * (1.0 - 0.45 * smoothstep(thr + 0.05, thr + 0.35, m));
+    let er = (mix(0.34, 0.86, smoothstep(0.05, 0.85, h / max(topv, 0.2))) + rim * 0.30 + low * 0.32) * mix(1.0, 0.40, w.strat) * (1.0 - 0.45 * smoothstep(thr + 0.05, thr + 0.35, m));
     let thr_d = (1.0 - billow) * er;
     d = clamp((d - thr_d) / max(1.0 - thr_d, 0.05), 0.0, 1.0);
     // steep ramp at the surface: a thin soft skin, then solid cloud
@@ -336,10 +352,11 @@ fn cloud_march(ro: vec3<f32>, rd: vec3<f32>, sun: vec3<f32>, t: f32, steps: i32,
     if rd.y < 0.002 || ro.y > slab.x + slab.y {
         return vec4<f32>(0.0);
     }
+    let lo = slab.x - slab.y * CLOUD_BELOW;
     var t0 = 0.0;
     var t1 = 0.0;
-    if ro.y < slab.x {
-        t0 = (slab.x - ro.y) / rd.y;
+    if ro.y < lo {
+        t0 = (lo - ro.y) / rd.y;
         t1 = (slab.x + slab.y - ro.y) / rd.y;
     } else {
         t0 = 0.0;

@@ -267,6 +267,10 @@ fn billow3(p: vec3<f32>) -> f32 {
     return 1.0 - abs(noise3d(p) * 2.0 - 1.0);
 }
 
+// Extra softness of the cloud-cell edge (coverage-map units) for blurry reflections: the 5-step reflection march
+// samples hundreds of metres apart, so a crisp edge reflected as hard on/off blotches on rough water.
+var<private> g_cloud_soft: f32 = 0.0;
+
 // How far (fraction of the slab thickness) cloud may hang below the nominal base: per-cell base heights, lumpy
 // undersides and ragged fractus. cloud_march starts its slab this much lower.
 const CLOUD_BELOW: f32 = 0.17;
@@ -285,7 +289,7 @@ fn cloud_density(p: vec3<f32>, t: f32, w: Wx, slab: vec2<f32>, detail: bool) -> 
     let dw2 = vec2<f32>(noise3d(hp * 2.7 + 3.3), noise3d(hp * 2.7 + vec3<f32>(5.9, 1.1, 7.4))) - 0.5;
     let reach = mix(110.0, 380.0, smoothstep(0.0, 0.75, max(h, 0.0))) * (1.0 - 0.65 * w.strat);
     let m = cloud_map(p.xz + dw * reach + dw2 * reach * 0.35, t);
-    let cov = smoothstep(thr - 0.03, thr + 0.10, m);
+    let cov = smoothstep(thr - 0.03 - g_cloud_soft, thr + 0.10 + g_cloud_soft, m) * (1.0 - g_cloud_soft * 1.6);
     if cov <= 0.002 {
         return 0.0;
     }
@@ -1246,6 +1250,12 @@ fn water_surface(p: vec2<f32>, dist: f32) -> WaterOut {
     var h = 0.0;
     var slope = vec2<f32>(0.0);
     var vr = 0.0;
+    // Pixel footprint for the wave filter. At a grazing angle one pixel covers far more water along the view than
+    // across it (g_px holds that stretched axis); filtering by distance alone left waves 10-40x below the pixel in
+    // the spectrum, which showed up as white per-pixel speckle over the whole bay. Use the geometric mean of the
+    // two axes (still keeps the streaky glitter real water has at grazing angles), as an equivalent distance.
+    let px_iso = dist * 0.0017;
+    let fdist = sqrt(max(g_px, px_iso) * px_iso) / 0.0017;
     // gentle domain warp keeps crests from forming straight rails
     let warp = vec2<f32>(noise2d(p * 0.013 + vec2<f32>(t * 0.02, 0.0)), noise2d(p * 0.013 + vec2<f32>(5.0, t * 0.02))) - vec2<f32>(0.5);
     let q = p + warp * 14.0;
@@ -1260,7 +1270,7 @@ fn water_surface(p: vec2<f32>, dist: f32) -> WaterOut {
         let om = sqrt(9.81 * k);
         let ph = hash21(vec2<f32>(fi, 8.9)) * 6.2831853;
         let amp = 0.0052 * lam * wind * (0.55 + 0.45 * hash21(vec2<f32>(fi, 1.9)));
-        let fade = smoothstep(dist * 0.0075, dist * 0.022, lam);
+        let fade = smoothstep(fdist * 0.0075, fdist * 0.022, lam);
         let arg = dot(dir, q) * k - om * t + ph;
         // peaked crests (trochoid-like): sharpen the sine slightly
         let sv = sin(arg);
@@ -1271,7 +1281,7 @@ fn water_surface(p: vec2<f32>, dist: f32) -> WaterOut {
         lam = lam * 0.64;
     }
     // capillary ripples and wind-streak chop (finite-difference of a cheap noise, close range only)
-    let cap_f = 1.0 - smoothstep(6.0, 110.0, dist);
+    let cap_f = 1.0 - smoothstep(6.0, 110.0, fdist);
     let e = 0.06;
     let cp = p * 2.3 + vec2<f32>(t * 0.9, -t * 0.55) * wd;
     let c0 = noise2d(cp);
@@ -3398,7 +3408,10 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         let refl_dir = reflect(-v, n);
         var sky_refl = compute_sky_base(refl_dir, l, u.env_params.y);
         if (g_puddle > 0.1 || glass_m > 0.1 || g_water > 0.1) && refl_dir.y > 0.02 {
+            // rough water and wet ground blur the reflected clouds: soften the cell edges with the roughness
+            g_cloud_soft = clamp(0.06 + rough * 0.45, 0.0, 0.22) * max(g_water, g_puddle * 0.6);
             let cm = cloud_march(vec3<f32>(in.world_pos.x, max(in.world_pos.y, 0.0), in.world_pos.z), refl_dir, l, u.env_params.x, 5, 0.5, false);
+            g_cloud_soft = 0.0;
             // distant decks sink into the horizon haze exactly as in the sky pass (kills grazing-angle cloud speckle)
             let far_r = 1.0 - smoothstep(0.02, 0.22, refl_dir.y);
             let cm_a = cm.a * (1.0 - far_r * 0.55);

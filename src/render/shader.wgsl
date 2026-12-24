@@ -774,14 +774,15 @@ fn vs_sky(@builtin(vertex_index) vid: u32) -> SkyOut {
     );
     var out: SkyOut;
     let p = pos[vid];
-    out.clip_pos = vec4<f32>(p, 0.9999, 1.0);
+    // reversed Z: the sky sits at depth 0 (the far plane), where the depth buffer is cleared
+    out.clip_pos = vec4<f32>(p, 0.0, 1.0);
     out.ndc = p;
     return out;
 }
 
 @fragment
 fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
-    let world_far = u.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
+    let world_far = u.inv_view_proj * vec4<f32>(in.ndc, 0.0, 1.0);
     let dir = normalize(world_far.xyz / world_far.w - u.cam_pos.xyz);
     let up = clamp(dir.y, -0.2, 1.0);
     let night = u.env_params.y;
@@ -1386,6 +1387,41 @@ fn rot2(p: vec2<f32>, a: f32) -> vec2<f32> {
 }
 
 // ---------------- Procedural land cover: farmland patchwork, hedgerows, rural roads, forests, mowed airfield ----------------
+// The real-data terrain mesh's material (geomesh.rs): base colour, ground texture layer 1 at 100 m per repeat, blended 0.6
+const TERRAIN_RGB: vec3<f32> = vec3<f32>(0.24, 0.34, 0.21);
+const TERRAIN_TEX_BLEND: f32 = 0.6;
+
+struct TerrTex {
+    a: vec4<f32>,
+    p: vec4<f32>,
+}
+
+// The terrain's ground texture at world position p, with the same anti-tiling as the generic texture path, for surfaces
+// that must blend seamlessly into the terrain (the grass verges along pavements). dpx / dpy: screen derivatives of p.
+fn terrain_tex(p: vec2<f32>, dpx: vec2<f32>, dpy: vec2<f32>, dist: f32) -> TerrTex {
+    let uv = p * 0.01;
+    let dx = dpx * 0.01;
+    let dy = dpy * 0.01;
+    var a = textureSampleGrad(t_albedo, s_albedo, uv, 1, dx, dy);
+    var pb = textureSampleGrad(t_pbr, s_albedo, uv, 1, dx, dy);
+    if dist < 900.0 {
+        let ang = 1.13;
+        let uv2 = rot2(uv, ang) * 0.87 + vec2<f32>(0.37, 0.71);
+        let a2 = textureSampleGrad(t_albedo, s_albedo, uv2, 1, rot2(dx, ang) * 0.87, rot2(dy, ang) * 0.87);
+        var p2 = textureSampleGrad(t_pbr, s_albedo, uv2, 1, rot2(dx, ang) * 0.87, rot2(dy, ang) * 0.87);
+        let nxy = rot2(p2.xy * 2.0 - vec2<f32>(1.0), -ang) * 0.5 + vec2<f32>(0.5);
+        p2 = vec4<f32>(nxy, p2.zw);
+        let wgt = smoothstep(0.30, 0.70, noise2d(uv * 0.23 + vec2<f32>(7.0, 3.0)) * 0.7 + noise2d(uv * 0.071 + vec2<f32>(1.0, 9.0)) * 0.3)
+            * (1.0 - smoothstep(500.0, 900.0, dist));
+        a = mix(a, a2, wgt);
+        pb = mix(pb, p2, wgt);
+    }
+    var o: TerrTex;
+    o.a = a;
+    o.p = pb;
+    return o;
+}
+
 struct GroundOut {
     albedo: vec3<f32>,
     rough: f32,
@@ -1503,9 +1539,23 @@ fn shade_ground(wp: vec3<f32>, dist: f32, base: vec3<f32>, n_in: vec3<f32>, wet:
         // Airfield mowed grass with ride-on-mower stripes
         // Real airfield turf is not lime and not uniform: olive and straw tones in drifting patches (drainage, soil, last
         // mow), lusher dark green in the damp lows by the bay, and faint mower passes whose heading wanders by region.
-        let sdir = vn(p * 0.0035 + vec2<f32>(2.0, 5.0)) * 3.14159;
-        let stripe = 0.5 + 0.5 * sin(dot(p, vec2<f32>(cos(sdir), sin(sdir))) * 0.36 + vn(p * 0.02) * 1.6);
-        let stripe_amt = 0.055 * (1.0 - smoothstep(120.0, 800.0, dist));
+        // Mowing: the turf is cut in blocks laid out along the runways (geo_params.w = main runway axis), each block
+        // mown in passes parallel or across the runway; alternate passes lay the blades over in opposite directions,
+        // so a pass whose blades lean away from the viewer shows their pale lit sides and the next one their dark
+        // bases. The stripes flip when seen from the other side, are strongest at grazing angles and fade with age.
+        let mow_a = u.geo_params.w;
+        let pr = rot2(p, -mow_a);
+        let blk = floor(pr / vec2<f32>(160.0, 95.0) + vec2<f32>(0.37, 0.61));
+        let bh = vh(blk + vec2<f32>(31.0, 7.0));
+        let m_ang = mow_a + select(0.0, 1.5708, bh > 0.68) + (vh(blk + vec2<f32>(2.0, 9.0)) - 0.5) * 0.05;
+        let md = vec2<f32>(cos(m_ang), sin(m_ang));
+        let across_m = dot(p, vec2<f32>(-md.y, md.x)) + bh * 37.0;
+        let pass_s = clamp(sin(across_m * 3.14159 / 4.6) * 4.0, -1.0, 1.0);
+        let to_eye = normalize(u.cam_pos.xz - p + vec2<f32>(1e-3, 0.0));
+        let eye_v = normalize(u.cam_pos.xyz - wp);
+        let lean = pass_s * dot(md, to_eye) * (0.55 + 0.45 * (1.0 - eye_v.y));
+        let mow_age = vh(blk + vec2<f32>(5.0, 5.0));
+        let mow_k = (0.06 + 0.09 * (1.0 - mow_age)) * dfade(2.6) * (1.0 - smoothstep(500.0, 1600.0, dist));
         let pa = vfbm(p * 0.017 + vec2<f32>(3.0, 7.0));
         let pb = vfbm(p * 0.071 + vec2<f32>(11.0, 2.0));
         let pc = vn(p * 0.29 + vec2<f32>(5.0, 1.0));
@@ -1519,7 +1569,8 @@ fn shade_ground(wp: vec3<f32>, dist: f32, base: vec3<f32>, n_in: vec3<f32>, wet:
         let dry_n = smoothstep(0.55, 0.82, vfbm(p * 0.0062 + vec2<f32>(9.0, 4.0)) + smoothstep(15.0, 140.0, wp.y) * 0.35);
         airfield = mix(airfield, straw_c * (0.85 + 0.3 * meso_n), dry_n * 0.60);
         airfield = mix(airfield, lush_c * 1.05, low * 0.30);
-        airfield *= (0.78 + 0.46 * pb) * (0.92 + 0.16 * pc) * (1.0 - stripe_amt + 2.0 * stripe_amt * stripe);
+        airfield *= (0.78 + 0.46 * pb) * (0.92 + 0.16 * pc);
+        airfield = mix(airfield * (1.0 + mow_k * lean), airfield * vec3<f32>(1.10, 1.08, 0.90), max(lean, 0.0) * mow_k * 1.2);
         airfield *= 0.94 + meso_n * 0.12 + micro_n * 0.06;
 
         // Farmland: 6 crop families with row structure
@@ -1548,8 +1599,10 @@ fn shade_ground(wp: vec3<f32>, dist: f32, base: vec3<f32>, n_in: vec3<f32>, wet:
         let hedge_tex = 0.5 + 0.5 * noise2d(p * 1.4);
         f_col = mix(f_col, mix(vec3<f32>(0.07, 0.15, 0.05), vec3<f32>(0.14, 0.25, 0.08), hedge_tex), hedge);
         f_col = mix(f_col, vec3<f32>(0.36, 0.31, 0.24), track);
-        relief += hedge * (0.9 + hedge_tex);
-        ao *= 1.0 - 0.25 * hedge;
+        // (only where there is farmland: unweighted, the hedge relief / AO drew straight light-dark bands across the
+        // airfield turf along the invisible field borders)
+        relief += hedge * (0.9 + hedge_tex) * field_w;
+        ao *= 1.0 - 0.25 * hedge * field_w;
 
         col = mix(airfield, f_col, field_w);
         rough = mix(0.88, rough, field_w);
@@ -1668,6 +1721,11 @@ fn shade_ground(wp: vec3<f32>, dist: f32, base: vec3<f32>, n_in: vec3<f32>, wet:
     let bhx = vn((p + vec2<f32>(be, 0.0)) * 41.0) * 0.5 + vn((p + vec2<f32>(be, 0.0)) * 15.0) * 0.5;
     let bhz = vn((p + vec2<f32>(0.0, be)) * 41.0) * 0.5 + vn((p + vec2<f32>(0.0, be)) * 15.0) * 0.5;
     nn = normalize(nn + vec3<f32>(-(bhx - bh0), 0.0, -(bhz - bh0)) / be * 0.045 * fb1 * veg_ok);
+
+    // Seen at a grazing angle turf shows the sides of the blades instead of the soil between them: paler, yellower
+    let gz_v = normalize(u.cam_pos.xyz - wp);
+    let graze = pow(1.0 - clamp(gz_v.y, 0.0, 1.0), 5.0) * veg_ok * (1.0 - wet * 0.6);
+    col = mix(col, col * vec3<f32>(1.16, 1.12, 0.86) + vec3<f32>(0.012, 0.012, 0.004), graze * 0.45);
 
     // Wet ground darkens and gets glossy
     let pnoise = fbm4(p * 0.019 + vec2<f32>(8.0, 2.0)) * 0.75 + noise2d(p * 0.13) * 0.25;
@@ -1855,6 +1913,14 @@ fn shade_pavement(wp: vec3<f32>, uv: vec2<f32>, dist: f32, kind: i32, base_in: v
         // light general rubber film along the whole centre third and brake-dust around the aiming point
         rubber += (1.0 - smoothstep(0.0, 9.0, abs(across))) * 0.10 * smoothstep(0.4, 0.8, vfbm(vec2<f32>(across * 0.7, dend * 0.01)));
         rubber = clamp(rubber, 0.0, 1.0);
+        // the trafficked keel (main-gear paths within ~15 m of the centreline) stays dark, dense and slightly
+        // polished; outside it the binder oxidises to a paler, bluish grey with loose fines, as on any old runway
+        let keel = 1.0 - smoothstep(11.0, 19.0, abs(across) + (vn(vec2<f32>(dend * 0.012, across * 0.05)) - 0.5) * 4.0);
+        let oxid = (1.0 - keel) * (0.75 + 0.25 * vfbm(vec2<f32>(across * 0.08, dend * 0.004) + vec2<f32>(3.0, 3.0)));
+        col *= mix(vec3<f32>(1.0), vec3<f32>(1.13, 1.14, 1.17), oxid);
+        col *= 1.0 - 0.05 * keel;
+        rough = mix(rough, rough + 0.05, oxid);
+        gloss_add += keel * 0.04;
     } else if kind == 2 {
         // taxiway: nose-wheel polish and oil along the centreline, jet-blast scour at the edges
         let cl = exp(-pow(across / 1.7, 2.0));
@@ -2643,26 +2709,49 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
             }
         }
     } else if pmode == 54 {
-        // ---- Gravel / compacted-dirt shoulder along pavement edges, breaking up into grass tufts at its outer rim ----
+        // ---- Verge along pavement edges: a crumbly lip of soil and gravel at the pavement edge, a lusher run-off band
+        //      and thinner, straw-tinted turf in the blast zone, then turf shaded exactly like the terrain (same ground
+        //      texture, same shade_ground), so the verge melts into the surrounding grass with no visible boundary ----
         let sp_ = in.world_pos.xz;
-        let d_out = (0.5 - abs(in.uv.x - 0.5)) * frame_Tm;
+        let band = max(in.tex_params.y, 0.5);                       // verge width (m) out from the pavement edge
+        let d_out = (0.5 - abs(in.uv.x - 0.5)) * frame_Tm;          // m from the verge's outer edge
+        let d_in = max(band - d_out, 0.0);                          // m from the pavement edge
+        let tt = terrain_tex(sp_, dp1.xz, dp2.xz, dist);
+        let gbase = TERRAIN_RGB * mix(vec3<f32>(1.0), tt.a.rgb, TERRAIN_TEX_BLEND);
+        let n_t = perturb_normal_d(base_n, dp1, dp2, dp1.xz * 0.01, dp2.xz * 0.01, tt.p.xy * 2.0 - vec2<f32>(1.0),
+            TERRAIN_TEX_BLEND * 0.92 * (1.0 - smoothstep(180.0, 1400.0, dist)));
+        let gr = shade_ground(in.world_pos, dist, gbase, n_t, u.env_params.w, lcv, lc_ok);
+        var vc = gr.albedo;
+        let inner = 1.0 - smoothstep(0.0, band, d_in);
+        let rw_k = smoothstep(4.0, 6.0, band);
+        // run-off band: rain shed from the pavement keeps the turf 1-2 m out lusher and darker
+        let lush = exp(-pow((d_in - 1.5) / 0.9, 2.0)) * inner;
+        vc = mix(vc, vc * vec3<f32>(0.80, 0.93, 0.76), lush * 0.35);
+        // blast / de-icer zone (mostly along runways): thinner, straw-tinted turf
+        let dz = smoothstep(0.35, 0.7, vfbm(sp_ * 0.09 + vec2<f32>(4.0, 1.0))) * inner * mix(0.3, 1.0, rw_k);
+        let straw = mix(vec3<f32>(0.47, 0.43, 0.29), vec3<f32>(0.36, 0.33, 0.24), vn(sp_ * 0.7)) * (0.85 + 0.3 * vn(sp_ * 4.0) * dfade(0.1));
+        vc = mix(vc, mix(vc, straw, 0.55), dz);
+        // the pavement lip: compacted soil and gravel, grass tufts growing over it, never reaching the outer edge
         let nz = vn(sp_ * 1.3) * 0.6 + vn(sp_ * 5.0 + 3.0) * 0.4;
-        let gm = smoothstep(3.4, 0.5, d_out + (nz - 0.5) * 3.2);
-        if gm > 0.60 && dist < 5000.0 { discard; }
-        var dc = mix(vec3<f32>(0.44, 0.42, 0.36), vec3<f32>(0.33, 0.31, 0.27), vn(sp_ * 0.35 + 5.0));
+        let lip_w = mix(0.45, 1.1, rw_k);
+        var lip = 1.0 - smoothstep(lip_w * 0.4, lip_w, d_in + (nz - 0.5) * 0.7);
+        let tuft = smoothstep(0.58, 0.78, vn(sp_ * 3.1 + vec2<f32>(7.0, 2.0)) * 0.7 + vn(sp_ * 11.0) * 0.3);
+        lip *= 1.0 - tuft * 0.8 * smoothstep(0.1, 0.5, d_in);
+        lip *= 1.0 - smoothstep(band - 0.6, band, d_in);
+        var dc = mix(vec3<f32>(0.43, 0.40, 0.34), vec3<f32>(0.31, 0.29, 0.25), vn(sp_ * 0.35 + 5.0));
         dc *= 0.80 + 0.40 * vn(sp_ * 31.0) * dfade(0.04) + 0.2 * (1.0 - dfade(0.04));
         dc = mix(dc, dc * 1.35, step(0.93, vh(floor(sp_ * 48.0))) * dfade(0.02));
-        dc = mix(dc, vec3<f32>(0.33, 0.40, 0.19), gm * 0.7);
-        albedo = dc;
-        rough = 0.94;
-        ao = 1.0;
-        g_veg = gm * 0.6;
-        let sh_e = 0.01;
+        // tyre and brake dust blown off the pavement darkens the soil right at the edge
+        dc *= 1.0 - 0.18 * (1.0 - smoothstep(0.0, 0.35, d_in));
+        dc *= 1.0 - 0.35 * u.env_params.w;
         let sh0 = vn(sp_ * 24.0);
-        n = normalize(n + vec3<f32>(-(vn((sp_ + vec2<f32>(sh_e, 0.0)) * 24.0) - sh0), 0.0, -(vn((sp_ + vec2<f32>(0.0, sh_e)) * 24.0) - sh0)) / sh_e * 0.03 * dfade(0.04));
-        let wsh = u.env_params.w;
-        albedo *= 1.0 - 0.35 * wsh;
-        rough = mix(rough, 0.55, wsh * 0.6);
+        let ln = normalize(base_n + vec3<f32>(-(vn((sp_ + vec2<f32>(0.01, 0.0)) * 24.0) - sh0), 0.0, -(vn((sp_ + vec2<f32>(0.0, 0.01)) * 24.0) - sh0)) / 0.01 * 0.03 * dfade(0.04));
+        albedo = mix(vc, dc, lip);
+        rough = mix(gr.rough, mix(0.94, 0.55, u.env_params.w * 0.6), lip);
+        n = normalize(mix(gr.n, ln, lip));
+        ao = gr.ao * mix(1.0, clamp(tt.p.a, 0.25, 1.0), TERRAIN_TEX_BLEND * 0.85) * mix(1.0, 0.92, lip);
+        g_veg = g_veg * (1.0 - lip);
+        g_puddle = g_puddle * (1.0 - lip);
     } else if pmode == 47 || pmode == 52 || pmode == 53 || (pmode >= 55 && pmode <= 58) {
         // ---- Building facades: windows with frames and reflective glass, panel joints, rain streaks, grime, splash band ----
         let wpb = in.world_pos;

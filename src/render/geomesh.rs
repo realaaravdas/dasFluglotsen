@@ -723,7 +723,11 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
         fan_flat(&mut apron, &p.pts, 0.02, 1.0 / 5.0);
     }
     let mut taxi = Acc::default();
-    let mut shoulder = Acc::default();
+    // grass verges along the pavement edges, one batch per verge width (the width rides in the material's uv scale so
+    // the shader knows where the pavement edge is): taxiways 3.5 m, taxilanes 2 m, runways 7.5 m
+    let mut shoulder_tw = Acc::default();
+    let mut shoulder_tl = Acc::default();
+    let mut shoulder_rw = Acc::default();
     let mut center = Acc::default();
     let mut road_major = Acc::default();
     let mut road_minor = Acc::default();
@@ -734,10 +738,15 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
     for (li, l) in geo.lines.iter().enumerate() {
         match l.kind {
             L_TAXIWAY | L_TAXILANE => {
-                ribbon(&mut shoulder, &l.pts, l.width + if l.kind == L_TAXIWAY { 7.0 } else { 4.0 }, 0.012, true, &ter, 16.0, 0.0);
+                if l.kind == L_TAXIWAY {
+                    ribbon(&mut shoulder_tw, &l.pts, l.width + 7.0, 0.012, true, &ter, 16.0, 0.0);
+                } else {
+                    ribbon(&mut shoulder_tl, &l.pts, l.width + 4.0, 0.012, true, &ter, 16.0, 0.0);
+                }
                 ribbon(&mut taxi, &l.pts, l.width, 0.035, true, &ter, 16.0, 0.0);
                 if l.kind == L_TAXIWAY {
-                    ribbon(&mut center, &l.pts, 0.30, 0.050, true, &ter, 16.0, 0.0);
+                    // 0.045: just under the runway top (0.05) so the line stops at the runway edge instead of fighting it
+                    ribbon(&mut center, &l.pts, 0.30, 0.045, true, &ter, 16.0, 0.0);
                 }
             }
             L_ROAD_MAJOR | L_ROAD_MINOR | L_SERVICE => {
@@ -808,7 +817,7 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
                     }
                 }
             }
-            L_RUNWAY => ribbon(&mut shoulder, &l.pts, l.width + 15.0, 0.012, true, &ter, 16.0, 0.0),
+            L_RUNWAY => ribbon(&mut shoulder_rw, &l.pts, l.width + 15.0, 0.012, true, &ter, 16.0, 0.0),
             L_RAIL => ribbon(&mut rail, &l.pts, l.width, 0.06, false, &ter, 8.0, 0.0),
             L_JETBRIDGE if false => {
                 // boxy elevated corridor
@@ -842,7 +851,9 @@ pub fn build_world(icao: &str, elev_ft: i32) -> Option<GeoWorld> {
             batches.push(GeoBatch { verts: acc.verts, idx: acc.idx, mat, cast_shadow: shadow });
         }
     };
-    push(shoulder, identity_mat([0.45, 0.41, 0.34], 0.95, 0.0, 54.0, 1, 1.0, 0.0, ([0.0; 3], 0.0)), false);
+    for (acc, band) in [(shoulder_tw, 3.5), (shoulder_tl, 2.0), (shoulder_rw, 7.5)] {
+        push(acc, identity_mat([0.45, 0.41, 0.34], 0.95, 0.0, 54.0, 1, band, 0.0, ([0.0; 3], 0.0)), false);
+    }
     push(apron, identity_mat([0.47, 0.48, 0.50], 0.86, 0.0, 44.0, 2, 1.0, 0.9, ([0.0; 3], 0.0)), false);
     push(taxi, identity_mat([0.21, 0.22, 0.24], 0.84, 0.0, 43.0, 0, 1.0, 0.9, ([0.0; 3], 0.0)), false);
     push(center, identity_mat([0.95, 0.76, 0.12], 0.55, 0.0, 40.0, 0, 1.0, 0.0, ([0.0; 3], 0.0)), false);

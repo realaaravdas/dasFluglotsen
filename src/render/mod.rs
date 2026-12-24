@@ -95,7 +95,7 @@ mod gpu {
         fog_color_density: [f32; 4],
         env_params: [f32; 4],
         cab_light_pos: [f32; 4], // xyz = active tower cab ceiling light pos, w = radius
-        geo_params: [f32; 4],    // x = land-cover half extent (0 = none), y = sea level y, z = real-world airport flag
+        geo_params: [f32; 4],    // x = land-cover half extent (0 = none), y = sea level y, z = real-world airport flag, w = turf mowing direction (rad, xz)
         cab_params: [f32; 4],    // x = camera_sheltered (1 inside the cab glass line), y = glass-line radius, z = cab floor y, w = cab roof y
         flash_pos: [f32; 4],     // handheld flashlight: xyz = source, w = intensity (0 = off)
         flash_dir: [f32; 4],     // xyz = beam direction, w = cos(outer cone)
@@ -107,6 +107,10 @@ mod gpu {
         light_view_proj_wide: [[f32; 4]; 4], // wide sun-shadow cascade (WIDE_SHADOW_HALF_M, the whole airfield ahead)
         shadow_wide: [f32; 4],   // as shadow_near, for the wide cascade
     }
+
+    /// Camera near / far planes (m). The main pass uses reversed Z: depth 1 at the near plane, 0 at the far one.
+    const CAM_NEAR_M: f32 = 0.25;
+    const CAM_FAR_M: f32 = 18000.0;
 
     /// Half size (m) of the near sun-shadow cascade: the cab, the balcony and the tower top in sharp detail.
     const NEAR_SHADOW_HALF_M: f32 = 36.0;
@@ -1279,7 +1283,7 @@ impl Renderer {
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: wgpu::TextureFormat::Depth32Float,
                     depth_write_enabled: Some(false),
-                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
@@ -1328,7 +1332,7 @@ impl Renderer {
                     depth_stencil: Some(wgpu::DepthStencilState {
                         format: wgpu::TextureFormat::Depth32Float,
                         depth_write_enabled: Some(!transparent),
-                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                        depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
                         stencil: Default::default(),
                         bias: Default::default(),
                     }),
@@ -1478,6 +1482,14 @@ impl Renderer {
                     lc_size = lc.size;
                     lc_bytes = lc.rgba;
                     self.geo_params[0] = crate::data::real::geo::LC_HALF_EXTENT_M;
+                }
+                // w: mowing direction of the airfield turf (radians in the xz plane) = the longest runway's axis
+                if let Some((a, b)) = runways.iter().max_by(|p, q| {
+                    let lp = (p.1[0] - p.0[0]).hypot(p.1[1] - p.0[1]);
+                    let lq = (q.1[0] - q.0[0]).hypot(q.1[1] - q.0[1]);
+                    lp.total_cmp(&lq)
+                }) {
+                    self.geo_params[3] = (b[1] - a[1]).atan2(b[0] - a[0]);
                 }
             }
             let tex = self.device.create_texture(&wgpu::TextureDescriptor {
@@ -1730,7 +1742,10 @@ impl Renderer {
             #[cfg(not(target_arch = "wasm32"))]
             let fov_deg = std::env::var("DFL_FOV").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(fov_deg);
             let aspect = (self.config.width as f32 / self.config.height.max(1) as f32).max(0.1);
-            let proj = Mat4::perspective_rh(fov_deg.to_radians(), aspect, 0.25, 18000.0);
+            // Reversed Z (near -> depth 1, far -> 0, cleared to 0, GreaterEqual): float depth then keeps ~0.1 mm
+            // resolution at 1 km instead of ~0.25 m, so pavement, shoulder, marking and terrain layers stacked a
+            // few centimetres apart no longer z-fight ("texture clipping") when seen from the tower.
+            let proj = Mat4::perspective_rh(fov_deg.to_radians(), aspect, CAM_FAR_M, CAM_NEAR_M);
             let fwd = (Vec3::from(look_at) - Vec3::from(cam_pos)).normalize_or_zero();
             let right = fwd.cross(Vec3::Y).normalize_or_zero();
             let base_up = right.cross(fwd).normalize_or_zero();
@@ -1934,8 +1949,8 @@ impl Renderer {
                 let ap_polish = sim.current_airport().icao == "KSFO" && crate::render::scene::interior::cam_in_concourse(sim.current_airport(), glam::Vec3::from(cam_pos));
                 let post = PostUniforms {
                     prev_vp: prev_vp.to_cols_array_2d(),
-                    cam_pos: [cam_pos[0], cam_pos[1], cam_pos[2], 0.25],
-                    cam_right: [c_right[0], c_right[1], c_right[2], 18000.0],
+                    cam_pos: [cam_pos[0], cam_pos[1], cam_pos[2], CAM_NEAR_M],
+                    cam_right: [c_right[0], c_right[1], c_right[2], CAM_FAR_M],
                     cam_up: [c_up[0], c_up[1], c_up[2], proj.x_axis.x],
                     cam_fwd: [c_fwd[0], c_fwd[1], c_fwd[2], proj.y_axis.y],
                     sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, hq],
@@ -2152,7 +2167,7 @@ impl Renderer {
                     depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                         view: &self.depth_view,
                         depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(1.0),
+                            load: wgpu::LoadOp::Clear(0.0),
                             store: wgpu::StoreOp::Store,
                         }),
                         stencil_ops: None,

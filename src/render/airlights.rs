@@ -111,16 +111,24 @@ fn stride_for(d: f32) -> usize {
     }
 }
 
-/// An emissive light point.  Its size never drops below ~1.6 px so far lights stay stable and the bloom pass can
-/// turn them into stars instead of aliasing out of existence.
+/// An emissive light point.  While it shines its size never drops below ~1.6 px so far lights stay stable and the bloom
+/// pass can turn them into stars instead of aliasing out of existence.  A lamp at its daylight glimmer (k well under 1:
+/// runway, taxiway, approach and flood lights by day) is instead a small lit fixture at its true size: a pale lens on a
+/// fitting, which from the tower is a speck at most, not a white dot every 60 m along every runway.
 pub fn core(b: &mut SceneBatches, c: &mut Ctx, p: Vec3, col: [f32; 3], k: f32, size: f32) {
     if c.budget <= 0 {
         return;
     }
     c.budget -= 1;
     let d = c.dist(p);
-    let s = size.max(d * 0.0017);
-    b.push(MeshKind::Box, inst(make_transform(p, 0.0, 0.0, 0.0, Vec3::splat(s)), col, 1.0, col, k, 0.3, 0.0, 0.0, true), false);
+    let lit = smooth(0.6, 2.0, k);
+    let s = size.max(d * 0.0017 * lit);
+    let body = [
+        col[0] * 0.30 + 0.20 + (col[0] * 0.70 - 0.20) * lit,
+        col[1] * 0.30 + 0.20 + (col[1] * 0.70 - 0.20) * lit,
+        col[2] * 0.30 + 0.20 + (col[2] * 0.70 - 0.20) * lit,
+    ];
+    b.push(MeshKind::Box, inst(make_transform(p, 0.0, 0.0, 0.0, Vec3::splat(s)), body, 1.0, col, k, 0.3, 0.0, 0.0, lit > 0.5), false);
 }
 
 /// Soft glare halo (pair of domes drawn with the volumetric-light shading mode so the rim fades out like a gaussian).

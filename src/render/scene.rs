@@ -307,7 +307,8 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
                 false,
             );
             let always_lit = night > 0.02 || sim.env.sun_dir[1] < 0.45 || sim.state.weather != WeatherType::Clear;
-            if always_lit {
+            // airports with baked real data get their airfield lighting from airlights.rs (true-size fixtures)
+            if always_lit && !real {
                 for side in [-1.0f32, 1.0] {
                     let ex = cx + rx * (rw.width_m * 0.52 * side);
                     let ez = cz + rz * (rw.width_m * 0.52 * side);

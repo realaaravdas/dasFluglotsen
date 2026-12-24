@@ -148,13 +148,14 @@ fn normal_at(uv: vec2<f32>, zc: f32, step_px: f32) -> vec3<f32> {
 @fragment
 fn fs_depth_lin(in: PostOut) -> @location(0) vec4<f32> {
     let p = vec2<i32>(in.clip_pos.xy);
-    var d = 1.0;
+    // reversed Z (1 = near plane, 0 = far / sky): the nearest sample is the largest
+    var d = 0.0;
     for (var s = 0; s < DEPTH_SAMPLES; s = s + 1) {
-        d = min(d, textureLoad(t_depth, p, s));
+        d = max(d, textureLoad(t_depth, p, s));
     }
     let n = cam_near();
     let f = cam_far();
-    let z = n * f / max(f - d * (f - n), 1e-4);
+    let z = n * f / max(n + d * (f - n), 1e-4);
     return vec4<f32>(min(z, f), 0.0, 0.0, 1.0);
 }
 

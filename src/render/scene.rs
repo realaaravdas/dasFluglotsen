@@ -17,7 +17,7 @@ pub mod interior;
 #[path = "walkmap.rs"]
 pub mod walkmap;
 
-pub use crate::sim::tower::{balcony_outer_r, BALCONY_DOOR_DEG};
+pub use crate::sim::tower::{balcony_glass_r, balcony_outer_r, BALCONY_DOOR_DEG};
 /// Height of the balcony railing above the grating.
 pub const BALCONY_RAIL_H: f32 = 1.1;
 
@@ -3155,6 +3155,9 @@ fn push_pine_forests(batches: &mut SceneBatches, ap: &AirportDef, snow: bool) {
 
 /// External catwalk ring around the cab: grating floor, toe plate, posts + three rails, an access door with exit sign and
 /// small wall lamps under the visor roof.
+/// How far the cab's sun-visor roof reaches past the glazing (m).
+const VISOR_OUT_M: f32 = 1.2;
+
 fn push_tower_balcony(batches: &mut SceneBatches, tw: &crate::data::airports::TowerDef, night: f32) {
     let out_r = balcony_outer_r(tw.cab_radius_m);
     // grating top is flush with the cab floor (no step at the door)
@@ -3245,9 +3248,10 @@ fn push_tower_balcony(batches: &mut SceneBatches, tw: &crate::data::airports::To
     // recessed downlights in the visor soffit over the walkway (they used to hang in mid-air below the visor and showed up
     // as floating boxes at the top of the cab glazing): a trim ring flush with the soffit and a lens that glows at dusk/night
     let soffit_y = tw.cab_height_m + 3.85 - 0.95 * 0.5;
+    let lamp_r = balcony_glass_r(tw.cab_radius_m) + VISOR_OUT_M - 0.45;
     for i in 0..6 {
         let ang = (BALCONY_DOOR_DEG + 30.0 + i as f32 * 60.0).to_radians();
-        let p = o + Vec3::new(ang.sin() * (out_r - 0.55), soffit_y - 0.012, -ang.cos() * (out_r - 0.55));
+        let p = o + Vec3::new(ang.sin() * lamp_r, soffit_y - 0.012, -ang.cos() * lamp_r);
         batches.push(MeshKind::Cylinder, inst(make_transform(p, 0.0, 0.0, 0.0, Vec3::new(0.30, 0.03, 0.30)), [0.62, 0.63, 0.65], 1.0, [0.0; 3], 0.0, 0.35, 0.8, 0.0, false), false);
         let lit = 0.15 + night * 3.2;
         batches.push(MeshKind::Cylinder, inst(make_transform(p - Vec3::Y * 0.006, 0.0, 0.0, 0.0, Vec3::new(0.22, 0.03, 0.22)), [1.0, 0.95, 0.85], 1.0, [1.0, 0.84, 0.6], lit, 0.2, 0.0, 0.0, true), false);
@@ -3443,7 +3447,9 @@ fn push_tower_structure(batches: &mut SceneBatches, tw: &crate::data::airports::
         );
     }
 
-    let roof_d = (tw.cab_radius_m * 2.24).max(2.0 * (balcony_outer_r(tw.cab_radius_m) + 0.45));
+    // a sun visor 1.2 m past the glazing (it used to cover the whole 3 m catwalk, which kept every sun ray off the cab
+    // floor at any sun height): it still cuts the high summer sun, a low or winter sun reaches into the room
+    let roof_d = 2.0 * (balcony_glass_r(tw.cab_radius_m) + VISOR_OUT_M);
     // 5. Cantilevered Sun-Visor Roof Overhang + White ASDE-X Geodesic Radome + Rotating Radar Sail
     batches.push(
         MeshKind::Cylinder,

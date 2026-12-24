@@ -100,7 +100,12 @@ mod gpu {
         wx_kind: [f32; 4],       // blended weather weights: rain, storm, snow, fog
         wx_cloud: [f32; 4],      // cloud cover, stratiform share, storm darkening, precipitation intensity
         wx_wind: [f32; 4],       // xy = integrated cloud drift (m), zw = cloud-level wind velocity (m/s)
+        light_view_proj_near: [[f32; 4]; 4], // near sun-shadow cascade (a box of NEAR_SHADOW_HALF_M round the eye)
+        shadow_near: [f32; 4],   // x = 1 / near map size, y = 1 / near depth range (m), z = near texel (m), w = 1 when on
     }
+
+    /// Half size (m) of the near sun-shadow cascade: the cab, the balcony and the tower top in sharp detail.
+    const NEAR_SHADOW_HALF_M: f32 = 36.0;
 
     struct GpuGeo {
         vbuf: wgpu::Buffer,
@@ -335,6 +340,11 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
         thumbs: Thumbs,
 
         shadow_view: wgpu::TextureView,
+        shadow_near_view: wgpu::TextureView,
+        shadow_near_pipeline: wgpu::RenderPipeline,
+        shadow_near_res: u32,
+        /// near cascade drawn and sampled (`DFL_NEAR_SHADOW=0` turns it off for comparisons)
+        shadow_near_on: bool,
         shadow_bg: wgpu::BindGroup,
         shadow_pipeline: wgpu::RenderPipeline,
 
@@ -755,6 +765,20 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                 view_formats: &[],
             });
             let shadow_view = shadow_tex.create_view(&wgpu::TextureViewDescriptor::default());
+            // near cascade: a small box round the eye (cab furniture, mullions, people) at a few cm per texel
+            let shadow_near_res = quality.shadow_res.min(2048);
+            let shadow_near_view = device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("sun_shadow_near"),
+                    size: wgpu::Extent3d { width: shadow_near_res, height: shadow_near_res, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Depth32Float,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&wgpu::TextureViewDescriptor::default());
             let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("shadow_cmp_sampler"),
                 address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -924,6 +948,36 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                 multiview_mask: None,
                 cache: None,
             });
+            let shadow_near_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("shadow_near_pipeline"),
+                layout: Some(&shadow_pl),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_shadow_near"),
+                    buffers: &[Some(vertex_layout.clone()), Some(instance_layout.clone())],
+                    compilation_options: Default::default(),
+                },
+                fragment: None,
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    cull_mode: Some(wgpu::Face::Back),
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: wgpu::DepthBiasState {
+                        constant: 2,
+                        slope_scale: 2.0,
+                        clamp: 0.0,
+                    },
+                }),
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            });
 
             // Main bind group (uniform + texture array + sampler + shadow depth + shadow cmp sampler)
             let bg_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1031,6 +1085,16 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                         },
                         count: None,
                     },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 11,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Depth,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
                 ],
             });
             let lc_view = {
@@ -1089,6 +1153,7 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                     wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&model_tex.tile_nrm) },
                     wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&model_tex.fus_base) },
                     wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&model_tex.fus_nrm) },
+                    wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(&shadow_near_view) },
                 ],
             });
 
@@ -1247,6 +1312,11 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                 exp_debug: None,
                 thumbs,
                 shadow_view,
+                shadow_near_view,
+                shadow_near_pipeline,
+                shadow_near_res,
+                // off on the Low preset (1024 px shadows): one more depth pass is what Low exists to avoid
+                shadow_near_on: std::env::var("DFL_NEAR_SHADOW").map(|v| v != "0").unwrap_or(quality.shadow_res >= 2048),
                 shadow_bg,
                 shadow_pipeline,
                 uniform_buf,
@@ -1348,6 +1418,7 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                     wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&self.model_tex.tile_nrm) },
                     wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&self.model_tex.fus_base) },
                     wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&self.model_tex.fus_nrm) },
+                    wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(&self.shadow_near_view) },
                 ],
             });
         }
@@ -1600,6 +1671,20 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                 depth_c + 2150.0,
             );
             let light_view_proj = light_proj * light_view;
+            // near cascade: a box of NEAR_SHADOW_HALF_M a little ahead of the eye, snapped to its own texels
+            let near_c = cam_v + fwd * (NEAR_SHADOW_HALF_M * 0.4);
+            let n_ls = light_view.transform_point3(near_c);
+            let near_texel = 2.0 * NEAR_SHADOW_HALF_M / self.shadow_near_res as f32;
+            let (nx, ny) = ((n_ls.x / near_texel).round() * near_texel, (n_ls.y / near_texel).round() * near_texel);
+            let (near_z0, near_z1) = ((-n_ls.z - 1600.0).max(10.0), -n_ls.z + 260.0);
+            let light_view_proj_near = Mat4::orthographic_rh(
+                nx - NEAR_SHADOW_HALF_M,
+                nx + NEAR_SHADOW_HALF_M,
+                ny - NEAR_SHADOW_HALF_M,
+                ny + NEAR_SHADOW_HALF_M,
+                near_z0,
+                near_z1,
+            ) * light_view;
 
             // weather as the eye sees it: eased toward the sim's weather type (sim::environment::WeatherBlend)
             let wxb = &sim.env.wx;
@@ -1657,6 +1742,8 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                     crate::sim::environment::WIND_DIR[0] * wxb.wind_mps,
                     crate::sim::environment::WIND_DIR[1] * wxb.wind_mps,
                 ],
+                light_view_proj_near: light_view_proj_near.to_cols_array_2d(),
+                shadow_near: [1.0 / self.shadow_near_res as f32, 1.0 / (near_z1 - near_z0), near_texel, if self.shadow_near_on { 1.0 } else { 0.0 }],
             };
             self.queue
                 .write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
@@ -1849,6 +1936,45 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                             self.meshes[i].ibuf.slice(..),
                             wgpu::IndexFormat::Uint16,
                         );
+                        spass.draw_indexed(0..self.meshes[i].index_count, 0, s..e);
+                    }
+                }
+                if let Some(ib) = &self.geo_inst_buf {
+                    let stride = std::mem::size_of::<InstanceRaw>() as u64;
+                    for (gi, g) in self.geo_gpu.iter().enumerate() {
+                        if !g.cast_shadow {
+                            continue;
+                        }
+                        spass.set_vertex_buffer(0, g.vbuf.slice(..));
+                        spass.set_vertex_buffer(1, ib.slice(gi as u64 * stride..(gi as u64 + 1) * stride));
+                        spass.set_index_buffer(g.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                        spass.draw_indexed(0..g.index_count, 0, 0..1);
+                    }
+                }
+            }
+
+            // Pass 1b: near sun-shadow cascade (same casters, small box round the eye)
+            if self.shadow_near_on {
+                let mut spass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("shadow_near_pass"),
+                    color_attachments: &[],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &self.shadow_near_view,
+                        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                spass.set_pipeline(&self.shadow_near_pipeline);
+                spass.set_bind_group(0, &self.shadow_bg, &[]);
+                spass.set_vertex_buffer(1, self.instance_buf.slice(..));
+                for i in 0..self.meshes.len() {
+                    let (s, e) = opaque_ranges[i];
+                    if e > s {
+                        spass.set_vertex_buffer(0, self.meshes[i].vbuf.slice(..));
+                        spass.set_index_buffer(self.meshes[i].ibuf.slice(..), wgpu::IndexFormat::Uint16);
                         spass.draw_indexed(0..self.meshes[i].index_count, 0, s..e);
                     }
                 }

@@ -18,6 +18,8 @@ struct Uniforms {
     wx_wind: vec4<f32>,           // xy = integrated cloud drift (m), zw = cloud-level wind (m/s)
     light_view_proj_near: mat4x4<f32>, // near sun-shadow cascade (a 72 m box round the eye)
     shadow_near: vec4<f32>,       // x = 1 / near map size, y = 1 / near depth range (m), z = near texel (m), w = 1 when on
+    light_view_proj_wide: mat4x4<f32>, // wide sun-shadow cascade (a 6 km box ahead of the view)
+    shadow_wide: vec4<f32>,       // as shadow_near, for the wide cascade
 };
 
 @group(0) @binding(0)
@@ -44,7 +46,7 @@ var t_mf_base: texture_2d_array<f32>;
 @group(0) @binding(10)
 var t_mf_nrm: texture_2d_array<f32>;
 @group(0) @binding(11)
-var t_shadow_near: texture_depth_2d;
+var t_shadow_xtra: texture_depth_2d_array; // layer 0 = near cascade, 1 = wide cascade
 
 // Standing-water coverage of the current fragment (set by the pavement / ground shaders, read by the PBR stage)
 var<private> g_puddle: f32 = 0.0;
@@ -727,6 +729,13 @@ fn vs_shadow_near(v: VertexIn, inst: InstanceIn) -> @builtin(position) vec4<f32>
     return u.light_view_proj_near * wp;
 }
 
+@vertex
+fn vs_shadow_wide(v: VertexIn, inst: InstanceIn) -> @builtin(position) vec4<f32> {
+    let model = mat4x4<f32>(inst.model_0, inst.model_1, inst.model_2, inst.model_3);
+    let wp = model * vec4<f32>(v.pos, 1.0);
+    return u.light_view_proj_wide * wp;
+}
+
 // ============================= SKY PASS =============================
 struct SkyOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -954,15 +963,51 @@ fn shadow_disk(tex: texture_depth_2d, uv: vec2<f32>, z: f32, radius: f32, dz: ve
     return sum * 0.0625;
 }
 
+fn shadow_disk_layer(layer: i32, uv: vec2<f32>, z: f32, radius: f32, dz: vec2<f32>) -> f32 {
+    let offsets = array<vec2<f32>, 16>(
+        vec2<f32>(-0.9420, -0.3990), vec2<f32>( 0.9455, -0.7689),
+        vec2<f32>(-0.0941, -0.9293), vec2<f32>( 0.3449,  0.2938),
+        vec2<f32>(-0.9158,  0.4577), vec2<f32>(-0.8154, -0.8791),
+        vec2<f32>(-0.3827,  0.2767), vec2<f32>( 0.9748,  0.7564),
+        vec2<f32>( 0.4432, -0.9751), vec2<f32>( 0.5374, -0.4737),
+        vec2<f32>(-0.2649, -0.4189), vec2<f32>( 0.7919,  0.1909),
+        vec2<f32>(-0.2418,  0.9970), vec2<f32>(-0.8140,  0.9143),
+        vec2<f32>( 0.1998,  0.7864), vec2<f32>( 0.1438, -0.1410),
+    );
+    var sum = 0.0;
+    for (var i = 0; i < 16; i = i + 1) {
+        let o = offsets[i] * radius;
+        let suv = clamp(uv + o, vec2<f32>(0.001), vec2<f32>(0.999));
+        sum += textureSampleCompareLevel(t_shadow_xtra, s_shadow, suv, layer, z + dot(o, dz));
+    }
+    return sum * 0.0625;
+}
+
+// receiver-plane depth slope d(depth)/d(uv) from the screen-space derivatives of a shadow coordinate, clamped
+fn receiver_dz(ddx: vec3<f32>, ddy: vec3<f32>, dz_max: f32) -> vec2<f32> {
+    let det = ddx.x * ddy.y - ddx.y * ddy.x;
+    var dz = vec2<f32>(0.0);
+    if abs(det) > 1e-14 {
+        dz = vec2<f32>(ddy.y * ddx.z - ddx.y * ddy.z, ddx.x * ddy.z - ddy.x * ddx.z) / det;
+    }
+    return clamp(dz, vec2<f32>(-dz_max), vec2<f32>(dz_max));
+}
+
 // Sun shadow: the near cascade (72 m round the eye, a few cm per texel, receiver-plane depth bias so it needs only a
-// centimetre-scale constant bias) where the point is inside it, blended at its rim into the wide cascade (1.56 km round
-// the tower / view, u.cam_pos.w = 1 / its size).
+// centimetre-scale constant bias) where the point is inside it, blended at its rim into the far cascade (1.56 km round
+// the tower / view, u.cam_pos.w = 1 / its size), and that at its rim into the wide cascade (6 km ahead of the view, a few
+// m per texel: aircraft, hangars and terminals out to the far runway ends and the approaches).
 fn sample_shadow_pcf(world_pos: vec3<f32>, n_dot_l: f32) -> f32 {
     // derivatives first, while control flow is still uniform
     let nclip = u.light_view_proj_near * vec4<f32>(world_pos, 1.0);
     let nsc = vec3<f32>(nclip.x * 0.5 + 0.5, 0.5 - nclip.y * 0.5, nclip.z);
     let ddx = dpdx(nsc);
     let ddy = dpdy(nsc);
+    let wclip = u.light_view_proj_wide * vec4<f32>(world_pos, 1.0);
+    let wsc = vec3<f32>(wclip.x * 0.5 + 0.5, 0.5 - wclip.y * 0.5, wclip.z);
+    let wddx = dpdx(wsc);
+    let wddy = dpdy(wsc);
+    let tanv = clamp(sqrt(max(1.0 - n_dot_l * n_dot_l, 0.0)) / max(n_dot_l, 0.08), 0.0, 6.0);
 
     var near_w = 0.0;
     var near_v = 1.0;
@@ -971,16 +1016,9 @@ fn sample_shadow_pcf(world_pos: vec3<f32>, n_dot_l: f32) -> f32 {
         near_w = smoothstep(0.015, 0.09, edge) * select(0.0, 1.0, nsc.z >= 0.0 && nsc.z <= 1.0);
         if near_w > 0.0 {
             // receiver plane: solve d(depth)/d(uv) from the screen-space derivatives (clamped at silhouettes)
-            let det = ddx.x * ddy.y - ddx.y * ddy.x;
-            var dz = vec2<f32>(0.0);
-            if abs(det) > 1e-14 {
-                dz = vec2<f32>(ddy.y * ddx.z - ddx.y * ddy.z, ddx.x * ddy.z - ddy.x * ddx.z) / det;
-            }
-            let dz_max = 6.0 * 2.0 * 36.0 * u.shadow_near.y; // a slope of 6:1 across the 72 m map
-            dz = clamp(dz, vec2<f32>(-dz_max), vec2<f32>(dz_max));
-            let tanv = clamp(sqrt(max(1.0 - n_dot_l * n_dot_l, 0.0)) / max(n_dot_l, 0.08), 0.0, 6.0);
+            let dz = receiver_dz(ddx, ddy, 6.0 * u.shadow_near.z / (u.shadow_near.x * (1.0 / u.shadow_near.y)) ); // 6:1
             let bias = (0.012 + u.shadow_near.z * 0.6 * tanv) * u.shadow_near.y;
-            near_v = shadow_disk(t_shadow_near, nsc.xy, nsc.z - bias, u.shadow_near.x * 1.7, dz);
+            near_v = shadow_disk_layer(0, nsc.xy, nsc.z - bias, u.shadow_near.x * 1.7, dz);
         }
     }
     if near_w >= 0.999 {
@@ -992,13 +1030,24 @@ fn sample_shadow_pcf(world_pos: vec3<f32>, n_dot_l: f32) -> f32 {
     let shadow_uv = vec2<f32>(proj.x * 0.5 + 0.5, 0.5 - proj.y * 0.5);
     let in_bounds = shadow_uv.x >= 0.02 && shadow_uv.x <= 0.98 && shadow_uv.y >= 0.02 && shadow_uv.y <= 0.98 && proj.z >= 0.0 && proj.z <= 1.0;
     var far_v = 1.0;
+    var far_w = 0.0;
     if in_bounds {
         let texel = clamp(u.cam_pos.w, 0.0001, 0.002) * 2.1;
         let bias = max(0.0010 * (1.0 - n_dot_l), 0.00028);
-        let pcf = shadow_disk(t_shadow, shadow_uv, proj.z - bias, texel, vec2<f32>(0.0));
-        let edge_fade = smoothstep(0.0, 0.12, min(min(shadow_uv.x, 1.0 - shadow_uv.x), min(shadow_uv.y, 1.0 - shadow_uv.y)));
-        far_v = mix(1.0, pcf, edge_fade);
+        far_v = shadow_disk(t_shadow, shadow_uv, proj.z - bias, texel, vec2<f32>(0.0));
+        far_w = smoothstep(0.0, 0.12, min(min(shadow_uv.x, 1.0 - shadow_uv.x), min(shadow_uv.y, 1.0 - shadow_uv.y)));
     }
+    var wide_v = 1.0;
+    if far_w < 0.999 && u.shadow_wide.w > 0.5 {
+        let wedge = min(min(wsc.x, 1.0 - wsc.x), min(wsc.y, 1.0 - wsc.y));
+        if wedge > 0.0 && wsc.z >= 0.0 && wsc.z <= 1.0 {
+            let dz = receiver_dz(wddx, wddy, 4.0 * u.shadow_wide.z / (u.shadow_wide.x * (1.0 / u.shadow_wide.y)));
+            let bias = (0.35 + u.shadow_wide.z * 0.8 * tanv) * u.shadow_wide.y;
+            let v = shadow_disk_layer(1, wsc.xy, wsc.z - bias, u.shadow_wide.x * 1.4, dz);
+            wide_v = mix(1.0, v, smoothstep(0.0, 0.08, wedge));
+        }
+    }
+    far_v = mix(wide_v, far_v, far_w);
     return mix(far_v, near_v, near_w);
 }
 

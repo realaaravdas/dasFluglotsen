@@ -47,6 +47,8 @@ var t_mf_base: texture_2d_array<f32>;
 var t_mf_nrm: texture_2d_array<f32>;
 @group(0) @binding(11)
 var t_shadow_xtra: texture_depth_2d_array; // layer 0 = near cascade, 1 = wide cascade
+@group(0) @binding(12)
+var t_shore: texture_2d<f32>; // r = signed distance to the shoreline, m (+ over water); g = built shore (render/shore.rs)
 
 // Standing-water coverage of the current fragment (set by the pavement / ground shaders, read by the PBR stage)
 var<private> g_puddle: f32 = 0.0;
@@ -1132,6 +1134,103 @@ fn shore_ctx(p: vec2<f32>) -> vec3<f32> {
         c += lc_water_at(p + d[i] * 420.0 + d[(i + 2) % 4] * 90.0);
     }
     return vec3<f32>(a, b, c) * 0.25;
+}
+
+// Signed distance to the shoreline (m): + out over the water, - inland. Half the land-cover resolution, bilinear,
+// so the coast it describes is smooth rather than stair-stepped on the 2.9 m land-cover texels.
+fn shore_s(p: vec2<f32>) -> vec2<f32> {
+    let uv = p / max(2.0 * u.geo_params.x, 1.0) + vec2<f32>(0.5);
+    return textureSampleLevel(t_shore, s_albedo, clamp(uv, vec2<f32>(0.0005), vec2<f32>(0.9995)), 0.0).rg;
+}
+fn shore_d(p: vec2<f32>) -> f32 {
+    return shore_s(p).x;
+}
+
+struct Surf {
+    slope: vec2<f32>, // wave slope to add to the water normal
+    crest: f32,       // 0..1 wave height on the crests (sub-surface brightening)
+    foam: f32,        // whitewater / foam cover on the water
+    run: f32,         // swash front right now (m inland of the waterline)
+    run_max: f32,     // furthest run-up (m inland): the wet band
+    up: f32,          // 1 while the swash runs up (bubbly front), fading as it drains back
+    energy: f32,
+}
+
+// Surf zone. Wave fronts follow the shoreline-distance iso-lines (refracted parallel to the coast) and travel
+// shoreward; two trains of different length and period beat into sets. Every crest breaks along its own
+// stretches of the shore. Inside the break line the crest turns into a whitewater bore trailing foam; at the
+// waterline each bore of the long train runs up the land as a swash sheet and drains back. Energy follows the
+// wind (calm-bay ripples to storm surf), how far the wind blows onshore, and the fetch (open bay vs a pond).
+// `gd` = unit gradient of the shore distance (points offshore), `fetch` = water fraction within ~420 m.
+fn surf_at(p: vec2<f32>, d: f32, gd: vec2<f32>, dist: f32, fetch: f32) -> Surf {
+    var o: Surf;
+    let t = u.env_params.x;
+    let w = wx();
+    let wd = normalize(wind_vel(w) + vec2<f32>(1e-4, 0.0));
+    let wind = 0.55 + w.rain * 0.55 + w.storm * 1.5 - w.fog * 0.25 + w.snow * 0.2;
+    let onshore = dot(wd, -gd);
+    // a bay always carries some chop and swell from across it; onshore wind and storms build real surf. `fetch`
+    // right at a straight coast is ~0.5 (half the ring is land), a pond or a narrow channel far less
+    let fetch_k = mix(0.35, 1.0, smoothstep(0.12, 0.5, fetch));
+    let e = clamp((0.45 + 0.85 * wind * mix(0.65, 1.15, smoothstep(-0.4, 0.6, onshore))) * fetch_k, 0.12, 2.6);
+    o.energy = e;
+    let px = dist * 0.0017;
+    let wob = vfbm(p * 0.016 + vec2<f32>(7.0, 3.0)) * 2.4;
+    // break line (m offshore), wandering along the shore and moving out with bigger waves
+    let db = (5.0 + 6.0 * e) * (0.65 + 0.7 * vn(p * 0.021 + vec2<f32>(1.0, 9.0)));
+    var slope = vec2<f32>(0.0);
+    var crest = 0.0;
+    var foam = 0.0;
+    let lam = array<f32, 2>(12.5, 8.0);
+    let per = array<f32, 2>(3.1, 2.3);
+    let amp0 = array<f32, 2>(1.0, 0.55);
+    for (var i = 0; i < 2; i = i + 1) {
+        let fi = f32(i);
+        let ph = d / lam[i] + t / per[i] + wob * (1.0 - 0.4 * fi) + fi * 0.37;
+        let wid = floor(ph);
+        let wv = fract(ph);
+        let seg = smoothstep(0.28, 0.62, vn(p * 0.024 + vec2<f32>(wid * 7.31 + fi * 3.0, wid * 3.17)));
+        // shoaling: waves grow toward the break line, then lose height as a bore
+        let shoal = smoothstep(75.0, 12.0, d) * (1.0 + 0.7 * smoothstep(db * 2.5, db, d)) * mix(0.55, 1.0, smoothstep(-1.0, db, d));
+        let a = 0.16 * e * amp0[i] * shoal * mix(0.55, 1.0, seg);
+        // profile over one wavelength (wv grows offshore): steep shoreward face up to the crest at 0.18, long back
+        let u1 = clamp(wv / 0.18, 0.0, 1.0);
+        let u2 = clamp((wv - 0.18) / 0.82, 0.0, 1.0);
+        let hw = u1 * u1 * (3.0 - 2.0 * u1) * (1.0 - u2 * u2 * (3.0 - 2.0 * u2));
+        let dhdw = select(-6.0 * u2 * (1.0 - u2) / 0.82, 6.0 * u1 * (1.0 - u1) / 0.18, wv < 0.18);
+        // waves shorter than ~3 px fade into the mean surface (no aliasing from the tower 1-3 km away)
+        let lod = 1.0 - smoothstep(lam[i] * 0.10, lam[i] * 0.30, px);
+        slope += gd * (a * dhdw / lam[i]) * lod;
+        crest = max(crest, hw * smoothstep(75.0, 12.0, d) * mix(0.5, 1.0, seg) * lod * amp0[i]);
+        // whitewater: the crest spills at the break line, inside it a bore with a foam trail behind it
+        let brk = smoothstep(db * 1.6, db * 0.9, d) * seg;
+        let bore = smoothstep(db * 1.05, db * 0.45, d) * mix(0.45, 0.9, seg);
+        let spill = smoothstep(0.06, 0.16, wv) * (1.0 - smoothstep(0.20, 0.34, wv));
+        let trail = smoothstep(0.03, 0.12, wv) * (1.0 - smoothstep(0.18, 0.78, wv));
+        let f_i = (spill * brk + trail * bore * 0.85) * amp0[i];
+        let mean_f = (0.10 * brk + 0.30 * bore * 0.85) * amp0[i];
+        foam = max(foam, mix(mean_f, f_i, lod));
+        if i == 0 {
+            // swash of the long train: a bore reaches the waterline when the crest phase there passes 0.18
+            let ph0 = t / per[0] + wob - 0.18;
+            let tau = fract(ph0);
+            let sseg = smoothstep(0.28, 0.62, vn(p * 0.024 + vec2<f32>((floor(ph0) + 0.0) * 7.31, (floor(ph0) + 0.0) * 3.17 + 0.0)));
+            o.run_max = (0.9 + 2.0 * e) * (0.6 + 0.8 * vn(p * 0.05 + vec2<f32>(4.0, 2.0)));
+            o.run = o.run_max * sin(3.14159 * min(tau / 0.78, 1.0)) * mix(0.35, 1.0, sseg);
+            o.up = 1.0 - smoothstep(0.30, 0.55, tau);
+        }
+    }
+    // thin persistent foam line hugging the waterline
+    let edge = (1.0 - smoothstep(0.0, 2.0 + 1.2 * e, d)) * smoothstep(-1.2, 0.0, d);
+    foam = max(foam, edge * 0.5);
+    // lacy texture carried shoreward with the bores: holes and streaks rather than flat white paint
+    let adv = p + gd * (t * 4.0);
+    let lace_n = vn(adv * 0.9) * 0.55 + vn(adv * 3.1 + vec2<f32>(5.0, 1.0)) * 0.30 + vn(p * 9.0) * 0.15;
+    let lace = mix(0.62, smoothstep(0.28, 0.68, lace_n), 1.0 - smoothstep(0.12, 0.5, px));
+    o.foam = clamp(foam * lace * 1.6 * smoothstep(0.05, 0.5, e), 0.0, 0.95);
+    o.slope = slope * (1.0 - smoothstep(1500.0, 3200.0, dist));
+    o.crest = crest;
+    return o;
 }
 
 // Ocean / bay surface: a directional wave spectrum (dispersive deep-water waves around the wind direction, each with
@@ -2387,11 +2486,26 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
         ao *= gr.ao;
         if u.geo_params.z > 0.5 {
             // sea & lakes: land-cover mask inside the raster, sea-level test beyond it
-            let wm = select(1.0 - smoothstep(u.geo_params.y + 0.6, u.geo_params.y + 2.5, in.world_pos.y), smoothstep(0.35, 0.65, lcv.g), lc_ok);
+            var wm = select(1.0 - smoothstep(u.geo_params.y + 0.6, u.geo_params.y + 2.5, in.world_pos.y), smoothstep(0.35, 0.65, lcv.g), lc_ok);
             var sc = vec3<f32>(1.0);
             let near_shore = lc_ok && dist < 5000.0;
+            var sd = 250.0;
+            var s_built = 0.0;
+            var sf: Surf;
+            var has_surf = false;
             if near_shore {
                 sc = shore_ctx(in.world_pos.xz);
+                // the waterline from the smooth shore-distance field (not the stair-stepped land-cover texels),
+                // slightly ragged
+                let ss = shore_s(in.world_pos.xz);
+                sd = ss.x;
+                s_built = ss.y;
+                wm = smoothstep(-0.35, 0.35, sd + (vn(in.world_pos.xz * 0.45) - 0.5) * 0.9);
+                if abs(sd) < 90.0 {
+                    let g = vec2<f32>(shore_d(in.world_pos.xz + vec2<f32>(3.0, 0.0)) - sd, shore_d(in.world_pos.xz + vec2<f32>(0.0, 3.0)) - sd);
+                    sf = surf_at(in.world_pos.xz, sd, normalize(g + vec2<f32>(1e-5, 0.0)), dist, sc.z);
+                    has_surf = true;
+                }
             }
             let wl = in.world_pos.y - u.geo_params.y;
             // ---- tidal mudflats and salt marsh on low ground next to the water: wet silt, ripple marks, channels, pickleweed ----
@@ -2430,6 +2544,53 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
                     n = normalize(n + mn * mud_m);
                 }
             }
+            // ---- the waterline on land: rock revetment or sand strip, the wet band, and the swash sheet that runs
+            // up with every wave and drains back ----
+            if has_surf && sd < 0.6 {
+                let mp = in.world_pos.xz;
+                let x = max(-sd, 0.0);
+                // built shore (revetments and sea walls within ~1 km of a runway, harbour edges in built-up areas),
+                // sand beaches elsewhere
+                let rockk = max(s_built, smoothstep(0.3, 0.6, lcv.b));
+                let wstrip = mix(10.0, 5.0, rockk) * (0.7 + 0.6 * vn(mp * 0.03 + vec2<f32>(2.0, 7.0))) + sf.run_max;
+                let strip = 1.0 - smoothstep(wstrip - 1.2, wstrip + 1.2, x + (vn(mp * 0.4) - 0.5) * 1.6);
+                if strip > 0.001 {
+                    // riprap: packed ~1.3 m boulders, dark gaps, grey to brown
+                    let vc = voronoi_cell(mp / 1.3);
+                    let gap = mix(0.7, smoothstep(0.02, 0.16, vc.y), dfade(0.5));
+                    var rc = mix(vec3<f32>(0.42, 0.41, 0.38), vec3<f32>(0.52, 0.48, 0.41), vc.z) * (0.75 + 0.5 * vc.w);
+                    rc *= 0.85 + 0.3 * vn(mp * 6.0) * dfade(0.1);
+                    rc = mix(rc * 0.25, rc, gap);
+                    // sand: pale, finely mottled
+                    var snd = mix(vec3<f32>(0.50, 0.44, 0.33), vec3<f32>(0.42, 0.37, 0.28), vn(mp * 0.2));
+                    snd *= 0.92 + 0.16 * vn(mp * 3.5) * dfade(0.2);
+                    albedo = mix(albedo, mix(snd, rc, rockk), strip);
+                    rough = mix(rough, mix(0.85, 0.75, rockk), strip);
+                    ao = mix(ao, mix(1.0, mix(0.45, 1.0, gap), rockk), strip);
+                    let bn = vec3<f32>(vn(mp * 1.6) - 0.5, 0.0, vn(mp * 1.6 + vec2<f32>(5.0, 3.0)) - 0.5) * 0.9 * rockk * dfade(0.6);
+                    n = normalize(n + bn * strip);
+                    g_veg = g_veg * (1.0 - strip);
+                }
+                // wet band up to the highest run-up; the sheet covering it right now; a bubbly front as it runs up.
+                // Sub-pixel from the tower, so far away the bands give way to their time-averaged cover.
+                let aa = smoothstep(0.35, 1.4, g_px);
+                // (the wet band also widens with the footprint far away, so the shore keeps a dark wet edge from the cab)
+                let wet_w = max(sf.run_max, g_px * 0.35 * smoothstep(0.6, 4.0, g_px));
+                let wet = (1.0 - smoothstep(wet_w * 0.75, wet_w * 1.25 + 0.4, x)) * smoothstep(0.1, 0.4, sf.energy);
+                let avg = (1.0 - smoothstep(0.0, sf.run_max + 0.3, x)) * 0.45;
+                let sheet = mix(1.0 - smoothstep(sf.run - 0.35, sf.run + 0.05, x), avg, aa);
+                let front = mix(smoothstep(sf.run - 1.0, sf.run - 0.2, x) * (1.0 - smoothstep(sf.run - 0.35, sf.run + 0.05, x)) * sf.up, avg * 0.35, aa);
+                albedo *= mix(1.0, 0.58, wet);
+                rough = mix(rough, 0.28, wet);
+                albedo = mix(albedo, albedo * 0.7 + vec3<f32>(0.01, 0.025, 0.03), sheet * 0.6);
+                rough = mix(rough, 0.06, sheet);
+                n = normalize(mix(n, vec3<f32>(0.0, 1.0, 0.0), sheet * 0.7));
+                g_coat = vec2<f32>(max(g_coat.x, wet * 0.35 + sheet * 0.6), 0.06);
+                let fl = mix(0.6, smoothstep(0.35, 0.7, vn(mp * 2.2 + vec2<f32>(u.env_params.x * 0.5, 0.0)) * 0.6 + vn(mp * 6.5) * 0.4), dfade(0.4));
+                let sfoam = clamp(front * 0.95 + sheet * 0.25 * fl, 0.0, 0.92) * mix(0.55, 1.0, fl);
+                albedo = mix(albedo, vec3<f32>(0.86, 0.88, 0.88), sfoam);
+                rough = mix(rough, 0.5, sfoam);
+            }
             if wm > 0.01 {
                 let ws = water_surface(in.world_pos.xz, dist);
                 var wc = ws.albedo;
@@ -2442,24 +2603,27 @@ fn fs_world(in: WorldOut) -> @location(0) vec4<f32> {
                     let sed = vfbm(in.world_pos.xz * 0.01 + vec2<f32>(u.env_params.x * 0.01, 3.0));
                     let shallow_c = mix(vec3<f32>(0.115, 0.17, 0.12), vec3<f32>(0.19, 0.21, 0.14), sed);
                     wc = mix(shallow_c, wc, deep);
-                    // shoreline foam: wave-parallel swash bands that pulse in and out, plus a thin foamy rim right at the edge
+                    // surf (surf_at): shore-parallel waves, breaking crests, whitewater bores and the waterline foam
                     let t = u.env_params.x;
-                    let edge_d = clamp(1.0 - sc.x, 0.0, 1.0);
-                    let sh_ph = (1.0 - sc.x) * 11.0 + (1.0 - sc.y) * 5.0 - t * 0.55 + vfbm(in.world_pos.xz * 0.05) * 2.4;
-                    let band = smoothstep(0.62, 0.92, 0.5 + 0.5 * sin(sh_ph * 6.2831));
-                    let lace = smoothstep(0.38, 0.72, vn(in.world_pos.xz * 1.7 + vec2<f32>(t * 0.3, 0.0)) * 0.6 + vn(in.world_pos.xz * 5.5) * 0.4);
-                    let rim = smoothstep(0.55, 0.95, lcv.g) * (1.0 - smoothstep(0.95, 1.0, lcv.g));
-                    let near_edge = smoothstep(0.0, 0.5, 1.0 - sc.x);
-                    var foam = (band * 0.75 * near_edge * (1.0 - deep * 0.7) + rim * 0.9) * lace;
+                    var foam = 0.0;
+                    if has_surf {
+                        wn = normalize(vec3<f32>(wn.x - sf.slope.x, wn.y, wn.z - sf.slope.y));
+                        wc = mix(wc, wc * 1.7 + vec3<f32>(0.012, 0.045, 0.038), sf.crest * 0.45);
+                        foam = sf.foam;
+                        // far away (from the cab, 1-3 km at a grazing angle) the surf zone is under a pixel: keep the
+                        // bright line of broken water and glare along the shore by widening it with the footprint
+                        let far_k = smoothstep(0.6, 4.0, g_px);
+                        foam = max(foam, (1.0 - smoothstep(0.0, max(2.5, g_px * 0.55), sd)) * far_k * mix(0.22, 0.6, smoothstep(0.4, 1.6, sf.energy)));
+                        // the bottom shows through the last few metres of water
+                        wc = mix(wc, wc * 1.35 + vec3<f32>(0.03, 0.026, 0.016), (1.0 - smoothstep(0.0, 3.5, sd)) * 0.55);
+                    }
                     // whitecaps in wind-driven weather
                     let wxs = wx();
-                    foam += (wxs.rain * 0.12 + wxs.storm * 0.35) * smoothstep(0.72, 0.9, vn(in.world_pos.xz * 0.55 + vec2<f32>(t * 0.9, t * 0.4))) * deep * (1.0 - smoothstep(250.0, 1500.0, dist));
-                    foam = clamp(foam, 0.0, 0.92) * (1.0 - smoothstep(600.0, 2600.0, dist));
+                    foam += (wxs.rain * 0.12 + wxs.storm * 0.35) * smoothstep(0.72, 0.9, vn(in.world_pos.xz * 0.55 + vec2<f32>(t * 0.9, t * 0.4))) * deep * (1.0 - smoothstep(250.0, 1500.0, dist)) * (1.0 - smoothstep(600.0, 2600.0, dist));
+                    foam = clamp(foam, 0.0, 0.92) * (1.0 - smoothstep(3500.0, 5000.0, dist));
                     wc = mix(wc, vec3<f32>(0.86, 0.88, 0.88), foam);
                     wr = mix(wr, 0.55, foam);
                     wn = normalize(mix(wn, vec3<f32>(0.0, 1.0, 0.0), foam * 0.4));
-                    // wet sand / silt visible through the shallows right at the shore
-                    wc = mix(wc, wc * 1.35 + vec3<f32>(0.02, 0.018, 0.01), (1.0 - smoothstep(0.55, 1.0, sc.x)) * 0.5);
                 }
                 g_water = wm;
                 albedo = mix(albedo, wc, wm);

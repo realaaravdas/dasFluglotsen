@@ -8,6 +8,7 @@ pub mod landmarks;
 pub mod mesh;
 pub mod models;
 pub mod scene;
+pub mod shore;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod livescreen;
 pub mod worldplay;
@@ -15,6 +16,7 @@ pub mod textures;
 
 mod gpu {
     use crate::render::mesh::{build_all_meshes, InstanceRaw, MeshData, Vertex};
+    use crate::render::shore;
     use crate::render::scene::{build_scene, SceneBatches};
     use crate::render::textures::{generate_pbr_texture_arrays, TEX_LAYERS};
     use crate::sim::Simulation;
@@ -385,7 +387,29 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
         capture_frames: u32,
     }
 
-    impl Renderer {
+    /// Upload the shore field (r = signed shoreline distance in m, g = built-shore weight) as an Rg16Float texture.
+fn shore_texture(device: &wgpu::Device, queue: &wgpu::Queue, n: u32, sdf: &[[f32; 2]]) -> wgpu::TextureView {
+    let t = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("shore_sdf"),
+        size: wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rg16Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let bytes: Vec<u8> = sdf.iter().flat_map(|v| v.iter().flat_map(|&c| shore::f16_bits(c).to_le_bytes())).collect();
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo { texture: &t, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        &bytes,
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n * 4), rows_per_image: Some(n) },
+        wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
+    );
+    t.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+impl Renderer {
         #[cfg(target_arch = "wasm32")]
         pub async fn new(canvas: web_sys::HtmlCanvasElement) -> Result<Self, String> {
             let width = canvas.width().max(1);
@@ -1147,6 +1171,17 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                         },
                         count: None,
                     },
+                    // shore field (Rg16Float): r = signed distance to the shoreline (m, + over water), g = built shore
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 12,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
                 ],
             });
             let lc_view = {
@@ -1168,6 +1203,7 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                 );
                 t.create_view(&wgpu::TextureViewDescriptor::default())
             };
+            let shore_view = shore_texture(&device, &queue, 1, &[[shore::SHORE_CLAMP_M, 0.0]]);
 
             let uniform_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("uniform_bg"),
@@ -1206,6 +1242,7 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                     wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&model_tex.fus_base) },
                     wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&model_tex.fus_nrm) },
                     wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(&shadow_xtra_view) },
+                    wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(&shore_view) },
                 ],
             });
 
@@ -1402,7 +1439,8 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
         }
 
         /// (Re)load baked real-world geometry/terrain/land-cover when the active airport changes.
-        fn ensure_geo(&mut self, icao: &str, elev_ft: i32) {
+        /// `runways`: runway centre-line segments (x, z), for the built-shore channel of the shore field
+        fn ensure_geo(&mut self, icao: &str, elev_ft: i32, runways: &[([f32; 2], [f32; 2])]) {
             if self.geo_icao == icao {
                 return;
             }
@@ -1459,6 +1497,14 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                 wgpu::Extent3d { width: lc_size, height: lc_size, depth_or_array_layers: 1 },
             );
             let lc_view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let shore_view = if lc_size > 1 {
+                let t0 = std::time::Instant::now();
+                let (n, sdf) = shore::shore_sdf(&lc_bytes, lc_size, self.geo_params[0], runways);
+                eprintln!("shore distance field {n}x{n} in {:.0} ms", t0.elapsed().as_secs_f32() * 1000.0);
+                shore_texture(&self.device, &self.queue, n, &sdf)
+            } else {
+                shore_texture(&self.device, &self.queue, 1, &[[shore::SHORE_CLAMP_M, 0.0]])
+            };
             self.uniform_bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("uniform_bg"),
                 layout: &self.bg_layout,
@@ -1475,6 +1521,7 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
                     wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&self.model_tex.fus_base) },
                     wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&self.model_tex.fus_nrm) },
                     wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(&self.shadow_xtra_view) },
+                    wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(&shore_view) },
                 ],
             });
         }
@@ -1658,7 +1705,16 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
         {
             let saved_temporal = (self.prev_view_proj, self.last_time_s, self.exp_idx);
             let ap = sim.current_airport();
-            self.ensure_geo(ap.icao, ap.elevation_ft);
+            let rw_segs: Vec<([f32; 2], [f32; 2])> = ap
+                .runways
+                .iter()
+                .map(|r| {
+                    let h = r.heading_deg.to_radians();
+                    let (dx, dz) = (h.sin() * r.length_m * 0.5, -h.cos() * r.length_m * 0.5);
+                    ([r.center[0] - dx, r.center[1] - dz], [r.center[0] + dx, r.center[1] + dz])
+                })
+                .collect();
+            self.ensure_geo(ap.icao, ap.elevation_ft, &rw_segs);
             let (cam_pos, look_at, fov_deg, roll_deg) = if sim.state.mode == GameMode::Landing {
                 let ang = time_s * 0.14;
                 let r = 560.0;

@@ -738,22 +738,30 @@ struct InstanceIn {
     @location(10) tex_params: vec4<f32>,
 };
 
+// shadow passes get only the model matrix (culled per cascade on the CPU)
+struct ShadowInstIn {
+    @location(3) model_0: vec4<f32>,
+    @location(4) model_1: vec4<f32>,
+    @location(5) model_2: vec4<f32>,
+    @location(6) model_3: vec4<f32>,
+};
+
 @vertex
-fn vs_shadow(v: VertexIn, inst: InstanceIn) -> @builtin(position) vec4<f32> {
+fn vs_shadow(v: VertexIn, inst: ShadowInstIn) -> @builtin(position) vec4<f32> {
     let model = mat4x4<f32>(inst.model_0, inst.model_1, inst.model_2, inst.model_3);
     let wp = model * vec4<f32>(v.pos, 1.0);
     return u.light_view_proj * wp;
 }
 
 @vertex
-fn vs_shadow_near(v: VertexIn, inst: InstanceIn) -> @builtin(position) vec4<f32> {
+fn vs_shadow_near(v: VertexIn, inst: ShadowInstIn) -> @builtin(position) vec4<f32> {
     let model = mat4x4<f32>(inst.model_0, inst.model_1, inst.model_2, inst.model_3);
     let wp = model * vec4<f32>(v.pos, 1.0);
     return u.light_view_proj_near * wp;
 }
 
 @vertex
-fn vs_shadow_wide(v: VertexIn, inst: InstanceIn) -> @builtin(position) vec4<f32> {
+fn vs_shadow_wide(v: VertexIn, inst: ShadowInstIn) -> @builtin(position) vec4<f32> {
     let model = mat4x4<f32>(inst.model_0, inst.model_1, inst.model_2, inst.model_3);
     let wp = model * vec4<f32>(v.pos, 1.0);
     return u.light_view_proj_wide * wp;

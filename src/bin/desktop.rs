@@ -140,6 +140,11 @@ pub(crate) fn load_from_disk(sim: &mut Simulation, path: &PathBuf) -> Result<(),
     Ok(())
 }
 
+fn fixed_dt() -> Option<f32> {
+    static F: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+    *F.get_or_init(|| std::env::var("DFL_FIXED_DT").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.0))
+}
+
 /// `--benchmark [seconds]`: a fixed KSFO scene (17:15, live traffic, slow 360-degree pan from the cab) with vsync
 /// off; frame times after a 3 s warm-up go to `benchmark.txt` next to the save, then the game exits.
 struct Bench {
@@ -607,7 +612,12 @@ impl DesktopApp {
         self.update_mouse_grab(&window);
         let persists = self.persists();
         let now = Instant::now();
-        let dt = (now - self.last_frame).as_secs_f32().clamp(0.0005, 0.1);
+        let mut dt = (now - self.last_frame).as_secs_f32().clamp(0.0005, 0.1);
+        // DFL_FIXED_DT=<s> (scripted shots): every frame advances the sim and the render clock by exactly this,
+        // so two runs produce the same frames (A/B image comparisons)
+        if let Some(f) = fixed_dt() {
+            dt = f;
+        }
         self.last_frame = now;
         let inst_fps = 1.0 / dt.max(0.001);
         self.fps_smooth = self.fps_smooth * 0.9 + inst_fps * 0.1;
@@ -831,7 +841,10 @@ impl DesktopApp {
             .egui_ctx
             .tessellate(full_output.shapes, full_output.pixels_per_point);
         let textures_delta = full_output.textures_delta;
-        let elapsed = (now - self.start_time).as_secs_f32();
+        let elapsed = match fixed_dt() {
+            Some(f) => f * self.smoke_frames.max(1) as f32,
+            None => (now - self.start_time).as_secs_f32(),
+        };
 
         // upload egui texture deltas up-front: if the swapchain is momentarily unavailable the render call returns
         // early and the (one-shot) font atlas upload would otherwise be lost, leaving every glyph a solid box

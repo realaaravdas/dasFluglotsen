@@ -213,6 +213,31 @@ fn big_poly(p: &crate::data::real::geo::GeoPoly) -> bool {
 
 /// Nearest building/terminal wall point to `p` within `max_d` metres (real-data airports only).
 pub fn nearest_wall(icao: &str, p: [f32; 2], max_d: f32) -> Option<[f32; 2]> {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    // The renderer asks for the same stands every frame (boarding bridges): remember answers per airport, keyed
+    // by the exact query, so the scan over every building edge runs once per stand instead of once per frame.
+    thread_local! {
+        static MEMO: RefCell<(String, HashMap<(u32, u32, u32), Option<[f32; 2]>>)> = RefCell::new((String::new(), HashMap::new()));
+    }
+    let key = (p[0].to_bits(), p[1].to_bits(), max_d.to_bits());
+    let hit = MEMO.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.0 != icao || m.1.len() > 8192 {
+            m.0 = icao.to_string();
+            m.1.clear();
+        }
+        m.1.get(&key).copied()
+    });
+    if let Some(r) = hit {
+        return r;
+    }
+    let r = nearest_wall_scan(icao, p, max_d);
+    MEMO.with(|m| m.borrow_mut().1.insert(key, r));
+    r
+}
+
+fn nearest_wall_scan(icao: &str, p: [f32; 2], max_d: f32) -> Option<[f32; 2]> {
     use crate::data::real::geo::{load_geo, P_APRON};
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex, OnceLock};

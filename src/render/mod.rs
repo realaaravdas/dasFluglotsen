@@ -1,4 +1,5 @@
 pub mod crew;
+pub mod cull;
 pub mod fx;
 pub mod geomesh;
 #[cfg(not(target_arch = "wasm32"))]
@@ -11,10 +12,40 @@ pub mod scene;
 pub mod shore;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod livescreen;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod profiler;
 pub mod worldplay;
 pub mod textures;
 
 mod gpu {
+    /// Profiler hooks (`DFL_PROFILE`); compiled out on the web.
+    macro_rules! prof_cpu {
+        ($s:ident, $l:expr) => {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(p) = $s.prof.as_mut() {
+                p.cpu($l);
+            }
+        };
+    }
+    macro_rules! prof_slot {
+        ($s:ident, $l:expr) => {{
+            #[cfg(not(target_arch = "wasm32"))]
+            let r = $s.prof.as_mut().and_then(|p| p.pass($l));
+            #[cfg(target_arch = "wasm32")]
+            let r: Option<u32> = None;
+            r
+        }};
+    }
+    macro_rules! prof_writes {
+        ($s:ident, $slot:expr) => {{
+            #[cfg(not(target_arch = "wasm32"))]
+            let r = $s.prof.as_ref().and_then(|p| p.writes($slot));
+            #[cfg(target_arch = "wasm32")]
+            let r = { let _ = $slot; None };
+            r
+        }};
+    }
+    use crate::render::cull::{instance_sphere, visible_ranges, Frustum};
     use crate::render::mesh::{build_all_meshes, InstanceRaw, MeshData, Vertex};
     use crate::render::shore;
     use crate::render::scene::{build_scene, SceneBatches};
@@ -122,13 +153,20 @@ mod gpu {
         ibuf: wgpu::Buffer,
         index_count: u32,
         cast_shadow: bool,
+        /// ground tiles of the (tile-ordered) index buffer, for per-pass culling (`cull.rs`)
+        tiles: Vec<crate::render::cull::Tile>,
     }
 
     struct GpuMesh {
         vbuf: wgpu::Buffer,
         ibuf: wgpu::Buffer,
         index_count: u32,
+        /// object-space bounding sphere [cx, cy, cz, r] for per-pass instance culling
+        bound: [f32; 4],
     }
+
+    /// Model matrix only: the per-instance data the shadow passes read (`ShadowInstIn` in the shader).
+    type ShadowInst = [[f32; 4]; 4];
 
     const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
     const DLIN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
@@ -329,6 +367,9 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
         albedo_tex: wgpu::Texture,
         tex_res: u32,
         live_last_t: f32,
+        /// opt-in frame profiler (`DFL_PROFILE`), see `profiler.rs`
+        #[cfg(not(target_arch = "wasm32"))]
+        prof: Option<crate::render::profiler::Profiler>,
         quality: QualityProfile,
         surface: wgpu::Surface<'static>,
         device: wgpu::Device,
@@ -388,6 +429,14 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
         instance_buf: wgpu::Buffer,
         batches: SceneBatches,
         staged_instances: Vec<InstanceRaw>,
+        /// shadow-pass instances (model matrices) for the three cascades, culled per cascade
+        shadow_inst_buf: wgpu::Buffer,
+        staged_shadow: Vec<ShadowInst>,
+        geo_shadow_buf: Option<wgpu::Buffer>,
+        /// scratch: world bounding spheres of one kind's instances; visible world-mesh ranges per pass
+        /// (0 main, 1 far, 2 near, 3 wide cascade) as (geo batch, first index, end index)
+        inst_spheres: Vec<(Vec3, f32)>,
+        geo_draws: [Vec<(u32, u32, u32)>; 4],
         capture_frames: u32,
     }
 
@@ -545,7 +594,12 @@ impl Renderer {
             let (device, queue) = adapter
                 .request_device(&wgpu::DeviceDescriptor {
                     label: Some("dasFluglotsen_native_device"),
-                    required_features: wgpu::Features::empty(),
+                    // timestamp queries only for the opt-in profiler (DFL_PROFILE)
+                    required_features: if std::env::var("DFL_PROFILE").is_ok() {
+                        adapter.features() & wgpu::Features::TIMESTAMP_QUERY
+                    } else {
+                        wgpu::Features::empty()
+                    },
                     required_limits: limits,
                     experimental_features: wgpu::ExperimentalFeatures::disabled(),
                     memory_hints: wgpu::MemoryHints::Performance,
@@ -968,13 +1022,19 @@ impl Renderer {
                 ],
             };
 
+            // shadow passes read only the model matrix
+            let shadow_instance_layout = wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<ShadowInst>() as u64,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4],
+            };
             let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("shadow_pipeline"),
                 layout: Some(&shadow_pl),
                 vertex: wgpu::VertexState {
                     module: &shader,
                     entry_point: Some("vs_shadow"),
-                    buffers: &[Some(vertex_layout.clone()), Some(instance_layout.clone())],
+                    buffers: &[Some(vertex_layout.clone()), Some(shadow_instance_layout.clone())],
                     compilation_options: Default::default(),
                 },
                 fragment: None,
@@ -1004,7 +1064,7 @@ impl Renderer {
                 vertex: wgpu::VertexState {
                     module: &shader,
                     entry_point: Some("vs_shadow_near"),
-                    buffers: &[Some(vertex_layout.clone()), Some(instance_layout.clone())],
+                    buffers: &[Some(vertex_layout.clone()), Some(shadow_instance_layout.clone())],
                     compilation_options: Default::default(),
                 },
                 fragment: None,
@@ -1034,7 +1094,7 @@ impl Renderer {
                 vertex: wgpu::VertexState {
                     module: &shader,
                     entry_point: Some("vs_shadow_wide"),
-                    buffers: &[Some(vertex_layout.clone()), Some(instance_layout.clone())],
+                    buffers: &[Some(vertex_layout.clone()), Some(shadow_instance_layout.clone())],
                     compilation_options: Default::default(),
                 },
                 fragment: None,
@@ -1361,6 +1421,7 @@ impl Renderer {
                     usage: wgpu::BufferUsages::INDEX,
                 }),
                 index_count: data.indices.len() as u32,
+                bound: crate::render::cull::mesh_sphere(data.vertices.iter().map(|v| v.pos)),
             };
 
             let mut meshes: Vec<GpuMesh> = build_all_meshes().into_iter().map(|data| upload_mesh(data, "mesh")).collect();
@@ -1378,6 +1439,13 @@ impl Renderer {
                 mapped_at_creation: false,
             });
 
+            // three cascades, each with at most every opaque instance
+            let shadow_inst_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("shadow_instances"),
+                size: (3 * quality.max_instances * std::mem::size_of::<ShadowInst>()) as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
             let staged_cap = quality.max_instances;
             let thumbs = create_thumbs(&device, config.format, config.width, config.height);
             Ok(Self {
@@ -1387,6 +1455,8 @@ impl Renderer {
                 albedo_tex,
                 tex_res: pbr_res,
                 live_last_t: -100.0,
+                #[cfg(not(target_arch = "wasm32"))]
+                prof: crate::render::profiler::Profiler::from_env(&device, &queue),
                 quality,
                 surface,
                 device,
@@ -1438,6 +1508,11 @@ impl Renderer {
                 instance_buf,
                 batches: SceneBatches::new(),
                 staged_instances: Vec::with_capacity(staged_cap),
+                shadow_inst_buf,
+                staged_shadow: Vec::with_capacity(staged_cap),
+                geo_shadow_buf: None,
+                inst_spheres: Vec::new(),
+                geo_draws: Default::default(),
                 capture_frames: 0,
             })
         }
@@ -1451,13 +1526,21 @@ impl Renderer {
             self.geo_icao = icao.to_string();
             self.geo_gpu.clear();
             self.geo_inst_buf = None;
+            self.geo_shadow_buf = None;
             self.geo_insts.clear();
             self.geo_params = [0.0; 4];
             let mut lc_size = 1u32;
             let mut lc_bytes: Vec<u8> = vec![0, 0, 0, 0];
             if let Some(world) = crate::render::geomesh::build_world(icao, elev_ft) {
                 let mut insts: Vec<InstanceRaw> = Vec::new();
-                for b in world.batches {
+                let t_load = std::time::Instant::now();
+                let mut tile_s = 0.0f32;
+                for mut b in world.batches {
+                    // order the triangles by ground tile so each pass draws only the tiles it can see
+                    let t0 = std::time::Instant::now();
+                    let pos: Vec<[f32; 3]> = b.verts.iter().map(|v| v.pos).collect();
+                    let tiles = crate::render::cull::tile_mesh(&pos, &mut b.idx, &Mat4::from_cols_array_2d(&b.mat.model));
+                    tile_s += t0.elapsed().as_secs_f32();
                     let vbuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some("geo_vbuf"),
                         contents: bytemuck::cast_slice(&b.verts),
@@ -1468,9 +1551,23 @@ impl Renderer {
                         contents: bytemuck::cast_slice(&b.idx),
                         usage: wgpu::BufferUsages::INDEX,
                     });
-                    self.geo_gpu.push(GpuGeo { vbuf, ibuf, index_count: b.idx.len() as u32, cast_shadow: b.cast_shadow });
+                    self.geo_gpu.push(GpuGeo { vbuf, ibuf, index_count: b.idx.len() as u32, cast_shadow: b.cast_shadow, tiles });
                     insts.push(b.mat);
                 }
+                eprintln!(
+                    "world mesh: {} batches, {} k triangles, {} tiles (tiling {:.0} ms, upload {:.0} ms)",
+                    self.geo_gpu.len(),
+                    self.geo_gpu.iter().map(|g| g.index_count as usize / 3).sum::<usize>() / 1000,
+                    self.geo_gpu.iter().map(|g| g.tiles.len()).sum::<usize>(),
+                    tile_s * 1000.0,
+                    (t_load.elapsed().as_secs_f32() - tile_s) * 1000.0
+                );
+                let models: Vec<ShadowInst> = insts.iter().map(|i| i.model).collect();
+                self.geo_shadow_buf = Some(self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("geo_shadow_instances"),
+                    contents: bytemuck::cast_slice(&models),
+                    usage: wgpu::BufferUsages::VERTEX,
+                }));
                 self.geo_inst_buf = Some(self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("geo_instances"),
                     contents: bytemuck::cast_slice(&insts),
@@ -1716,6 +1813,10 @@ impl Renderer {
             ),
         {
             let saved_temporal = (self.prev_view_proj, self.last_time_s, self.exp_idx);
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(p) = self.prof.as_mut() {
+                p.begin_frame();
+            }
             let ap = sim.current_airport();
             let rw_segs: Vec<([f32; 2], [f32; 2])> = ap
                 .runways
@@ -1982,28 +2083,96 @@ impl Renderer {
                 self.queue.write_buffer(&self.post_params_buf, 0, bytemuck::bytes_of(&post));
             }
 
+            prof_cpu!(self, "prep");
             build_scene(sim, &mut self.batches, time_s);
+            prof_cpu!(self, "build_scene");
 
+            // Instances per pass. The instance budget is spent exactly as before (opaque kinds first, then
+            // transparent, up to `max_instances`); then the main pass keeps what touches the view frustum and each
+            // shadow cascade what touches its own clip box (casters outside the view still cast into it).
             self.staged_instances.clear();
+            self.staged_shadow.clear();
             let max_inst = self.quality.max_instances;
             let n_kinds = self.batches.opaque.len();
+            let nm = self.meshes.len().min(n_kinds);
             let mut opaque_ranges = vec![(0u32, 0u32); n_kinds];
             let mut trans_ranges = vec![(0u32, 0u32); n_kinds];
-            for i in 0..self.meshes.len() {
+            let mut shadow_ranges = [vec![(0u32, 0u32); n_kinds], vec![(0u32, 0u32); n_kinds], vec![(0u32, 0u32); n_kinds]];
+            let mut budget = max_inst;
+            let mut take = |len: usize| {
+                let t = len.min(budget);
+                budget -= t;
+                t
+            };
+            let take_o: Vec<usize> = (0..nm).map(|i| take(self.batches.opaque[i].len())).collect();
+            let take_t: Vec<usize> = (0..nm).map(|i| take(self.batches.transparent[i].len())).collect();
+            let no_cull = crate::render::cull::disabled();
+            let all = Frustum::from_matrix(&Mat4::orthographic_rh(-1e9, 1e9, -1e9, 1e9, -1e9, 1e9));
+            let cam_fr = if no_cull { all } else { Frustum::from_matrix(&view_proj) };
+            let sh_on = [true, self.shadow_near_on, self.shadow_wide_on];
+            let sh_fr = if no_cull {
+                [all; 3]
+            } else {
+                [
+                    Frustum::from_matrix(&light_view_proj),
+                    Frustum::from_matrix(&light_view_proj_near),
+                    Frustum::from_matrix(&light_view_proj_wide),
+                ]
+            };
+            for i in 0..nm {
+                let bound = self.meshes[i].bound;
+                let list = &self.batches.opaque[i][..take_o[i]];
+                self.inst_spheres.clear();
+                self.inst_spheres.extend(list.iter().map(|inst| instance_sphere(&inst.model, bound)));
                 let start = self.staged_instances.len() as u32;
-                let avail = max_inst.saturating_sub(self.staged_instances.len());
-                let take = self.batches.opaque[i].len().min(avail);
-                self.staged_instances
-                    .extend_from_slice(&self.batches.opaque[i][..take]);
-                opaque_ranges[i] = (start, start + take as u32);
+                for (inst, &(c, r)) in list.iter().zip(&self.inst_spheres) {
+                    if cam_fr.sphere(c, r) {
+                        self.staged_instances.push(*inst);
+                    }
+                }
+                opaque_ranges[i] = (start, self.staged_instances.len() as u32);
+                for k in 0..3 {
+                    if !sh_on[k] {
+                        continue;
+                    }
+                    let start = self.staged_shadow.len() as u32;
+                    for (inst, &(c, r)) in list.iter().zip(&self.inst_spheres) {
+                        if sh_fr[k].sphere(c, r) {
+                            self.staged_shadow.push(inst.model);
+                        }
+                    }
+                    shadow_ranges[k][i] = (start, self.staged_shadow.len() as u32);
+                }
             }
-            for i in 0..self.meshes.len() {
+            for i in 0..nm {
+                let bound = self.meshes[i].bound;
                 let start = self.staged_instances.len() as u32;
-                let avail = max_inst.saturating_sub(self.staged_instances.len());
-                let take = self.batches.transparent[i].len().min(avail);
-                self.staged_instances
-                    .extend_from_slice(&self.batches.transparent[i][..take]);
-                trans_ranges[i] = (start, start + take as u32);
+                for inst in &self.batches.transparent[i][..take_t[i]] {
+                    let (c, r) = instance_sphere(&inst.model, bound);
+                    if cam_fr.sphere(c, r) {
+                        self.staged_instances.push(*inst);
+                    }
+                }
+                trans_ranges[i] = (start, self.staged_instances.len() as u32);
+            }
+            // world meshes: visible tile ranges per pass
+            for d in &mut self.geo_draws {
+                d.clear();
+            }
+            let mut ranges: Vec<(u32, u32)> = Vec::new();
+            for (gi, g) in self.geo_gpu.iter().enumerate() {
+                for k in 0..4 {
+                    let fr = if k == 0 {
+                        &cam_fr
+                    } else if g.cast_shadow && sh_on[k - 1] {
+                        &sh_fr[k - 1]
+                    } else {
+                        continue;
+                    };
+                    ranges.clear();
+                    visible_ranges(&g.tiles, fr, &mut ranges);
+                    self.geo_draws[k].extend(ranges.iter().map(|&(a, b)| (gi as u32, a, b)));
+                }
             }
 
             if !self.staged_instances.is_empty() {
@@ -2012,6 +2181,9 @@ impl Renderer {
                     0,
                     bytemuck::cast_slice(&self.staged_instances),
                 );
+            }
+            if !self.staged_shadow.is_empty() {
+                self.queue.write_buffer(&self.shadow_inst_buf, 0, bytemuck::cast_slice(&self.staged_shadow));
             }
 
             // airfield / street lights burn only after dusk
@@ -2027,6 +2199,31 @@ impl Renderer {
                         })
                         .collect();
                     self.queue.write_buffer(ib, 0, bytemuck::cast_slice(&lit));
+                }
+            }
+            prof_cpu!(self, "stage_cull_upload");
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(p) = self.prof.as_mut() {
+                let tri = |ranges: &[(u32, u32)]| -> f64 {
+                    (0..nm).map(|i| (self.meshes[i].index_count / 3) as f64 * (ranges[i].1 - ranges[i].0) as f64).sum::<f64>() / 1000.0
+                };
+                let geo_tri = |k: usize| self.geo_draws[k].iter().map(|d| ((d.2 - d.1) / 3) as f64).sum::<f64>() / 1000.0;
+                p.count("inst_main", self.staged_instances.len() as f64);
+                p.count("inst_shadow", self.staged_shadow.len() as f64);
+                p.count("inst_total", (take_o.iter().sum::<usize>() + take_t.iter().sum::<usize>()) as f64);
+                p.count("inst_dropped", (self.batches.opaque.iter().chain(self.batches.transparent.iter()).map(|v| v.len()).sum::<usize>() as f64 - (take_o.iter().sum::<usize>() + take_t.iter().sum::<usize>()) as f64).max(0.0));
+                p.count("ktri_main", tri(&opaque_ranges) + tri(&trans_ranges) + geo_tri(0));
+                p.count("ktri_shadow_far", tri(&shadow_ranges[0]) + geo_tri(1));
+                p.count("ktri_shadow_near", tri(&shadow_ranges[1]) + geo_tri(2));
+                p.count("ktri_shadow_wide", tri(&shadow_ranges[2]) + geo_tri(3));
+                p.count("geo_draws_main", self.geo_draws[0].len() as f64);
+                for i in 0..nm {
+                    let t = (self.meshes[i].index_count / 3) as f64;
+                    let n = |r: &[(u32, u32)]| (r[i].1 - r[i].0) as f64;
+                    p.kind_tris(0, i, t * (n(&opaque_ranges) + n(&trans_ranges)));
+                    for k in 0..3 {
+                        p.kind_tris(k + 1, i, t * n(&shadow_ranges[k]));
+                    }
                 }
             }
             let frame_opt = if thumb.is_some() {
@@ -2046,6 +2243,7 @@ impl Renderer {
                 Some(f) => f.texture.create_view(&wgpu::TextureViewDescriptor::default()),
                 None => self.thumbs.scratch.create_view(&wgpu::TextureViewDescriptor::default()),
             };
+            prof_cpu!(self, "acquire");
             let mut encoder = self
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -2054,6 +2252,7 @@ impl Renderer {
 
             // Pass 1: 2048x2048 Directional Sun Shadow Map
             {
+                let slot = prof_slot!(self, "shadow_far");
                 let mut spass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("shadow_pass"),
                     color_attachments: &[],
@@ -2065,46 +2264,24 @@ impl Renderer {
                         }),
                         stencil_ops: None,
                     }),
-                    timestamp_writes: None,
+                    timestamp_writes: prof_writes!(self, slot),
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
                 spass.set_pipeline(&self.shadow_pipeline);
                 spass.set_bind_group(0, &self.shadow_bg, &[]);
-                spass.set_vertex_buffer(1, self.instance_buf.slice(..));
-                for i in 0..self.meshes.len() {
-                    let (s, e) = opaque_ranges[i];
-                    if e > s {
-                        spass.set_vertex_buffer(0, self.meshes[i].vbuf.slice(..));
-                        spass.set_index_buffer(
-                            self.meshes[i].ibuf.slice(..),
-                            wgpu::IndexFormat::Uint16,
-                        );
-                        spass.draw_indexed(0..self.meshes[i].index_count, 0, s..e);
-                    }
-                }
-                if let Some(ib) = &self.geo_inst_buf {
-                    let stride = std::mem::size_of::<InstanceRaw>() as u64;
-                    for (gi, g) in self.geo_gpu.iter().enumerate() {
-                        if !g.cast_shadow {
-                            continue;
-                        }
-                        spass.set_vertex_buffer(0, g.vbuf.slice(..));
-                        spass.set_vertex_buffer(1, ib.slice(gi as u64 * stride..(gi as u64 + 1) * stride));
-                        spass.set_index_buffer(g.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                        spass.draw_indexed(0..g.index_count, 0, 0..1);
-                    }
-                }
+                self.draw_shadow_casters(&mut spass, &shadow_ranges[0], 1);
             }
 
             // Pass 1b / 1c: near and wide sun-shadow cascades (same casters as the far pass)
-            for (on, view, pipeline, label) in [
-                (self.shadow_near_on, &self.shadow_near_view, &self.shadow_near_pipeline, "shadow_near_pass"),
-                (self.shadow_wide_on, &self.shadow_wide_view, &self.shadow_wide_pipeline, "shadow_wide_pass"),
+            for (cascade, on, view, pipeline, label) in [
+                (1, self.shadow_near_on, &self.shadow_near_view, &self.shadow_near_pipeline, "shadow_near_pass"),
+                (2, self.shadow_wide_on, &self.shadow_wide_view, &self.shadow_wide_pipeline, "shadow_wide_pass"),
             ] {
                 if !on {
                     continue;
                 }
+                let slot = prof_slot!(self, label);
                 let mut spass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some(label),
                     color_attachments: &[],
@@ -2113,33 +2290,13 @@ impl Renderer {
                         depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
                         stencil_ops: None,
                     }),
-                    timestamp_writes: None,
+                    timestamp_writes: prof_writes!(self, slot),
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
                 spass.set_pipeline(pipeline);
                 spass.set_bind_group(0, &self.shadow_bg, &[]);
-                spass.set_vertex_buffer(1, self.instance_buf.slice(..));
-                for i in 0..self.meshes.len() {
-                    let (s, e) = opaque_ranges[i];
-                    if e > s {
-                        spass.set_vertex_buffer(0, self.meshes[i].vbuf.slice(..));
-                        spass.set_index_buffer(self.meshes[i].ibuf.slice(..), wgpu::IndexFormat::Uint16);
-                        spass.draw_indexed(0..self.meshes[i].index_count, 0, s..e);
-                    }
-                }
-                if let Some(ib) = &self.geo_inst_buf {
-                    let stride = std::mem::size_of::<InstanceRaw>() as u64;
-                    for (gi, g) in self.geo_gpu.iter().enumerate() {
-                        if !g.cast_shadow {
-                            continue;
-                        }
-                        spass.set_vertex_buffer(0, g.vbuf.slice(..));
-                        spass.set_vertex_buffer(1, ib.slice(gi as u64 * stride..(gi as u64 + 1) * stride));
-                        spass.set_index_buffer(g.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                        spass.draw_indexed(0..g.index_count, 0, 0..1);
-                    }
-                }
+                self.draw_shadow_casters(&mut spass, &shadow_ranges[cascade], cascade + 1);
             }
 
             // Pass 2: Main Atmospheric Sky + Shadowed PBR World + Transparent Glass/Particles -> HDR Rgba16Float
@@ -2148,6 +2305,7 @@ impl Renderer {
                     Some(ref msaa) => (msaa, Some(&self.post_targets.hdr_view)),
                     None => (&self.post_targets.hdr_view, None),
                 };
+                let slot = prof_slot!(self, "main");
                 let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("main_pass"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -2172,14 +2330,10 @@ impl Renderer {
                         }),
                         stencil_ops: None,
                     }),
-                    timestamp_writes: None,
+                    timestamp_writes: prof_writes!(self, slot),
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
-
-                rpass.set_pipeline(&self.sky_pipeline);
-                rpass.set_bind_group(0, &self.uniform_bg, &[]);
-                rpass.draw(0..3, 0..1);
 
                 rpass.set_pipeline(&self.world_opaque_pipeline);
                 rpass.set_bind_group(0, &self.uniform_bg, &[]);
@@ -2198,13 +2352,25 @@ impl Renderer {
 
                 if let Some(ib) = &self.geo_inst_buf {
                     let stride = std::mem::size_of::<InstanceRaw>() as u64;
-                    for (gi, g) in self.geo_gpu.iter().enumerate() {
-                        rpass.set_vertex_buffer(0, g.vbuf.slice(..));
-                        rpass.set_vertex_buffer(1, ib.slice(gi as u64 * stride..(gi as u64 + 1) * stride));
-                        rpass.set_index_buffer(g.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                        rpass.draw_indexed(0..g.index_count, 0, 0..1);
+                    let mut last = u32::MAX;
+                    for &(gi, a, b) in &self.geo_draws[0] {
+                        let g = &self.geo_gpu[gi as usize];
+                        if gi != last {
+                            last = gi;
+                            rpass.set_vertex_buffer(0, g.vbuf.slice(..));
+                            rpass.set_vertex_buffer(1, ib.slice(gi as u64 * stride..(gi as u64 + 1) * stride));
+                            rpass.set_index_buffer(g.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                        }
+                        rpass.draw_indexed(a..b, 0, 0..1);
                     }
                 }
+
+                // Sky after the opaque world: it is drawn at depth 0 (the far plane in reversed Z) with no depth
+                // write, so it only shades pixels nothing opaque covered and early depth testing skips its
+                // ray-marched clouds behind the tower, terminals and terrain. Same picture as drawing it first.
+                rpass.set_pipeline(&self.sky_pipeline);
+                rpass.set_bind_group(0, &self.uniform_bg, &[]);
+                rpass.draw(0..3, 0..1);
 
                 rpass.set_pipeline(&self.world_trans_pipeline);
                 rpass.set_bind_group(0, &self.uniform_bg, &[]);
@@ -2226,10 +2392,18 @@ impl Renderer {
             // -> final (CAS sharpen + grain) into the swapchain.
             let pt = &self.post_targets;
             let pipes = &self.post_pipes;
-            let mut run_post_pass = |label: &str,
+            #[cfg(not(target_arch = "wasm32"))]
+            let prof = &mut self.prof;
+            let mut run_post_pass = |label: &'static str,
                                      pipeline: &wgpu::RenderPipeline,
                                      pass: (&wgpu::BindGroup, &wgpu::TextureView),
                                      blend_const: Option<f64>| {
+                #[cfg(not(target_arch = "wasm32"))]
+                let slot = prof.as_mut().and_then(|p| p.pass(label));
+                #[cfg(not(target_arch = "wasm32"))]
+                let tw = prof.as_ref().and_then(|p| p.writes(slot));
+                #[cfg(target_arch = "wasm32")]
+                let tw = None;
                 let mut ppass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some(label),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -2246,7 +2420,7 @@ impl Renderer {
                         depth_slice: None,
                     })],
                     depth_stencil_attachment: None,
-                    timestamp_writes: None,
+                    timestamp_writes: tw,
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
@@ -2334,7 +2508,17 @@ impl Renderer {
                     bp.set_bind_group(0, &bg, &[]);
                     bp.draw(0..3, 0..1);
                 }
+                prof_cpu!(self, "encode_thumb");
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(p) = &self.prof {
+                    p.resolve(&mut encoder);
+                }
                 self.queue.submit(Some(encoder.finish()));
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(p) = self.prof.as_mut() {
+                    p.count("thumb_renders", 1.0);
+                    p.end_frame(&self.device);
+                }
                 // the thumbnail frame must be invisible to the main view's temporal effects (motion blur, eye adaptation)
                 self.prev_view_proj = saved_temporal.0;
                 self.last_time_s = saved_temporal.1;
@@ -2342,6 +2526,7 @@ impl Renderer {
                 return;
             }
 
+            prof_cpu!(self, "encode");
             overlay_fn(
                 &self.device,
                 &self.queue,
@@ -2351,9 +2536,38 @@ impl Renderer {
                 self.config.width,
                 self.config.height,
             );
+            prof_cpu!(self, "ui_encode");
 
             if let Some(frame) = frame_opt {
                 self.submit_and_present(encoder, frame);
+            }
+        }
+
+        /// Shadow casters of one cascade: culled instances (`ranges` into `shadow_inst_buf`) and the visible tiles
+        /// of shadow-casting world meshes (`geo_draws[geo_pass]`).
+        fn draw_shadow_casters<'a>(&'a self, spass: &mut wgpu::RenderPass<'a>, ranges: &[(u32, u32)], geo_pass: usize) {
+            spass.set_vertex_buffer(1, self.shadow_inst_buf.slice(..));
+            for (i, m) in self.meshes.iter().enumerate().take(ranges.len()) {
+                let (s, e) = ranges[i];
+                if e > s {
+                    spass.set_vertex_buffer(0, m.vbuf.slice(..));
+                    spass.set_index_buffer(m.ibuf.slice(..), wgpu::IndexFormat::Uint16);
+                    spass.draw_indexed(0..m.index_count, 0, s..e);
+                }
+            }
+            if let Some(sb) = &self.geo_shadow_buf {
+                let stride = std::mem::size_of::<ShadowInst>() as u64;
+                let mut last = u32::MAX;
+                for &(gi, a, b) in &self.geo_draws[geo_pass] {
+                    let g = &self.geo_gpu[gi as usize];
+                    if gi != last {
+                        last = gi;
+                        spass.set_vertex_buffer(0, g.vbuf.slice(..));
+                        spass.set_vertex_buffer(1, sb.slice(gi as u64 * stride..(gi as u64 + 1) * stride));
+                        spass.set_index_buffer(g.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                    }
+                    spass.draw_indexed(a..b, 0, 0..1);
+                }
             }
         }
 
@@ -2386,7 +2600,16 @@ impl Renderer {
                 None
             };
 
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(p) = &self.prof {
+                p.resolve(&mut encoder);
+            }
             self.queue.submit(Some(encoder.finish()));
+            prof_cpu!(self, "submit");
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(p) = self.prof.as_mut() {
+                p.end_frame(&self.device);
+            }
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(buf) = self.exp_debug.take() {
                 let slice = buf.slice(..);
@@ -2427,6 +2650,10 @@ impl Renderer {
                 }
             }
             self.queue.present(frame);
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(p) = self.prof.as_mut() {
+                p.cpu("present");
+            }
         }
 
         /// Full-screen interactive Earth (startup / airport picker). `overlay_fn` draws egui on top.

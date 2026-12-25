@@ -610,6 +610,24 @@ pub fn all_meshes() -> Vec<&'static MeshData> {
     v.into_iter().map(|(_, m)| m).collect()
 }
 
+/// Human-readable name of a mesh kind for diagnostics (`model/slot`, `+lod` for a LOD copy).
+pub fn kind_label(kind: usize) -> String {
+    if kind < MESH_COUNT {
+        return format!("prim#{kind}");
+    }
+    for (name, m) in &lib().models {
+        for p in &m.parts {
+            if p.kind == kind {
+                return format!("{name}/{}", p.slot);
+            }
+            if p.lod.as_ref().is_some_and(|l| l.kind == kind) {
+                return format!("{name}/{}+lod", p.slot);
+            }
+        }
+    }
+    format!("kind#{kind}")
+}
+
 pub fn get(name: &str) -> Option<&'static ModelDef> {
     lib().models.get(name)
 }

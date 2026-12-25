@@ -90,7 +90,17 @@ impl SceneBatches {
     }
 }
 
+/// Profiler section mark (`DFL_PROFILE`, see `profiler.rs`); nothing on the web.
+macro_rules! sec {
+    ($l:expr) => {
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::render::profiler::section($l);
+    };
+}
+
 pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::render::profiler::section_start();
     batches.clear();
     {
         // authored-model triangle statistics of the previous frame (DFL_DBG=1)
@@ -108,6 +118,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
     let real = crate::data::real::has_geo(ap.icao);
     batches.suppress = real;
 
+    sec!("begin");
     // 1. Natural Terrain Basin + 360-degree Sculpted Horizon Mountain/Hill Ring
     let ground_rgb = if snow {
         [0.84, 0.88, 0.92]
@@ -197,6 +208,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
     }
 
     batches.suppress = false;
+    sec!("terrain");
     // 2. Textured Runways, Reclaimed Peninsula Embankment Pads, Markings, Edge Lights & Rabbit-Strobe Lights
     for rw in ap.runways {
         // Concrete seawall / shoulder pad around runways (clean riprap embankment at bay airports)
@@ -480,9 +492,11 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
         }
     }
 
-    // 3. Textured Taxiways & Blue Edge Lights
+    sec!("runways");
+    // 3. Textured Taxiways & Blue Edge Lights (procedural airports only: with real data every instance here would be
+    // suppressed, so skip the loop and its node look-ups)
     batches.suppress = real;
-    for edge in ap.taxi_edges {
+    for edge in ap.taxi_edges.iter().filter(|_| !real) {
         if edge.taxiway.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
             continue;
         }
@@ -636,28 +650,34 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
         );
     }
 
+    sec!("taxiways_signs");
     // 4. Terminals & Famous Architectural Silhouettes + Populated Gate Aircraft Fleets & Jetbridges
     batches.suppress = real;
     for term in ap.terminals {
         push_terminal(batches, term, night);
     }
+    sec!("terminals");
     batches.suppress = false;
     if real {
         push_gate_fleet(batches, ap, sim, night, time_s);
     } else {
         push_populated_terminal_fleet(batches, ap, &sim.aircraft, night, time_s);
     }
+    sec!("gate_fleet");
     batches.suppress = real;
 
     // 4b. Dense Real-World Airport Infrastructure (Hangars, Fuel Tank Farm, ASR-9 Radar, Parking Garage, ULD Yards, Floodlight Masts)
     push_airport_infrastructure(batches, ap, night, snow, time_s);
+    sec!("infrastructure");
 
     // 5. Landmarks, Iconic 3D Airport Signatures (all 28 airports), Forests & Surroundings
     push_landmarks(batches, ap, time_s, night, snow);
     crate::render::iconic::push_airport_iconic_landmarks(batches, ap, night, snow, time_s);
     push_pine_forests(batches, ap, snow);
     batches.suppress = false;
+    sec!("landmarks_forests");
     crate::render::landmarks::push_ksfo_landmarks(batches, ap, night); // KSFO-only authored terminal architecture
+    sec!("ksfo_landmarks");
 
     // 6. Ambient Surrounding Traffic (Highway cars, Harbor ships, Maglev train)
     for ent in &sim.env.ambient_entities {
@@ -743,15 +763,18 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
         }
     }
 
+    sec!("ambient_traffic");
     // 7. Control Towers
     for (ti, tw) in ap.towers.iter().enumerate() {
         let is_current = ti == sim.state.current_tower_idx && sim.tower.cutscene != crate::sim::tower::CutsceneKind::TowerShuttle;
         push_tower_structure(batches, tw, is_current, night, time_s);
     }
 
+    sec!("tower_structure");
     // 8. Cozy Wood-Trimmed Watchtower Cab Interior
     let active_tw = &ap.towers[sim.state.current_tower_idx % ap.towers.len()];
     push_tower_cab_interior(batches, sim, active_tw.pos[0], active_tw.cab_height_m, active_tw.pos[2], active_tw.cab_radius_m, time_s, night);
+    sec!("cab_interior");
 
     // 9. Glass-Walled Concourse Jetbridges with Wheel Bogie Pillar & Rubber Docking Hood
     for jb in &sim.ground.jetbridges {
@@ -837,6 +860,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
         );
     }
 
+    sec!("jetbridges");
     // 10. Ground Vehicles & Contact Shadows
     for v in &sim.ground.vehicles {
         push_ground_vehicle(batches, v, time_s);
@@ -862,6 +886,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
         }
     }
 
+    sec!("vehicles");
     // 11. People (Passengers, Marshals, Tempelhof Joggers & Kite Flyers). Everybody except kite flyers is an articulated
     // worker drawn by `crew::sim_crew` together with the seated drivers, fuelling and baggage choreography.
     crate::render::crew::sim_crew(batches, sim, time_s, night);
@@ -891,6 +916,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
         }
     }
 
+    sec!("people");
     // 12. AAA Multi-Part Aircraft
     crate::render::fx::update(sim, time_s);
     // during a cutscene the shift is frozen (sim/mod.rs `frozen`): leave out live aircraft that would hang in the
@@ -911,6 +937,7 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
             batches.suppress = sv;
         }
     }
+    sec!("aircraft");
     push_wrecks(batches, sim, time_s, night);
     crate::render::fx::push(batches, night);
 
@@ -999,9 +1026,13 @@ pub fn build_scene(sim: &Simulation, batches: &mut SceneBatches, time_s: f32) {
 
     // 12c. Night / dusk airfield lighting (runway, approach, PAPI, masts, signs, pools, halos, beacon)
     batches.suppress = false;
+    sec!("road_traffic_props");
     airlights::push_airfield_lights(batches, sim, night, time_s);
+    sec!("airfield_lights");
     dress::push_building_dressing(batches, ap, night, crate::render::crew::cam_pos());
+    sec!("building_dressing");
     interior::push_ksfo_interiors(batches, ap, night, crate::render::crew::cam_pos(), time_s);
+    sec!("ksfo_interiors");
     if std::env::var("DFL_COLLIDE").is_ok() && ap.icao == "KSFO" {
         push_walkmap_debug(batches, ap, crate::render::crew::cam_pos());
     }
@@ -5018,6 +5049,12 @@ fn push_person(batches: &mut SceneBatches, pos: Vec3, heading: f32, shirt: [f32;
     }
 }
 
+thread_local! {
+    // parked gate aircraft by (airport, stand, slot), see `push_gate_fleet`
+    static GATE_AC: std::cell::RefCell<std::collections::HashMap<(&'static str, &'static str, usize), std::rc::Rc<Aircraft>>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
 /// Aircraft parked on the real stands of a surveyed airport, each with its own animated turnaround crew.
 fn push_gate_fleet(batches: &mut SceneBatches, ap: &AirportDef, sim: &Simulation, night: f32, time_s: f32) {
     use rand::SeedableRng;
@@ -5035,28 +5072,44 @@ fn push_gate_fleet(batches: &mut SceneBatches, ap: &AirportDef, sim: &Simulation
         if busy {
             continue;
         }
-        let mut rng = rand::rngs::StdRng::seed_from_u64(h as u64 + 77);
-        let mut ac = crate::sim::aircraft::spawn_aircraft(&mut rng, 9000 + count as u32, ap, false, 0, g.id.to_string());
-        // remote stands take narrow-bodies only
-        if g.kind == crate::data::airports::TaxiNodeKind::RemoteStand && ac.aircraft_type.length_m() > 56.0 {
-            ac.aircraft_type = crate::data::airlines::AircraftType::A320;
-        }
+        // The parked aircraft is a pure function of (airport, stand, slot number): build it once and reuse it
+        // (spawn_aircraft fits the type to the stand against every building footprint, too slow for every frame).
+        let key = (ap.icao, g.id, count);
+        let ac = GATE_AC.with(|c| {
+            c.borrow_mut()
+                .entry(key)
+                .or_insert_with(|| {
+                    let mut rng = rand::rngs::StdRng::seed_from_u64(h as u64 + 77);
+                    let mut ac = crate::sim::aircraft::spawn_aircraft(&mut rng, 9000 + count as u32, ap, false, 0, g.id.to_string());
+                    // remote stands take narrow-bodies only
+                    if g.kind == crate::data::airports::TaxiNodeKind::RemoteStand && ac.aircraft_type.length_m() > 56.0 {
+                        ac.aircraft_type = crate::data::airlines::AircraftType::A320;
+                    }
+                    let l = ac.aircraft_type.length_m();
+                    ac.phase = crate::sim::aircraft::FlightPhase::AtGateTurnaround;
+                    ac.gear_down = true;
+                    ac.heading_deg = g.heading_deg;
+                    let f = crate::sim::ground::unit_fwd(g.heading_deg);
+                    // stand node marks the nose-gear spot: centre the fuselage behind it
+                    ac.pos = [g.pos[0] - f[0] * l * 0.34, 0.0, g.pos[1] - f[1] * l * 0.34];
+                    ac.landing_lights = false;
+                    std::rc::Rc::new(ac)
+                })
+                .clone()
+        });
         let l = ac.aircraft_type.length_m();
-        ac.phase = crate::sim::aircraft::FlightPhase::AtGateTurnaround;
-        ac.gear_down = true;
-        ac.heading_deg = g.heading_deg;
-        let f = crate::sim::ground::unit_fwd(g.heading_deg);
-        // stand node marks the nose-gear spot: centre the fuselage behind it
-        ac.pos = [g.pos[0] - f[0] * l * 0.34, 0.0, g.pos[1] - f[1] * l * 0.34];
-        ac.landing_lights = false;
+        sec!("gf_spawn");
         push_aircraft(batches, &ac, time_s, night);
+        sec!("gf_aircraft");
         push_dock_bridge(batches, ap, ac.pos, g.heading_deg, l, night, time_s);
+        sec!("gf_bridge");
         count += 1;
 
         // --- ground crew around the parked aircraft: chocks, marshaller, loader belt + handlers, fuelling, drivers ---
         let rhd = ap.icao.starts_with("EG") || ap.icao.starts_with("VI") || ap.icao.starts_with("VA") || ap.icao.starts_with("VH");
         let stand = crate::render::crew::Stand::new(Vec3::new(ac.pos[0], 0.0, ac.pos[2]), g.heading_deg, l, ac.aircraft_type.wingspan_m());
         crate::render::crew::gate_stand_ops(batches, &stand, h, time_s, night, rhd);
+        sec!("gf_crew");
     }
 }
 
